@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
   captureWorkspace,
   restoreWorkspace,
+  restoreLayout,
   registerLayoutBridge,
   markHydrated,
   isRestoring,
@@ -17,11 +18,11 @@ import {
 import { useDocs } from "@store/documents";
 import { useExplorer } from "@store/explorer";
 import { useTerminal } from "@store/terminal";
-import { useProjects, coerce, EMPTY_WORKSPACE, SCHEMA_VERSION } from "@store/projects";
+import { useProjects, coerce, EMPTY_WORKSPACE, LOOSE_ID, SCHEMA_VERSION } from "@store/projects";
 import { DEFAULT_PANEL } from "@store/terminal";
 
 function resetStores() {
-  useDocs.setState({ docs: {}, order: [], active: null, history: {} });
+  useDocs.setState({ docs: {}, order: [], active: null, history: {}, project: LOOSE_ID, parked: {} });
   useExplorer.setState({
     root: null,
     explicitRoot: false,
@@ -34,6 +35,8 @@ function resetStores() {
     history: [],
     historyIndex: -1,
     clipboard: null,
+    project: LOOSE_ID,
+    parked: {},
   });
   useTerminal.setState({
     isOpen: false,
@@ -45,8 +48,19 @@ function resetStores() {
     panelPlaced: false,
     restoredOpen: false,
     statuses: {},
+    spawned: false,
+    project: LOOSE_ID,
+    parked: {},
   });
-  useProjects.setState({ version: SCHEMA_VERSION, activeId: null, projects: [], hydrated: false });
+  useProjects.setState({ version: SCHEMA_VERSION, activeId: null, openIds: [], projects: [], hydrated: false });
+}
+
+/** Open a project and put it in front of every store. */
+function front(root: string) {
+  const { id } = useProjects.getState().openProject(root);
+  useDocs.getState().enterProject(id);
+  useExplorer.getState().enterProject(id);
+  useTerminal.getState().enterProject(id);
 }
 
 beforeEach(() => {
@@ -221,24 +235,20 @@ describe("restoreWorkspace", () => {
     expect(d.docs[d.active!].path).toBe("/welcome.md");
   });
 
-  it("sets the explorer root before any tab opens", async () => {
-    const events: string[] = [];
-    const offDocs = useDocs.subscribe(() => events.push("doc"));
-    const offTree = useExplorer.subscribe((s, prev) => {
-      if (s.root !== prev.root) events.push("root");
-    });
-    await restoreWorkspace({
+  it("shows the tree at once, before the tabs have been read", async () => {
+    const inFlight = restoreWorkspace({
       ...EMPTY_WORKSPACE,
       tabs: [{ path: "/welcome.md", mode: "markdown", cursor: { line: 1, col: 1 }, scrollTop: 0 }],
       activeIndex: 0,
       explorer: { root: "/", expanded: ["/docs"], showHidden: false, selectedPath: null },
     });
-    offDocs();
-    offTree();
-    expect(events.indexOf("root")).toBeLessThan(events.indexOf("doc"));
+    expect(useExplorer.getState().root).toBe("/");
+    expect(useDocs.getState().order).toEqual([]);
+    await inFlight;
+    expect(useDocs.getState().order).toHaveLength(1);
   });
 
-  it("replays expanded directories after the root reset clears them", async () => {
+  it("reopens the expanded directories", async () => {
     await restoreWorkspace({
       ...EMPTY_WORKSPACE,
       explorer: { root: "/", expanded: ["/docs"], showHidden: false, selectedPath: null },
@@ -258,36 +268,32 @@ describe("restoreWorkspace", () => {
     expect(e.selectedPath).toBe("/welcome.md");
   });
 
-  it("restores the terminal panel rect even though shells need Tauri", async () => {
-    await restoreWorkspace({
+  it("restores the terminal panel rect", () => {
+    restoreLayout({
       ...EMPTY_WORKSPACE,
       terminal: { ...EMPTY_WORKSPACE.terminal, panel: { x: 40, y: 60, w: 900, h: 500 }, mobile: true },
     });
     const t = useTerminal.getState();
     expect(t.panel).toEqual({ x: 40, y: 60, w: 900, h: 500 });
     expect(t.mobile).toBe(true);
-    // No PTY outside Tauri, so tabs are deliberately not recreated.
-    expect(t.sessions).toEqual([]);
   });
 
-  it("drops the previous project's shells when the incoming snapshot has none", async () => {
-    /* Switching projects closes every document tab but used to leave the
-       terminal sessions in place, and the next autosave wrote the old
-       project's shells into the new project's workspace. */
-    const t = useTerminal.getState();
-    t.open();
-    t.addSession("/old-project");
-    t.addSession("/old-project/src");
-    expect(useTerminal.getState().sessions).toHaveLength(2);
-
-    await restoreWorkspace({ ...EMPTY_WORKSPACE });
-
-    expect(useTerminal.getState().sessions).toEqual([]);
-    expect(useTerminal.getState().isOpen).toBe(false);
-    expect(captureWorkspace().terminal.tabs).toEqual([]);
+  it("a file open in another project keeps its unsaved text", async () => {
+    front("/a");
+    const id = useDocs.getState().open({ name: "welcome.md", path: "/welcome.md", raw: "w" });
+    useDocs.getState().setRaw(id, "unsaved");
+    await restoreWorkspace({
+      ...EMPTY_WORKSPACE,
+      tabs: [{ path: "/welcome.md", mode: "markdown", cursor: { line: 1, col: 1 }, scrollTop: 0 }],
+      activeIndex: 0,
+    }, "/b");
+    const d = useDocs.getState();
+    expect(d.project).toBe("/b");
+    expect(d.order).toEqual([id]);
+    expect(d.docs[id].raw).toBe("unsaved");
   });
 
-  it("pushes layout back through the bridge", async () => {
+  it("pushes layout back through the bridge", () => {
     const calls: Record<string, unknown> = {};
     registerLayoutBridge({
       getWidth: () => 260,
@@ -297,7 +303,7 @@ describe("restoreWorkspace", () => {
       setCollapsed: (v) => { calls.collapsed = v; },
       setShowStatus: (v) => { calls.status = v; },
     });
-    await restoreWorkspace({
+    restoreLayout({
       ...EMPTY_WORKSPACE,
       layout: { sidebarWidth: 333, sidebarCollapsed: true, showStatus: false },
     });
@@ -305,44 +311,57 @@ describe("restoreWorkspace", () => {
   });
 
   it("clears the restoring flag when a step throws", async () => {
-    expect(isRestoring()).toBe(false);
-    await restoreWorkspace({ ...EMPTY_WORKSPACE, explorer: { ...EMPTY_WORKSPACE.explorer, root: "/nope" } });
-    expect(isRestoring()).toBe(false);
+    const inFlight = restoreWorkspace({ ...EMPTY_WORKSPACE, explorer: { ...EMPTY_WORKSPACE.explorer, root: "/nope" } });
+    expect(isRestoring(LOOSE_ID)).toBe(true);
+    await inFlight;
+    expect(isRestoring(LOOSE_ID)).toBe(false);
   });
 });
 
 describe("autosave guards", () => {
+  const tab = (path: string) => ({ path, mode: "code" as const, cursor: { line: 1, col: 1 }, scrollTop: 0 });
+  const savedTabs = (id: string) => useProjects.getState().get(id)!.workspace.tabs.map((t) => t.path);
+
   it("does not write before hydration", () => {
-    useProjects.getState().openProject("/proj");
-    const spy = vi.spyOn(useProjects.getState(), "saveWorkspace");
+    front("/proj");
+    const spy = vi.spyOn(useProjects.getState(), "saveWorkspaces");
     flushWorkspace();
     expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
   });
 
-  it("writes the live stores into the active project once hydrated", () => {
-    useProjects.getState().openProject("/proj");
+  it("writes every open project from its own stores", () => {
     markHydrated();
-    useDocs.getState().open({ name: "a.ts", path: "/proj/a.ts", mode: "code", raw: "a" });
+    front("/a");
+    useDocs.getState().open({ name: "a.ts", path: "/a/a.ts", mode: "code", raw: "a" });
+    front("/b");
+    useDocs.getState().open({ name: "b.ts", path: "/b/b.ts", mode: "code", raw: "b" });
     flushWorkspace();
-    expect(useProjects.getState().get("/proj")!.workspace.tabs.map((t) => t.path)).toEqual([
-      "/proj/a.ts",
-    ]);
+    expect(savedTabs("/a")).toEqual(["/a/a.ts"]);
+    expect(savedTabs("/b")).toEqual(["/b/b.ts"]);
   });
 
-  it("does not write while a restore is in flight", async () => {
-    useProjects.getState().openProject("/proj");
+  it("leaves a snapshot alone while its tabs are being read, and saves the others", async () => {
     markHydrated();
-    const teardown = startWorkspaceAutosave();
-    // A restore both mutates the stores and must leave the stored
-    // snapshot alone until it finishes.
-    await restoreWorkspace({
-      ...EMPTY_WORKSPACE,
-      tabs: [{ path: "/welcome.md", mode: "markdown", cursor: { line: 1, col: 1 }, scrollTop: 0 }],
-      activeIndex: 0,
-    });
-    expect(useProjects.getState().get("/proj")!.workspace.tabs).toEqual([]);
-    teardown();
+    front("/a");
+    useDocs.getState().open({ name: "a.ts", path: "/a/a.ts", mode: "code", raw: "a" });
+    const saved = { ...EMPTY_WORKSPACE, tabs: [tab("/welcome.md")], activeIndex: 0 };
+    useProjects.getState().openProject("/b");
+    useProjects.getState().saveWorkspaces({ "/b": saved });
+    const inFlight = restoreWorkspace(saved, "/b");
+    flushWorkspace();
+    expect(savedTabs("/b")).toEqual(["/welcome.md"]);
+    expect(savedTabs("/a")).toEqual(["/a/a.ts"]);
+    await inFlight;
+  });
+
+  it("does not empty a project that has not been visited since launch", () => {
+    markHydrated();
+    useProjects.getState().openProject("/later");
+    useProjects.getState().saveWorkspaces({ "/later": { ...EMPTY_WORKSPACE, tabs: [tab("/later/x.ts")] } });
+    front("/a");
+    flushWorkspace();
+    expect(savedTabs("/later")).toEqual(["/later/x.ts"]);
   });
 
   it("is a no-op with no active project", () => {
@@ -356,7 +375,7 @@ describe("autosave guards", () => {
 describe("quit and relaunch", () => {
   it("brings back tabs, tree, layout and the active tab from the persisted cache alone", async () => {
     /* --- first run --- */
-    useProjects.getState().openProject("/");
+    front("/");
     markHydrated();
     registerLayoutBridge({
       getWidth: () => 402,
@@ -389,7 +408,7 @@ describe("quit and relaunch", () => {
 
     /* --- relaunch: seed the store the way readLocal() does on boot --- */
     const cache = coerce(JSON.parse(persisted!));
-    useProjects.setState({ version: cache.version, activeId: cache.activeId, projects: cache.projects });
+    useProjects.setState(cache);
 
     const project = useProjects.getState().active();
     expect(project).not.toBeNull();
@@ -405,7 +424,8 @@ describe("quit and relaunch", () => {
       setShowStatus: (v) => { layoutSeen.status = v; },
     });
 
-    const result = await restoreWorkspace(project!.workspace);
+    restoreLayout(project!.workspace);
+    const result = await restoreWorkspace(project!.workspace, project!.id);
 
     expect(result.opened).toBe(2);
     const after = useDocs.getState();
@@ -416,31 +436,6 @@ describe("quit and relaunch", () => {
     expect(useExplorer.getState().root).toBe("/");
     expect(useExplorer.getState().expanded.has("/docs")).toBe(true);
     expect(layoutSeen).toEqual({ width: 402, collapsed: false, status: false });
-  });
-
-  it("keeps two projects' workspaces apart", async () => {
-    markHydrated();
-
-    useProjects.getState().openProject("/docs");
-    useDocs.getState().open({ name: "README.md", path: "/docs/README.md", mode: "markdown", raw: "r" });
-    flushWorkspace();
-
-    // Switching projects is: flush, clear, open the next, restore its own.
-    for (const id of [...useDocs.getState().order]) useDocs.getState().close(id);
-    useProjects.getState().openProject("/");
-    useDocs.getState().open({ name: "notes.md", path: "/notes.md", mode: "markdown", raw: "n" });
-    flushWorkspace();
-
-    expect(useProjects.getState().get("/docs")!.workspace.tabs.map((t) => t.path)).toEqual([
-      "/docs/README.md",
-    ]);
-    expect(useProjects.getState().get("/")!.workspace.tabs.map((t) => t.path)).toEqual(["/notes.md"]);
-
-    // Going back restores the first project's tabs, not the second's.
-    for (const id of [...useDocs.getState().order]) useDocs.getState().close(id);
-    await restoreWorkspace(useProjects.getState().get("/docs")!.workspace);
-    const d = useDocs.getState();
-    expect(d.order.map((id) => d.docs[id].path)).toEqual(["/docs/README.md"]);
   });
 });
 

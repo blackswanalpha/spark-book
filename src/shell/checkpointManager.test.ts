@@ -12,7 +12,6 @@ vi.mock("@bridge/checkpoint", async (importOriginal) => {
     ...actual,
     checkpointLoad: vi.fn(actual.checkpointLoad),
     checkpointClaimRestore: vi.fn(actual.checkpointClaimRestore),
-    checkpointOpenWindow: vi.fn(actual.checkpointOpenWindow),
     checkpointSaveWindow: vi.fn(actual.checkpointSaveWindow),
     checkpointSaveProject: vi.fn(actual.checkpointSaveProject),
     checkpointRemoveProject: vi.fn(actual.checkpointRemoveProject),
@@ -38,7 +37,6 @@ import { useTerminal, DEFAULT_PANEL } from "@store/terminal";
 const mocked = bridge as unknown as {
   checkpointLoad: ReturnType<typeof vi.fn>;
   checkpointClaimRestore: ReturnType<typeof vi.fn>;
-  checkpointOpenWindow: ReturnType<typeof vi.fn>;
   checkpointSaveWindow: ReturnType<typeof vi.fn>;
   checkpointSaveProject: ReturnType<typeof vi.fn>;
   checkpointRemoveProject: ReturnType<typeof vi.fn>;
@@ -97,23 +95,19 @@ function resetStores() {
     restoredOpen: false,
     statuses: {},
   });
-  useProjects.setState({ version: SCHEMA_VERSION, activeId: null, projects: [], hydrated: true });
+  useProjects.setState({ version: SCHEMA_VERSION, activeId: null, openIds: [], projects: [], hydrated: true });
 }
 
 /** Put one project in front, the way opening a folder would. */
 function openProject(id: string) {
+  const s = useProjects.getState();
+  const row = { id, rootPath: id, name: id, lastOpened: 1_000, workspace: { ...EMPTY_WORKSPACE, tabs: [] } };
   useProjects.setState({
     activeId: id,
-    projects: [
-      {
-        id,
-        rootPath: id,
-        name: id,
-        lastOpened: 1_000,
-        workspace: { ...EMPTY_WORKSPACE, tabs: [] },
-      },
-    ],
+    openIds: [...s.openIds.filter((x) => x !== id), id],
+    projects: [row, ...s.projects.filter((p) => p.id !== id)],
   });
+  useDocs.getState().enterProject(id);
 }
 
 beforeEach(() => {
@@ -134,7 +128,7 @@ afterEach(() => {
 /* ---------- Boot ---------- */
 
 describe("bootCheckpoint", () => {
-  it("reopens one window per row after the first and keeps the first for itself", async () => {
+  it("hands back every project the last run's windows were showing", async () => {
     seedDisk(
       [windowRow("main", "/a", 1), windowRow("editor-1", "/b", 2), windowRow("editor-2", "/c", 3)],
       [projectRow("/a"), projectRow("/b"), projectRow("/c")],
@@ -142,11 +136,8 @@ describe("bootCheckpoint", () => {
 
     const boot = await bootCheckpoint("main");
 
-    expect(boot.claimed).toBe(true);
     expect(boot.projectId).toBe("/a");
-    expect(boot.openedWindows).toHaveLength(2);
-    expect(mocked.checkpointOpenWindow).toHaveBeenCalledTimes(2);
-    expect(mocked.checkpointOpenWindow.mock.calls.map((c) => c[0])).toEqual(["/b", "/c"]);
+    expect(boot.openIds).toEqual(["/a", "/b", "/c"]);
     expect(boot.projects.map((p) => p.id)).toEqual(["/a", "/b", "/c"]);
   });
 
@@ -161,15 +152,13 @@ describe("bootCheckpoint", () => {
     ]);
 
     expect(mocked.checkpointClaimRestore).toHaveBeenCalledTimes(1);
-    expect(mocked.checkpointOpenWindow).toHaveBeenCalledTimes(1);
     for (const r of results) expect(r).toBe(results[0]);
   });
 
   it("opens nothing when the last run left no windows", async () => {
     const boot = await bootCheckpoint("main");
-    expect(boot.claimed).toBe(false);
     expect(boot.projectId).toBeNull();
-    expect(mocked.checkpointOpenWindow).not.toHaveBeenCalled();
+    expect(boot.openIds).toEqual([]);
   });
 
   it("registers this window's own row", async () => {
@@ -180,46 +169,15 @@ describe("bootCheckpoint", () => {
     expect(cp.windows.map((w) => w.label)).toEqual(["main"]);
   });
 
-  it("a window the host opened reads its own project and never claims", async () => {
-    seedDisk([windowRow("main", "/a", 1)]);
-    // The host seeds the row under its lock before the webview exists.
-    await bridge.checkpointOpenWindow("/b");
-    mocked.checkpointClaimRestore.mockClear();
-
-    const boot = await bootCheckpoint("editor-1");
-
-    expect(boot.projectId).toBe("/b");
-    expect(boot.claimed).toBe(false);
-    expect(mocked.checkpointClaimRestore).not.toHaveBeenCalled();
-
-    // The row the host seeded is now owned by the window it named, not
-    // still sitting at the revision the host wrote it with.
-    const cp = await bridge.checkpointLoad();
-    expect(cp.windows.find((w) => w.label === "editor-1")?.rev).toBe(1);
-  });
-
-  it("a window that will not open costs that window, not the boot", async () => {
-    seedDisk([
-      windowRow("main", "/a", 1),
-      windowRow("editor-1", "/b", 2),
-      windowRow("editor-2", "/c", 3),
-    ]);
-    mocked.checkpointOpenWindow.mockRejectedValueOnce(new Error("no window for you"));
-
-    const boot = await bootCheckpoint("main");
-
-    expect(mocked.checkpointOpenWindow).toHaveBeenCalledTimes(2);
-    expect(boot.openedWindows).toHaveLength(1);
-  });
-
   it("seeds the projects store from the rows it read", async () => {
     seedDisk([windowRow("main", "/a", 1)], [projectRow("/a"), projectRow("/b")]);
     const boot = await bootCheckpoint("main");
-    seedProjects(boot.projects, boot.projectId);
+    seedProjects(boot.projects, boot.projectId, ["/a", "/gone"]);
 
     const s = useProjects.getState();
     expect(s.projects.map((p) => p.id).sort()).toEqual(["/a", "/b"]);
     expect(s.activeId).toBe("/a");
+    expect(s.openIds).toEqual(["/a"]);
   });
 
   it("keeps the local copy of a project when it is newer than the checkpoint's", () => {
@@ -237,24 +195,11 @@ describe("bootCheckpoint", () => {
 /* ---------- A full launch cycle ---------- */
 
 describe("quit and relaunch", () => {
-  it("comes back as the same windows, each on its own project", async () => {
-    // Run 1. This window mirrors itself; the second window's writes are
-    // what its own manager would send — one webview, one mirror, so the
-    // second one is driven through the host directly.
+  it("comes back on the same project, with every open project's row", async () => {
     startCheckpointMirror("main");
+    openProject("/b");
     openProject("/a");
     await flushCheckpoint();
-
-    const label = await bridge.checkpointOpenWindow("/b");
-    await bridge.checkpointSaveProject({
-      id: "/b",
-      rootPath: "/b",
-      name: "b",
-      lastOpened: 2_000,
-      rev: 1,
-      writer: label,
-      workspace: { ...EMPTY_WORKSPACE, tabs: [] },
-    });
     stopCheckpointMirror();
 
     // Quit, then launch again against what the last run left on disk.
@@ -265,16 +210,9 @@ describe("quit and relaunch", () => {
     __resetCheckpointManager();
     resetStores();
 
-    const first = await bootCheckpoint("main");
-    expect(first.projectId).toBe("/a");
-    expect(first.openedWindows).toEqual([label]);
-    expect(first.projects.map((p) => p.id).sort()).toEqual(["/a", "/b"]);
-
-    // The window the host just opened boots into its own project.
-    __resetCheckpointManager();
-    const second = await bootCheckpoint(label);
-    expect(second.projectId).toBe("/b");
-    expect(second.claimed).toBe(false);
+    const boot = await bootCheckpoint("main");
+    expect(boot.projectId).toBe("/a");
+    expect(boot.projects.map((p) => p.id).sort()).toEqual(["/a", "/b"]);
   });
 });
 
@@ -316,22 +254,35 @@ describe("the mirror", () => {
     expect(mocked.checkpointSaveProject).toHaveBeenCalledTimes(1);
   });
 
-  it("stays quiet while a restore is replaying into the stores", async () => {
+  it("sends the saved snapshot while its tabs are being read", async () => {
     startCheckpointMirror("main");
     openProject("/a");
-    await flushCheckpoint();
-    mocked.checkpointSaveProject.mockClear();
+    const tabs = [{ path: "/welcome.md", mode: "markdown" as const, cursor: { line: 1, col: 1 }, scrollTop: 0 }];
+    const saved = { ...EMPTY_WORKSPACE, tabs };
+    useProjects.getState().saveWorkspaces({ "/a": saved });
 
-    const inFlight = restoreWorkspace({
-      ...EMPTY_WORKSPACE,
-      tabs: [
-        { path: "/welcome.md", mode: "markdown", cursor: { line: 1, col: 1 }, scrollTop: 0 },
-      ],
-    });
+    const inFlight = restoreWorkspace(saved, "/a");
     await flushCheckpoint();
-    expect(mocked.checkpointSaveProject).not.toHaveBeenCalled();
+    expect(mocked.checkpointSaveProject.mock.calls.at(-1)?.[0].workspace.tabs).toEqual(tabs);
 
     await inFlight;
+  });
+
+  it("a switch while a write is under way does not mix two projects up", async () => {
+    startCheckpointMirror("main");
+    openProject("/a");
+    useDocs.getState().open({ name: "a.ts", path: "/a/a.ts", mode: "code", raw: "a" });
+
+    const inFlight = flushCheckpoint();
+    openProject("/b");
+    useDocs.getState().open({ name: "b.ts", path: "/b/b.ts", mode: "code", raw: "b" });
+    await inFlight;
+    await flushCheckpoint();
+
+    const cp = await bridge.checkpointLoad();
+    const tabsOf = (id: string) => cp.projects.find((p) => p.id === id)?.workspace.tabs.map((t) => t.path);
+    expect(tabsOf("/a")).toEqual(["/a/a.ts"]);
+    expect(tabsOf("/b")).toEqual(["/b/b.ts"]);
   });
 
   it("sends a rejected write again on the next tick", async () => {

@@ -155,10 +155,10 @@ interface Actions {
   openInTerminal: (cwd: string) => Promise<CreateFileResult>;
   revealInOS: (path: string) => Promise<CreateFileResult>;
   subscribeToFileChanges: () => Promise<() => void>;
-  /** Bring another project's tree to the front. `saved` rebuilds it when
-      the project has no live tree yet. */
+  /** Bring another project's tree to the front: the live one, or one
+      rebuilt from `saved`. */
   enterProject: (project: string, saved?: SavedTree) => void;
-  /** Forget a parked project's tree. */
+  /** Forget a project's tree. */
   dropProject: (project: string) => void;
 }
 
@@ -653,13 +653,12 @@ export const useExplorer = create<State & Actions>((set, get) => ({
 
   enterProject: (project, saved) => {
     const s = get();
-    if (project === s.project) return;
+    if (project === s.project && !saved) return;
     // Reads still under way belong to the tree being left.
     _loadGen++;
     _indexedRoot = null;
-    const next = s.parked[project] ?? (saved ? sliceFrom(saved) : emptySlice());
-    const { [project]: _entering, ...parked } = s.parked;
-    parked[s.project] = sliceOf(s, s.project)!;
+    const next = saved ? sliceFrom(saved) : s.parked[project] ?? emptySlice();
+    const { [project]: _entering, ...parked } = { ...s.parked, [s.project]: sliceOf(s, s.project)! };
     set({
       ...next,
       project,
@@ -680,6 +679,7 @@ export const useExplorer = create<State & Actions>((set, get) => ({
   },
 
   dropProject: (project) => {
+    if (project === get().project) return void get().setRoot(null);
     const { [project]: _gone, ...parked } = get().parked;
     set({ parked });
   },

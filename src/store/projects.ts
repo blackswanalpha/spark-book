@@ -3,6 +3,8 @@
 
    Projects cache. A "project" is an opened folder root; each one
    carries a Workspace — the snapshot restored on next launch.
+   `openIds` are the projects open in the window, in sidebar order, and
+   `activeId` is the one in front.
 
    Persistence mirrors settings.ts / ThemeProvider: the Tauri Store
    plugin (projects.json) when running in the app, localStorage when
@@ -10,8 +12,8 @@
    survives a webview reload before the async Tauri read resolves.
 
    Unlike settings there is no cross-window broadcast: the main Shell
-   is the only writer (the pop-out terminal window never touches this
-   store), so an emit/listen pair would only add echo hazards.
+   is the only writer, because the pop-out terminal window never touches
+   this store.
 
    The word "session" is deliberately avoided — it already means a
    terminal PTY tab (src/shell/Terminal/sessions.ts).
@@ -21,6 +23,9 @@ import { LazyStore } from "@tauri-apps/plugin-store";
 import type { DocMode } from "@store/documents";
 import type { PtyPrivilege } from "@bridge/pty";
 import { normalizeRoot } from "@store/explorer";
+import { LOOSE_ID } from "@store/projectKey";
+
+export { LOOSE_ID };
 
 /* ---------- Shape ---------- */
 
@@ -89,6 +94,8 @@ export interface Project {
 export interface ProjectsCache {
   version: 1;
   activeId: string | null;
+  /** Projects open in the window, in sidebar order. */
+  openIds: string[];
   projects: Project[];
 }
 
@@ -98,8 +105,6 @@ const STORE_FILE = "projects.json";
 const STORE_KEY = "spark.projects";
 
 export const SCHEMA_VERSION = 1;
-/** Reserved project for files opened without a folder root. */
-export const LOOSE_ID = "(no folder)";
 export const MAX_PROJECTS = 20;
 export const MAX_RESTORE_TABS = 20;
 export const MAX_EXPANDED = 200;
@@ -124,7 +129,7 @@ export const EMPTY_WORKSPACE: Workspace = {
   layout: { sidebarWidth: 260, sidebarCollapsed: false, showStatus: true },
 };
 
-export const EMPTY_CACHE: ProjectsCache = { version: SCHEMA_VERSION, activeId: null, projects: [] };
+export const EMPTY_CACHE: ProjectsCache = { version: SCHEMA_VERSION, activeId: null, openIds: [], projects: [] };
 
 /* ---------- Coercion ----------
    Persisted JSON is untrusted: it may come from an older build that
@@ -286,6 +291,22 @@ export function byPinThenRecency(a: Project, b: Project): number {
   return pin || b.lastOpened - a.lastOpened;
 }
 
+/** Forget the oldest projects past the cap, but never one that is open
+    or pinned. */
+function trim(projects: Project[], openIds: readonly string[]): Project[] {
+  const kept = [...projects].sort(byPinThenRecency);
+  for (let i = kept.length - 1; i >= 0 && kept.length > MAX_PROJECTS; i--) {
+    if (!kept[i].pinned && !openIds.includes(kept[i].id)) kept.splice(i, 1);
+  }
+  return kept;
+}
+
+/** The open list with only known projects in it, the active one included. */
+function openList(ids: readonly string[], activeId: string | null, projects: Project[]): string[] {
+  const wanted = activeId && !ids.includes(activeId) ? [...ids, activeId] : ids;
+  return wanted.filter((id) => projects.some((p) => p.id === id));
+}
+
 export function coerce(raw: unknown): ProjectsCache {
   if (!raw || typeof raw !== "object") return { ...EMPTY_CACHE, projects: [] };
   const r = raw as Record<string, unknown>;
@@ -303,15 +324,13 @@ export function coerce(raw: unknown): ProjectsCache {
       projects.push(p);
     }
   }
-  projects.sort(byPinThenRecency);
-  projects.length = Math.min(projects.length, MAX_PROJECTS);
 
-  const activeId = str(r.activeId);
-  return {
-    version: SCHEMA_VERSION,
-    activeId: activeId && projects.some((p) => p.id === activeId) ? activeId : null,
-    projects,
-  };
+  const saved = str(r.activeId);
+  const activeId = saved && seen.has(saved) ? saved : null;
+  // A cache from before projects shared a window has no list: the one
+  // that was in front is the one that was open.
+  const openIds = openList(strList(r.openIds, Infinity), activeId, projects);
+  return { version: SCHEMA_VERSION, activeId, openIds, projects: trim(projects, openIds) };
 }
 
 /* ---------- Identity ---------- */
@@ -374,31 +393,39 @@ interface ProjectsState extends ProjectsCache {
   /** The active project, or null. */
   active: () => Project | null;
   get: (id: string) => Project | null;
-  /** Create-or-touch a project for `rootPath` and make it active. */
+  /** Create-or-touch a project for `rootPath`, open it and put it in front. */
   openProject: (rootPath: string | null) => Project;
-  /** Replace the active project's workspace snapshot. */
-  saveWorkspace: (workspace: Workspace) => void;
+  /** Take a project out of the open list, keeping its snapshot. */
+  closeProject: (id: string) => void;
+  /** Move an open project to another place in the sidebar. */
+  moveOpen: (id: string, to: number) => void;
+  /** Replace the snapshots of these projects. */
+  saveWorkspaces: (byId: Record<string, Workspace>) => void;
   renameProject: (id: string, name: string) => void;
   /** Pin or unpin; returns the updated project. */
   togglePin: (id: string) => Project | null;
   removeProject: (id: string) => void;
-  clearActive: () => void;
 }
 
 function commit(next: ProjectsCache): ProjectsCache {
-  next.projects.sort(byPinThenRecency);
-  next.projects.length = Math.min(next.projects.length, MAX_PROJECTS);
   if (next.activeId && !next.projects.some((p) => p.id === next.activeId)) next.activeId = null;
+  next.openIds = openList(next.openIds, next.activeId, next.projects);
+  next.projects = trim(next.projects, next.openIds);
   persist(next);
   return next;
 }
 
 function snapshot(s: ProjectsState): ProjectsCache {
-  return { version: SCHEMA_VERSION, activeId: s.activeId, projects: s.projects.map((p) => ({ ...p })) };
+  return {
+    version: SCHEMA_VERSION,
+    activeId: s.activeId,
+    openIds: [...s.openIds],
+    projects: s.projects.map((p) => ({ ...p })),
+  };
 }
 
 export const useProjects = create<ProjectsState>((set, get) => {
-  const initial = typeof window === "undefined" ? { ...EMPTY_CACHE, projects: [] } : readLocal();
+  const initial = typeof window === "undefined" ? coerce(null) : readLocal();
 
   return {
     ...initial,
@@ -425,23 +452,41 @@ export const useProjects = create<ProjectsState>((set, get) => {
             lastOpened: Date.now(),
             workspace: { ...EMPTY_WORKSPACE, tabs: [] },
           };
-      const next = commit({
+      set(commit({
         version: SCHEMA_VERSION,
         activeId: id,
+        openIds: s.openIds,
         projects: [project, ...s.projects.filter((p) => p.id !== id)],
-      });
-      set(next);
+      }));
       return project;
     },
 
-    saveWorkspace: (workspace) => {
-      const s = get();
-      if (!s.activeId) return;
-      const idx = s.projects.findIndex((p) => p.id === s.activeId);
-      if (idx < 0) return;
-      const next = snapshot(s);
-      next.projects[idx] = { ...next.projects[idx], workspace, lastOpened: Date.now() };
+    closeProject: (id) => {
+      const next = snapshot(get());
+      next.openIds = next.openIds.filter((x) => x !== id);
+      if (next.activeId === id) next.activeId = null;
       set(commit(next));
+    },
+
+    moveOpen: (id, to) => {
+      const next = snapshot(get());
+      if (!next.openIds.includes(id)) return;
+      next.openIds = next.openIds.filter((x) => x !== id);
+      next.openIds.splice(Math.max(0, to), 0, id);
+      set(commit(next));
+    },
+
+    saveWorkspaces: (byId) => {
+      const next = snapshot(get());
+      let changed = false;
+      next.projects = next.projects.map((p) => {
+        const workspace = byId[p.id];
+        if (!workspace) return p;
+        changed = true;
+        // Only the project in front is being used, so only it gets newer.
+        return { ...p, workspace, ...(p.id === next.activeId ? { lastOpened: Date.now() } : {}) };
+      });
+      if (changed) set(commit(next));
     },
 
     renameProject: (id, name) => {
@@ -474,12 +519,6 @@ export const useProjects = create<ProjectsState>((set, get) => {
       if (next.activeId === id) next.activeId = null;
       set(commit(next));
     },
-
-    clearActive: () => {
-      const next = snapshot(get());
-      next.activeId = null;
-      set(commit(next));
-    },
   };
 });
 
@@ -493,8 +532,7 @@ export async function hydrateProjects(): Promise<void> {
     try {
       const v = await store.get<ProjectsCache>(STORE_KEY);
       if (v != null) {
-        const c = coerce(v);
-        useProjects.setState({ version: c.version, activeId: c.activeId, projects: c.projects });
+        useProjects.setState(coerce(v));
       }
     } catch {
       /* unreadable cache — the localStorage mirror already seeded the store */
@@ -503,60 +541,8 @@ export async function hydrateProjects(): Promise<void> {
   useProjects.setState({ hydrated: true });
 }
 
-/**
- * The cache as last persisted by any window, read fresh from both
- * copies, newest row winning. For the Projects window, which lists
- * projects without owning a workspace and so never loads this store
- * for itself. Both are needed: localStorage is only written on a
- * change, so a window that just hydrated from projects.json has left
- * it empty.
- */
-export async function readPersistedProjects(): Promise<Project[]> {
-  const byId = new Map<string, Project>();
-  for (const p of readLocal().projects) byId.set(p.id, p);
-  const store = getStore();
-  if (store) {
-    try {
-      const v = await store.get<ProjectsCache>(STORE_KEY);
-      if (v != null) {
-        for (const p of coerce(v).projects) {
-          const l = byId.get(p.id);
-          if (!l || p.lastOpened >= l.lastOpened) byId.set(p.id, p);
-        }
-      }
-    } catch {
-      /* unreadable store — the localStorage copy still counts */
-    }
-  }
-  return [...byId.values()];
-}
-
-/**
- * Drop one project from the persisted copies without touching this
- * window's in-memory store (whose activeId and snapshots would clobber
- * the editor windows' own). Editor windows drop it from memory when the
- * Projects window broadcasts the removal.
- */
-export async function forgetPersistedProject(id: string): Promise<void> {
-  const local = readLocal();
-  if (local.projects.some((p) => p.id === id)) {
-    writeLocal({ ...local, projects: local.projects.filter((p) => p.id !== id), activeId: local.activeId === id ? null : local.activeId });
-  }
-  const store = getStore();
-  if (!store) return;
-  try {
-    const raw = await store.get<ProjectsCache>(STORE_KEY);
-    if (raw == null) return;
-    const c = coerce(raw);
-    if (!c.projects.some((p) => p.id === id)) return;
-    await store.set(STORE_KEY, { ...c, projects: c.projects.filter((p) => p.id !== id), activeId: c.activeId === id ? null : c.activeId });
-  } catch {
-    /* the checkpoint row is already gone; this copy only feeds a merge */
-  }
-}
-
 /** Non-React reader, mirroring getSettings(). */
 export const getProjects = (): ProjectsCache => {
   const s = useProjects.getState();
-  return { version: s.version, activeId: s.activeId, projects: s.projects };
+  return { version: s.version, activeId: s.activeId, openIds: s.openIds, projects: s.projects };
 };
