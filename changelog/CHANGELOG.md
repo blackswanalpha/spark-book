@@ -21,6 +21,7 @@ One window with every open project beside the others, and three new surfaces: so
 - **Video desk.** Marks, notes with their time, crop guides and exports beside the player. Exports run ffmpeg in a terminal and never overwrite a file. Notes are kept in a Markdown file next to the clip.
 - **Reopen closed tab (Ctrl+Shift+T)**, tabs that can be dragged and middle-clicked, and Next and Previous Tab with Ctrl+Tab.
 - **The terminal sits under the editor** and can fill the window. A shell can move to a window of its own and keeps running.
+- **Unsaved text comes back after a crash or a power cut**, named or not, in the tab it was in. It is kept in the app's own folder, readable by you only, and removed when you save or let it go.
 - **Files changed on disk are noticed.** An open file without edits is loaded again. One with edits asks.
 - **Pictures can be pasted or dropped into Markdown.** They are written beside the file.
 
@@ -36,6 +37,11 @@ One window with every open project beside the others, and three new surfaces: so
 ### Fixed
 
 - **A failed save is never reported as saved**, and a save cannot be cut short: the new file is written in full before it takes the old one's place.
+- **Saving never replaces a file the app can no longer read as text.** It asks, as with any other change on disk.
+- **Saving, renaming and closing at the same moment keep the edit in one file.** A rename during a save left it under the old name.
+- **Save As changes the file in the project you are in.** Another project that showed the same file was moved along.
+- **An answer to "Save changes?" counts for the file it named only**, and shortcuts wait while a dialog is open.
+- **A project comes back with all its tabs.** Those past the twentieth were dropped, and files opened without a folder were forgotten.
 - **Rich text keeps everything it opens.** Bold or a link on inline code was lost, and bold across a line break could delete text. A file that Rich cannot hold opens read-only.
 - **The Markdown preview no longer hangs on common code fences**, and a link in it no longer takes the window away from the app.
 - **Editing a file with Windows line endings keeps them.** Every line was rewritten.
