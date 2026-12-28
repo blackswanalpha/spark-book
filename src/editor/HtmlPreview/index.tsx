@@ -17,9 +17,9 @@
    • Browser mock: works with MEMORY_FS.
    ============================================================ */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { EditorView, keymap, lineNumbers, highlightActiveLine } from "@codemirror/view";
+import { EditorView, keymap, highlightActiveLine } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { html as htmlLang } from "@codemirror/lang-html";
 import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, HighlightStyle } from "@codemirror/language";
 import { tagExtension } from "../CodeEditor/highlightBridge";
@@ -27,12 +27,13 @@ import { useDocs } from "@store/documents";
 import { useTheme } from "@theme/ThemeProvider";
 import { Button } from "@ui/Button";
 import { bundleHtml } from "./bundle";
+import { documentText } from "@editor/shared/text/documentText";
+import { editorSettings } from "@editor/shared/text/editorSettings";
 import "./HtmlPreview.css";
 import "../editor.css";
 
 export function HtmlPreview({ docId }: { docId: string }) {
   const doc = useDocs((s) => s.docs[docId]);
-  const setRaw = useDocs((s) => s.setRaw);
   const { isDark } = useTheme();
 
   const [srcDoc, setSrcDoc] = useState<string>(doc?.raw ?? "");
@@ -51,12 +52,13 @@ export function HtmlPreview({ docId }: { docId: string }) {
   useEffect(() => {
     if (!ref.current || !doc) return;
     if (!showCode) return;
+    const text = documentText(docId);
     const state = EditorState.create({
-      doc: doc.raw,
+      doc: text.doc,
       extensions: [
-        lineNumbers(),
+        editorSettings(docId),
+        text.extensions,
         highlightActiveLine(),
-        history(),
         bracketMatching(),
         htmlLang(),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
@@ -69,9 +71,6 @@ export function HtmlPreview({ docId }: { docId: string }) {
         ])),
         keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
         themeComp.of(EditorView.theme({}, { dark: isDark })),
-        EditorView.updateListener.of((v) => {
-          if (v.docChanged) setRaw(docId, v.state.doc.toString());
-        }),
       ],
     });
     const v = new EditorView({ state, parent: ref.current });
@@ -85,16 +84,6 @@ export function HtmlPreview({ docId }: { docId: string }) {
     if (!v) return;
     v.dispatch({ effects: themeComp.reconfigure(EditorView.theme({}, { dark: isDark })) });
   }, [isDark]);
-
-  // Keep CM in sync when doc changes externally (e.g. file reload) but avoid loop
-  useEffect(() => {
-    const v = viewRef.current;
-    if (!v || !doc) return;
-    const cur = v.state.doc.toString();
-    if (cur !== doc.raw) {
-      v.dispatch({ changes: { from: 0, to: cur.length, insert: doc.raw } });
-    }
-  }, [doc?.raw]);
 
   const rebuild = useCallback(async () => {
     if (!doc) return;
@@ -166,9 +155,9 @@ export function HtmlPreview({ docId }: { docId: string }) {
             title="HTML preview"
             className={`html-preview__frame ${device === "mobile" ? "html-preview__frame--mobile" : ""}`}
             srcDoc={srcDoc}
-            sandbox="allow-scripts allow-forms allow-popups allow-same-origin"
-            // allow-same-origin is needed so the iframe can use data: URIs and not be doubly isolated,
-            // but we do NOT allow top navigation. Scripts run isolated in srcDoc.
+            // Never allow-same-origin: a srcdoc frame would share the app's
+            // origin, and its scripts could call the host through `parent`.
+            sandbox="allow-scripts allow-forms allow-popups"
             loading="eager"
           />
           <span className="html-preview__dev-hint">no-server · bundled via bridge · {device}</span>

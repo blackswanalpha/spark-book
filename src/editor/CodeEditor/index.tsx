@@ -14,7 +14,6 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import {
   EditorView,
-  lineNumbers,
   highlightActiveLine,
   keymap,
   type ViewUpdate,
@@ -25,17 +24,15 @@ import {
   StateCommand,
   EditorSelection,
   type ChangeSpec,
-  type Extension,
 } from "@codemirror/state";
 import {
   defaultKeymap,
-  history,
   historyKeymap,
   indentWithTab,
   toggleComment,
   isolateHistory,
 } from "@codemirror/commands";
-import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
+import { highlightSelectionMatches } from "@codemirror/search";
 import {
   bracketMatching,
   indentOnInput,
@@ -57,7 +54,6 @@ import {
   langFor,
   langIdOf,
 } from "./languages";
-import { indentUnit } from "@codemirror/language";
 import { useDocs } from "@store/documents";
 import { useSettings } from "@store/settings";
 import { useTheme } from "@theme/ThemeProvider";
@@ -66,16 +62,13 @@ import { LangLogo } from "@ui/LangLogo";
 import "../editor.css";
 import "./CodeEditor.css";
 import { onRevealRequest, restoreViewState, trackScroll } from "./viewState";
-import { bindEditEvents } from "./editEvents";
+import { bindEditEvents, findKeymap } from "./editEvents";
+import { documentText } from "@editor/shared/text/documentText";
+import { editorSettings, toggleWordWrap } from "@editor/shared/text/editorSettings";
 import { canFormat, formatErrorMessage, formatSource } from "./format";
 
-/* ----------------------------------------------------------------
-   Per-doc word-wrap preference (module-level ref)
-   Stores word-wrap prefs by docId, plus a "current language"
-   key used by the fallback comment-toggle command.
-   ---------------------------------------------------------------- */
-type WrapMapValue = boolean | string;
-const wordWrapByDoc: Map<string, WrapMapValue> = new Map();
+/* The language on screen, for the fallback comment-toggle command. */
+let activeLangId = "";
 
 /* ----------------------------------------------------------------
    Comment-toggle helper (uses CodeMirror's toggleComment when
@@ -88,9 +81,7 @@ type LineEditSpec = { from: number; to: number; insert: string };
 const lineCommentCmd: StateCommand = ({ state, dispatch }) => {
   if (toggleComment({ state, dispatch })) return true;
 
-  const lang = wordWrapByDoc.get("__lang__");
-  const langId = typeof lang === "string" ? lang : "js";
-  const prefix = LANG_COMMENT[langId] || "// ";
+  const prefix = LANG_COMMENT[activeLangId] || "// ";
   const sel = state.selection.main;
   const fromLine = state.doc.lineAt(sel.from);
   const toLine = state.doc.lineAt(sel.to);
@@ -137,16 +128,6 @@ const goToLineCmd = (line: number): StateCommand => ({ state, dispatch }) => {
   return true;
 };
 
-/* Font size has to reach the scroller and the gutter together, or the
-   line numbers stop lining up with the lines they number. */
-function typeTheme(fontSize: number): Extension {
-  return EditorView.theme({
-    "&": { fontSize: `${fontSize}px` },
-    ".cm-scroller": { fontSize: `${fontSize}px`, lineHeight: "1.55" },
-    ".cm-gutters": { fontSize: `${fontSize}px` },
-  });
-}
-
 /* ----------------------------------------------------------------
    Component
    ---------------------------------------------------------------- */
@@ -161,39 +142,28 @@ function requestFormat(): boolean {
   return true;
 }
 
+/** Key binding → the same event the Go to Line command sends. */
+function requestGoToLine(): boolean {
+  window.dispatchEvent(new CustomEvent("spark:code:gotoLine"));
+  return true;
+}
+
 export function CodeEditor({ docId, onCursor }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const langComp = useRef(new Compartment()).current;
   const themeComp = useRef(new Compartment()).current;
-  const wrapComp = useRef(new Compartment()).current;
-  /* Settings-driven extensions get their own compartments so a
-     preference change reconfigures the running view instead of
-     rebuilding the editor and losing history and cursor. */
-  const typeComp = useRef(new Compartment()).current;
-  const gutterComp = useRef(new Compartment()).current;
-  const indentComp = useRef(new Compartment()).current;
 
   const doc = useDocs((s) => s.docs[docId]);
-  const setRaw = useDocs((s) => s.setRaw);
   const setCursor = useDocs((s) => s.setCursor);
   const setScroll = useDocs((s) => s.setScroll);
   const { isDark } = useTheme();
 
-  const fontSize = useSettings((s) => s.settings.editor.fontSize);
   const tabSize = useSettings((s) => s.settings.editor.tabSize);
-  const showLineNumbers = useSettings((s) => s.settings.editor.lineNumbers);
-  const defaultWrap = useSettings((s) => s.settings.editor.wordWrap);
 
-  /* The build effect below runs only on docId, so it must not close over
-     a stale settings snapshot; the refs give it today's values without
-     making it a dependency. */
-  const initialRef = useRef({ fontSize, tabSize, showLineNumbers, defaultWrap });
-  initialRef.current = { fontSize, tabSize, showLineNumbers, defaultWrap };
-
-  /* Persisted caret and scroll for this doc, read through a ref for the
-     same reason: depending on doc.cursor would rebuild the whole view on
-     every keystroke. */
+  /* Persisted caret and scroll for this doc, read through a ref: the
+     build effect below runs only on docId, and depending on doc.cursor
+     would rebuild the whole view on every keystroke. */
   const restoreRef = useRef({ cursor: doc?.cursor, scrollTop: doc?.scrollTop });
   restoreRef.current = { cursor: doc?.cursor, scrollTop: doc?.scrollTop };
 
@@ -210,23 +180,20 @@ export function CodeEditor({ docId, onCursor }: Props) {
     [doc?.name, doc?.language],
   );
   useEffect(() => {
-    wordWrapByDoc.set("__lang__", currentLangId);
+    activeLangId = currentLangId;
   }, [currentLangId]);
 
   /* -- Build the editor once per docId ------------------------ */
   useEffect(() => {
     if (!ref.current || !doc) return;
-    const init = initialRef.current;
-    const initialWrap = wordWrapByDoc.get(docId) ?? init.defaultWrap;
+    const text = documentText(docId);
     const state = EditorState.create({
-      doc: doc.raw,
+      doc: text.doc,
       extensions: [
-        gutterComp.of(init.showLineNumbers ? lineNumbers() : []),
-        typeComp.of(typeTheme(init.fontSize)),
-        indentComp.of([EditorState.tabSize.of(init.tabSize), indentUnit.of(" ".repeat(init.tabSize))]),
+        editorSettings(docId),
+        text.extensions,
         highlightActiveLine(),
         highlightSelectionMatches(),
-        history(),
         bracketMatching(),
         indentOnInput(),
         foldGutter(),
@@ -268,18 +235,18 @@ export function CodeEditor({ docId, onCursor }: Props) {
           // one. Only the menu reached it before; the keys did nothing.
           { key: "Mod-Shift-i", run: requestFormat, preventDefault: true },
           { key: "Shift-Alt-f", run: requestFormat, preventDefault: true },
+          // Ahead of the find keys, where Ctrl+G is Find Next.
+          { key: "Mod-g", run: requestGoToLine, preventDefault: true },
           ...defaultKeymap,
           ...historyKeymap,
-          ...searchKeymap,
+          ...findKeymap,
           ...foldKeymap,
           indentWithTab,
           { key: "Mod-/", run: lineCommentCmd },
         ]),
         langComp.of(langFor(doc.name, doc.language, doc.raw)),
         themeComp.of(EditorView.theme({}, { dark: isDark })),
-        wrapComp.of(initialWrap ? EditorView.lineWrapping : []),
         EditorView.updateListener.of((v: ViewUpdate) => {
-          if (v.docChanged) setRaw(docId, v.state.doc.toString());
           if (v.selectionSet || v.docChanged) {
             const pos = v.state.selection.main.head;
             const line = v.state.doc.lineAt(pos);
@@ -322,23 +289,6 @@ export function CodeEditor({ docId, onCursor }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc?.language, doc?.name]);
 
-  /* -- Adopt changes the store made behind the editor's back --
-     undo/redo, Revert File, and any future external reload write to the
-     store; without this the view kept showing the old text and the next
-     keystroke wrote it straight back. */
-  useEffect(() => {
-    const v = viewRef.current;
-    if (!v || doc?.raw == null) return;
-    const current = v.state.doc.toString();
-    if (current === doc.raw) return;
-    // Hold the cursor where it was, clamped to the new length.
-    const anchor = Math.min(v.state.selection.main.anchor, doc.raw.length);
-    v.dispatch({
-      changes: { from: 0, to: current.length, insert: doc.raw },
-      selection: { anchor },
-    });
-  }, [doc?.raw]);
-
   /* -- Theme swap -------------------------------------------- */
   useEffect(() => {
     const v = viewRef.current;
@@ -348,35 +298,10 @@ export function CodeEditor({ docId, onCursor }: Props) {
     });
   }, [isDark]);
 
-  /* -- Settings swaps ---------------------------------------- */
-  useEffect(() => {
-    viewRef.current?.dispatch({ effects: typeComp.reconfigure(typeTheme(fontSize)) });
-  }, [fontSize, typeComp]);
-
-  useEffect(() => {
-    viewRef.current?.dispatch({
-      effects: gutterComp.reconfigure(showLineNumbers ? lineNumbers() : []),
-    });
-  }, [showLineNumbers, gutterComp]);
-
-  useEffect(() => {
-    viewRef.current?.dispatch({
-      effects: indentComp.reconfigure([
-        EditorState.tabSize.of(tabSize),
-        indentUnit.of(" ".repeat(tabSize)),
-      ]),
-    });
-  }, [tabSize, indentComp]);
-
   /* -- Toolbar handlers -------------------------------------- */
   const openGoTo = useCallback(() => {
     setGotoOpen(true);
     setGotoValue("");
-    requestAnimationFrame(() => {
-      const el = ref.current?.querySelector<HTMLInputElement>(".code-editor__goto input");
-      el?.focus();
-      el?.select();
-    });
   }, []);
 
   const submitGoTo = useCallback(() => {
@@ -407,14 +332,7 @@ export function CodeEditor({ docId, onCursor }: Props) {
   }, []);
 
   const toggleWrapAction = useCallback(() => {
-    const v = viewRef.current;
-    if (!v) return;
-    const cur = wordWrapByDoc.get(docId);
-    const next = typeof cur === "boolean" ? !cur : false;
-    wordWrapByDoc.set(docId, next);
-    v.dispatch({
-      effects: wrapComp.reconfigure(next ? EditorView.lineWrapping : []),
-    });
+    if (viewRef.current) toggleWordWrap(viewRef.current, docId);
   }, [docId]);
 
   const formatAction = useCallback(() => {
@@ -519,6 +437,7 @@ export function CodeEditor({ docId, onCursor }: Props) {
           <span className="code-editor__goto">
             <span className="code-editor__goto-label">Go to line:</span>
             <input
+              autoFocus
               type="text"
               inputMode="numeric"
               value={gotoValue}

@@ -1,23 +1,31 @@
 /* ============================================================
    sparkBook · src/editor/CodeEditor/editEvents.ts
-   Edit → Find / Replace and the Selection menu, shared by the
-   two CodeMirror surfaces (code and markdown). Only the active
+   Edit → Find / Replace and the Selection menu, with the keys the
+   menu shows for them, shared by the two CodeMirror surfaces (code
+   and markdown). Only the active
    document's surface is mounted, so a window listener already
    reaches the right view.
    ============================================================ */
-import type { EditorView } from "@codemirror/view";
+import type { EditorView, KeyBinding } from "@codemirror/view";
 import type { StateCommand } from "@codemirror/state";
 import { selectAll, copyLineUp, copyLineDown, moveLineUp, moveLineDown } from "@codemirror/commands";
-import { openSearchPanel } from "@codemirror/search";
+import { openSearchPanel, searchKeymap } from "@codemirror/search";
 
 /* Find and Replace share CodeMirror's single search panel; Replace
    only moves the caret to the panel's replace field. */
-function openReplace(v: EditorView) {
+function openReplace(v: EditorView): boolean {
   openSearchPanel(v);
   const field = v.dom.querySelector<HTMLInputElement>(".cm-search input[name=replace]");
   field?.focus();
   field?.select();
+  return true;
 }
+
+/** CodeMirror's search keys, plus Replace, which it has no key for. */
+export const findKeymap: KeyBinding[] = [
+  { key: "Mod-h", run: openReplace, scope: "editor search-panel" },
+  ...searchKeymap,
+];
 
 const SELECTION_COMMANDS: Record<string, StateCommand> = {
   "spark:selection:selectAll": selectAll,

@@ -5,21 +5,20 @@
    an inline link editor, and listeners for the global format,
    word-wrap, and Select All command events.
    ============================================================ */
-import { useEditor, EditorContent, BubbleMenu } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import Link from "@tiptap/extension-link";
+import { EditorContent, BubbleMenu, useEditorState } from "@tiptap/react";
+import { posToDOMRect, type Editor } from "@tiptap/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDocs } from "@store/documents";
 import { Icon } from "@ui/Icon";
 import { Button } from "@ui/Button";
 import { Input } from "@ui/Input";
-import { Popover, PopoverContent } from "@ui/Popover";
+import { Popover, PopoverAnchor, PopoverContent } from "@ui/Popover";
 import { motion } from "@motion/index";
 import "../editor.css";
 import "./RichEditor.css";
 import { restoreElementScroll, trackElementScroll } from "@editor/CodeEditor/viewState";
-import { Extension, type JSONContent } from "@tiptap/core";
-import { loadMarkdown, richFormat, toMarkdown, type RichFormat } from "./markdown";
+import { followLink } from "@editor/shared/text/followLink";
+import { holdSession, richSession } from "./session";
 
 /* ----------------------------------------------------------------
    Slash menu definition. A flat list of block transforms the
@@ -29,8 +28,8 @@ type SlashItem = {
   id: string;
   label: string;
   icon: string;
-  apply: (e: ReturnType<typeof useEditor>) => void;
-  isActive?: (e: ReturnType<typeof useEditor>) => boolean;
+  apply: (e: Editor) => void;
+  isActive?: (e: Editor) => boolean;
 };
 
 const SLASH_ITEMS: SlashItem[] = [
@@ -97,69 +96,19 @@ const SLASH_ITEMS: SlashItem[] = [
   },
 ];
 
-/* Ctrl+[ / Ctrl+] promote and demote headings, as the Format menu lists.
-   Routed through the menu's own event so there is one implementation. */
-const HeadingKeys = Extension.create({
-  name: "sparkHeadingKeys",
-  addKeyboardShortcuts() {
-    const send = (kind: string) => () => {
-      window.dispatchEvent(new CustomEvent(`spark:rich:format:${kind}`));
-      return true;
-    };
-    return { "Mod-[": send("headingPromote"), "Mod-]": send("headingDemote") };
-  },
-});
-
-/* Module-level, so the markdown parser built from them is built once.
-   HeadingKeys adds no schema, so the markdown schema is unaffected. */
-const EXTENSIONS = [
-  StarterKit.configure({ codeBlock: { HTMLAttributes: { class: "rich-code" } } }),
-  Link.configure({ openOnClick: false, HTMLAttributes: { rel: "noreferrer noopener" } }),
-  HeadingKeys,
-];
-
-interface RichLoad {
-  /** What edits are saved as; null when rich text cannot hold the file. */
-  format: RichFormat | null;
-  content: JSONContent | string;
-  readOnlyReason: string | null;
-  normalises: boolean;
-}
-
-/** Decide, once per document, what the surface shows and writes back. */
-function loadFor(name: string | null, raw: string): RichLoad {
-  const format = richFormat(name, raw);
-  if (format === "markdown") return { format, ...loadMarkdown(raw, EXTENSIONS) };
-  if (format === "html") {
-    return { format, content: tryParseHtml(raw) ?? "", readOnlyReason: null, normalises: false };
-  }
-  return { format: null, content: "", readOnlyReason: null, normalises: false };
-}
-
 export function RichEditor({ docId }: { docId: string }) {
   const doc = useDocs((s) => s.docs[docId]);
-  const setRaw = useDocs((s) => s.setRaw);
   const setScroll = useDocs((s) => s.setScroll);
   const setMode = useDocs((s) => s.setMode);
-  // What the file is does not change while it is open in this surface,
-  // and re-deciding on every keystroke would re-parse the whole text.
-  const [load] = useState(() => loadFor(doc?.path ?? doc?.name ?? null, doc?.raw ?? ""));
-  const writable = load.format !== null && load.readOnlyReason === null;
-  const editor = useEditor({
-    extensions: EXTENSIONS,
-    content: load.content,
-    editable: writable,
-    onUpdate: ({ editor }) => {
-      // A read-only view never writes: menu and palette commands can still
-      // change what it shows, and serialising that would drop the content
-      // that made it read-only.
-      if (!writable) return;
-      // Markdown stays markdown. Writing HTML here is what used to turn a
-      // .md file into HTML on the first keystroke.
-      if (load.format === "markdown") setRaw(docId, toMarkdown(editor.state.doc));
-      else setRaw(docId, editor.getHTML());
-    },
-  });
+  const [session] = useState(() => richSession(docId));
+  const { editor, load, writable } = session;
+  // The toolbar, the notice and the block count read the editor directly.
+  useEditorState({ editor, selector: ({ transactionNumber }) => transactionNumber });
+  useEffect(() => holdSession(docId, session), [docId, session]);
+  useEffect(() => {
+    if (doc) session.adopt(doc.path ?? doc.name, doc.raw);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, doc?.raw]);
 
   // Local UI state
   const [slashOpen, setSlashOpen] = useState(false);
@@ -169,6 +118,9 @@ export function RichEditor({ docId }: { docId: string }) {
   const [linkHref, setLinkHref] = useState("");
   const [wrapped, setWrapped] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const selectionRef = useRef({
+    getBoundingClientRect: () => posToDOMRect(editor.view, editor.state.selection.from, editor.state.selection.to),
+  });
 
   /* Persisted scroll offset, read through a ref so the effect below is
      keyed on docId alone rather than re-running on every keystroke. */
@@ -179,7 +131,6 @@ export function RichEditor({ docId }: { docId: string }) {
      scrolls — .editor, which EditorContent carries. It only exists once
      the editor has mounted, hence the editor dependency. */
   useEffect(() => {
-    if (!editor) return;
     const el = containerRef.current?.querySelector<HTMLElement>(".editor--rich");
     if (!el) return;
     const cancelRestore = restoreElementScroll(el, scrollRef.current);
@@ -193,20 +144,11 @@ export function RichEditor({ docId }: { docId: string }) {
     };
   }, [editor, docId, setScroll]);
 
-  // Keep editor in sync if the doc is reset externally
-  useEffect(() => {
-    if (!editor || !doc) return;
-    if (doc.raw && doc.raw !== editor.getHTML()) {
-      // do not clobber; only if the doc was just opened
-    }
-  }, [docId]);
-
   /* ----------------------------------------------------------------
      Slash menu: detect a `/` typed at the start of an empty block
      and position the picker near the cursor.
      ---------------------------------------------------------------- */
   useEffect(() => {
-    if (!editor) return;
     const root = editor.view.dom as HTMLElement;
     const onKey = (event: KeyboardEvent): void => {
       // Close on Esc
@@ -296,7 +238,6 @@ export function RichEditor({ docId }: { docId: string }) {
      Global format events — wired by the command palette / shortcuts
      ---------------------------------------------------------------- */
   useEffect(() => {
-    if (!editor) return;
     const onBold = () => editor.chain().focus().toggleBold().run();
     const onItalic = () => editor.chain().focus().toggleItalic().run();
     const onCode = () => editor.chain().focus().toggleCode().run();
@@ -320,7 +261,6 @@ export function RichEditor({ docId }: { docId: string }) {
      number (H1 falls back to a paragraph), demote raises it up to H6.
      ---------------------------------------------------------------- */
   useEffect(() => {
-    if (!editor) return;
     const shiftHeading = (delta: 1 | -1) => {
       const cur = editor.isActive("heading") ? (editor.getAttributes("heading").level as number) : 0;
       const next = Math.max(0, Math.min(6, cur + delta));
@@ -363,31 +303,33 @@ export function RichEditor({ docId }: { docId: string }) {
      Link editor
      ---------------------------------------------------------------- */
   const openLinkEditor = useCallback(() => {
-    if (!editor) return;
     const prev = (editor.getAttributes("link").href as string | undefined) ?? "";
     setLinkHref(prev);
     setLinkOpen(true);
   }, [editor]);
 
-  const applyLink = useCallback(() => {
-    if (!editor) return;
-    const href = linkHref.trim();
+  const applyLink = useCallback((typed: string) => {
+    const href = typed.trim();
     if (href === "") {
       editor.chain().focus().extendMarkRange("link").unsetLink().run();
     } else {
       editor.chain().focus().extendMarkRange("link").setLink({ href }).run();
     }
     setLinkOpen(false);
-  }, [editor, linkHref]);
+  }, [editor]);
 
-  const blockCount = editor?.state.doc.childCount ?? 0;
+  const sourceLabel = load.format === null ? "Code" : load.format === "html" ? "HTML" : "Markdown";
+  const blockCount = editor.state.doc.childCount;
+
+  /* While editing, a click on a link only places the caret. */
+  const openLink = (e: React.MouseEvent) => {
+    if (!writable) followLink(e, doc?.path ?? null);
+  };
 
   const slashStyle = useMemo<React.CSSProperties | undefined>(() => {
     if (!slashPos) return undefined;
     return { left: slashPos.x, top: slashPos.y + 4 };
   }, [slashPos]);
-
-  if (!editor) return <div className="editor editor--rich" />;
 
   return (
     <div
@@ -505,8 +447,10 @@ export function RichEditor({ docId }: { docId: string }) {
         </BubbleMenu>
       )}
 
-      {/* ---- Link popover (anchored to the bubble trigger) ---- */}
+      {/* ---- Link popover, under the selection. With no anchor it
+          is placed above the window, where it cannot be clicked. ---- */}
       <Popover open={linkOpen} onOpenChange={setLinkOpen}>
+        <PopoverAnchor virtualRef={selectionRef} />
         <PopoverContent
           className="rich-linkpop"
           side="bottom"
@@ -524,7 +468,7 @@ export function RichEditor({ docId }: { docId: string }) {
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                applyLink();
+                applyLink(linkHref);
               } else if (e.key === "Escape") {
                 e.preventDefault();
                 setLinkOpen(false);
@@ -536,7 +480,7 @@ export function RichEditor({ docId }: { docId: string }) {
             type="button"
             className="rich-linkpop__btn rich-linkpop__btn--danger"
             title="Remove link"
-            onClick={() => { setLinkHref(""); applyLink(); }}
+            onClick={() => applyLink("")}
           >
             <Icon name="close" size={12} />
           </button>
@@ -554,23 +498,32 @@ export function RichEditor({ docId }: { docId: string }) {
             {load.format === null
               ? "Rich text edits Markdown and HTML files. Switch to Code to edit this one."
               : load.readOnlyReason
-                ? `${load.readOnlyReason} Rich text cannot keep that, so this view is read-only. Switch to Markdown to edit.`
-                : "Edits here are saved as Markdown. Some formatting, such as list markers and heading style, is rewritten."}
+                ? `${load.readOnlyReason} Rich text cannot keep that, so this view is read-only. Switch to ${sourceLabel} to edit.`
+                : load.format === "html"
+                  ? "Edits here are saved as plain HTML. Line breaks and indentation between tags are rewritten."
+                  : "Edits here are saved as Markdown. Some formatting, such as list markers and heading style, is rewritten."}
           </span>
           {(load.format === null || load.readOnlyReason) && (
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => setMode(docId, load.format === null ? "code" : "markdown")}
+              onClick={() => setMode(docId, load.format ?? "code")}
             >
-              {load.format === null ? "Switch to Code" : "Switch to Markdown"}
+              Switch to {sourceLabel}
             </Button>
           )}
         </div>
       )}
 
       {/* ---- Surface ----------------------------------------- */}
-      {load.format !== null && <EditorContent editor={editor} className="editor editor--rich" />}
+      {load.format !== null && (
+        <EditorContent
+          editor={editor}
+          className="editor editor--rich"
+          onClick={openLink}
+          onAuxClick={openLink}
+        />
+      )}
 
       {/* ---- Slash menu -------------------------------------- */}
       {slashOpen && slashStyle && (
@@ -590,7 +543,6 @@ export function RichEditor({ docId }: { docId: string }) {
               className={["rich-slash__item", i === activeIdx ? "is-active" : ""].filter(Boolean).join(" ")}
               onMouseEnter={() => setActiveIdx(i)}
               onClick={() => {
-                if (!editor) return;
                 const { from } = editor.state.selection;
                 editor.chain().focus().deleteRange({ from: from - 1, to: from }).run();
                 item.apply(editor);
@@ -605,10 +557,4 @@ export function RichEditor({ docId }: { docId: string }) {
       )}
     </div>
   );
-}
-
-function tryParseHtml(s?: string): string | null {
-  if (!s) return null;
-  if (s.trim().startsWith("<")) return s;
-  return null;
 }

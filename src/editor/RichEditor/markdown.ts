@@ -151,7 +151,7 @@ export function toMarkdown(doc: PMNode): string {
 
 /* ---------- Loading ---------- */
 
-export interface MarkdownLoad {
+export interface RichContent {
   /** The document in the editor's schema — or, when it could not be
       parsed into it, HTML from the preview renderer so the read-only
       view still shows the text. */
@@ -183,6 +183,11 @@ function parserFor(extensions: readonly AnyExtension[]) {
   return hit;
 }
 
+/** The schema an editor built from `extensions` has. */
+export function schemaFor(extensions: readonly AnyExtension[]): Schema {
+  return parserFor(extensions).schema;
+}
+
 function unsupportedIn(md: string): string[] {
   const found = new Set<string>();
   for (const [re, what] of TEXT_LEVEL_UNSUPPORTED) if (re.test(md)) found.add(what);
@@ -197,7 +202,7 @@ function unsupportedIn(md: string): string[] {
   return [...found];
 }
 
-function listOf(items: string[]): string {
+export function listOf(items: string[]): string {
   if (items.length <= 1) return items[0] ?? "";
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
@@ -206,7 +211,7 @@ function listOf(items: string[]): string {
  * Parse `md` for the editor built from `extensions`. Never throws: content
  * the editor cannot hold comes back read-only with the reason.
  */
-export function loadMarkdown(md: string, extensions: readonly AnyExtension[]): MarkdownLoad {
+export function loadMarkdown(md: string, extensions: readonly AnyExtension[]): RichContent {
   const { parser } = parserFor(extensions);
   const unsupported = unsupportedIn(md);
   let doc: PMNode | null = null;

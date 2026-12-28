@@ -9,9 +9,9 @@
    format commands, and View → Toggle Word Wrap / Preview.
    ============================================================ */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { EditorView, keymap, lineNumbers, highlightActiveLine } from "@codemirror/view";
+import { EditorView, keymap, highlightActiveLine } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown as mdLang } from "@codemirror/lang-markdown";
 import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, HighlightStyle } from "@codemirror/language";
 import { tagExtension } from "../CodeEditor/highlightBridge";
@@ -23,7 +23,10 @@ import { motion } from "@motion/index";
 import { renderMd } from "./renderMd";
 import "../editor.css";
 import { onRevealRequest, restoreViewState, trackScroll } from "@editor/CodeEditor/viewState";
-import { bindEditEvents } from "@editor/CodeEditor/editEvents";
+import { bindEditEvents, findKeymap } from "@editor/CodeEditor/editEvents";
+import { documentText } from "@editor/shared/text/documentText";
+import { editorSettings, toggleWordWrap } from "@editor/shared/text/editorSettings";
+import { followLink } from "@editor/shared/text/followLink";
 
 /** Route a key binding through the same event the Format menu sends. */
 function formatEvent(kind: string): boolean {
@@ -33,7 +36,6 @@ function formatEvent(kind: string): boolean {
 
 export function MarkdownEditor({ docId }: { docId: string }) {
   const doc = useDocs((s) => s.docs[docId]);
-  const setRaw = useDocs((s) => s.setRaw);
   const setCursor = useDocs((s) => s.setCursor);
   const setScroll = useDocs((s) => s.setScroll);
   const ref = useRef<HTMLDivElement>(null);
@@ -41,10 +43,6 @@ export function MarkdownEditor({ docId }: { docId: string }) {
   const [preview, setPreview] = useState(true);
   const { isDark } = useTheme();
   const themeComp = useRef(new Compartment()).current;
-  /* Word wrap is off until toggled, and survives a doc switch because
-     the rebuild reads the ref. */
-  const wrapComp = useRef(new Compartment()).current;
-  const wrapRef = useRef(false);
 
   /* Persisted caret and scroll, read through a ref so the build effect
      below stays keyed on docId alone. */
@@ -53,12 +51,13 @@ export function MarkdownEditor({ docId }: { docId: string }) {
 
   useEffect(() => {
     if (!ref.current || !doc) return;
+    const text = documentText(docId);
     const state = EditorState.create({
-      doc: doc.raw,
+      doc: text.doc,
       extensions: [
-        lineNumbers(),
+        editorSettings(docId),
+        text.extensions,
         highlightActiveLine(),
-        history(),
         bracketMatching(),
         mdLang(),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
@@ -80,12 +79,11 @@ export function MarkdownEditor({ docId }: { docId: string }) {
           { key: "Mod-]", run: () => formatEvent("headingDemote") },
           ...defaultKeymap,
           ...historyKeymap,
+          ...findKeymap,
           indentWithTab,
         ]),
         themeComp.of(EditorView.theme({}, { dark: isDark })),
-        wrapComp.of(wrapRef.current ? EditorView.lineWrapping : []),
         EditorView.updateListener.of((v) => {
-          if (v.docChanged) setRaw(docId, v.state.doc.toString());
           if (v.selectionSet || v.docChanged) {
             const pos = v.state.selection.main.head;
             const ln = v.state.doc.lineAt(pos);
@@ -114,20 +112,6 @@ export function MarkdownEditor({ docId }: { docId: string }) {
     if (!v) return;
     v.dispatch({ effects: themeComp.reconfigure(EditorView.theme({}, { dark: isDark })) });
   }, [isDark]);
-
-  /* Adopt store-side changes (undo/redo, Revert File). Without this the
-     view kept the stale text and the next keystroke wrote it back. */
-  useEffect(() => {
-    const v = viewRef.current;
-    if (!v || doc?.raw == null) return;
-    const current = v.state.doc.toString();
-    if (current === doc.raw) return;
-    const anchor = Math.min(v.state.selection.main.anchor, doc.raw.length);
-    v.dispatch({
-      changes: { from: 0, to: current.length, insert: doc.raw },
-      selection: { anchor },
-    });
-  }, [doc?.raw]);
 
   const html = useMemo(() => renderMd(doc?.raw ?? ""), [doc?.raw]);
 
@@ -268,12 +252,7 @@ export function MarkdownEditor({ docId }: { docId: string }) {
 
   /* View → Toggle Word Wrap / Toggle Preview. */
   useEffect(() => {
-    const onWrap = () => {
-      wrapRef.current = !wrapRef.current;
-      viewRef.current?.dispatch({
-        effects: wrapComp.reconfigure(wrapRef.current ? EditorView.lineWrapping : []),
-      });
-    };
+    const onWrap = () => { if (viewRef.current) toggleWordWrap(viewRef.current, docId); };
     const onPreview = () => setPreview((p) => !p);
     window.addEventListener("spark:view:toggleWordWrap", onWrap);
     window.addEventListener("spark:view:togglePreview", onPreview);
@@ -281,7 +260,7 @@ export function MarkdownEditor({ docId }: { docId: string }) {
       window.removeEventListener("spark:view:toggleWordWrap", onWrap);
       window.removeEventListener("spark:view:togglePreview", onPreview);
     };
-  }, [wrapComp]);
+  }, [docId]);
 
   /* Edit / Selection menu events. */
   useEffect(() => bindEditEvents(() => viewRef.current), []);
@@ -338,6 +317,8 @@ export function MarkdownEditor({ docId }: { docId: string }) {
             initial={{ opacity: 0, x: 8 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ duration: 0.18, ease: [0.2, 0.6, 0.3, 1] }}
+            onClick={(e) => followLink(e, doc?.path ?? null)}
+            onAuxClick={(e) => followLink(e, doc?.path ?? null)}
           >
             <div className="md-rendered" dangerouslySetInnerHTML={{ __html: html }} />
           </motion.div>
