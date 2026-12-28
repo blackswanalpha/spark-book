@@ -1,0 +1,7 @@
+/* Blocks out of view are not laid out. The height stands in for one that
+   has not been measured yet. */
+.md-rendered--long > * {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 60px;
+}
+.md-rendered img { max-width: 100%; }

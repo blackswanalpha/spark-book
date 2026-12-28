@@ -8,7 +8,7 @@
    Also answers the Edit / Selection menu events, the block
    format commands, and View → Toggle Word Wrap / Preview.
    ============================================================ */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { EditorView, keymap, highlightActiveLine } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
 import { defaultKeymap, historyKeymap, indentWithTab } from "@codemirror/commands";
@@ -20,13 +20,16 @@ import { useTheme } from "@theme/ThemeProvider";
 import { Icon } from "@ui/Icon";
 import { Button } from "@ui/Button";
 import { motion } from "@motion/index";
-import { renderMd } from "./renderMd";
+import { Preview } from "./Preview";
 import "../editor.css";
 import { onRevealRequest, restoreViewState, trackScroll } from "@editor/CodeEditor/viewState";
 import { bindEditEvents, findKeymap } from "@editor/CodeEditor/editEvents";
 import { documentText } from "@editor/shared/text/documentText";
 import { editorSettings, toggleWordWrap } from "@editor/shared/text/editorSettings";
+import { useFileDrop } from "@editor/shared/text/fileDrop";
 import { followLink } from "@editor/shared/text/followLink";
+import { isPicture } from "@editor/shared/text/pictures";
+import { bringing } from "./bring";
 
 /** Route a key binding through the same event the Format menu sends. */
 function formatEvent(kind: string): boolean {
@@ -40,6 +43,13 @@ export function MarkdownEditor({ docId }: { docId: string }) {
   const setScroll = useDocs((s) => s.setScroll);
   const ref = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [bring] = useState(() => bringing(docId));
+  useFileDrop(rootRef, (path, at) => {
+    if (!viewRef.current || !isPicture(path)) return false;
+    bring.addFile(viewRef.current, path, at);
+    return true;
+  });
   const [preview, setPreview] = useState(true);
   const { isDark } = useTheme();
   const themeComp = useRef(new Compartment()).current;
@@ -57,6 +67,7 @@ export function MarkdownEditor({ docId }: { docId: string }) {
       extensions: [
         editorSettings(docId),
         text.extensions,
+        bring.extension,
         highlightActiveLine(),
         bracketMatching(),
         mdLang(),
@@ -113,8 +124,6 @@ export function MarkdownEditor({ docId }: { docId: string }) {
     v.dispatch({ effects: themeComp.reconfigure(EditorView.theme({}, { dark: isDark })) });
   }, [isDark]);
 
-  const html = useMemo(() => renderMd(doc?.raw ?? ""), [doc?.raw]);
-
   const insert = useCallback((left: string, right = "") => {
     const v = viewRef.current;
     if (!v) return;
@@ -136,10 +145,10 @@ export function MarkdownEditor({ docId }: { docId: string }) {
     v.focus();
   }, []);
 
-  /* Promote drops one "#" (H1 falls back to a paragraph); demote adds
-     one (a paragraph becomes H1), capped at H6. Applies to every line
-     the selection touches; blank lines are left alone. */
-  const shiftHeading = useCallback((delta: 1 | -1) => {
+  /* Gives every line the selection touches the heading level `next` makes
+     of its own, 0 being a paragraph. Blank lines are left alone when there
+     are others. */
+  const setHeading = useCallback((next: (level: number) => number) => {
     const v = viewRef.current;
     if (!v) return;
     const { from, to } = v.state.selection.main;
@@ -148,18 +157,20 @@ export function MarkdownEditor({ docId }: { docId: string }) {
     const changes: { from: number; to: number; insert: string }[] = [];
     for (let n = first; n <= last; n++) {
       const line = v.state.doc.line(n);
-      if (!line.text.trim()) continue;
+      if (!line.text.trim() && first !== last) continue;
       const m = /^(#{1,6})[ \t]+/.exec(line.text);
       const level = m ? m[1].length : 0;
-      const next = Math.max(0, Math.min(6, level + delta));
-      if (next === level) continue;
+      const wanted = Math.max(0, Math.min(6, next(level)));
+      if (wanted === level) continue;
       changes.push({
         from: line.from,
         to: line.from + (m ? m[0].length : 0),
-        insert: next ? `${"#".repeat(next)} ` : "",
+        insert: wanted ? `${"#".repeat(wanted)} ` : "",
       });
     }
-    if (changes.length) v.dispatch({ changes });
+    // With the caret at the line's start, it goes after the mark.
+    const set = v.state.changes(changes);
+    if (changes.length) v.dispatch({ changes: set, selection: v.state.selection.map(set, 1) });
     v.focus();
   }, []);
 
@@ -188,11 +199,6 @@ export function MarkdownEditor({ docId }: { docId: string }) {
     });
     v.focus();
   }, []);
-
-  const insertImage = useCallback(() => {
-    const url = window.prompt("Image URL", "https://") ?? "";
-    insert(`![alt](${url})`, "");
-  }, [insert]);
 
   useEffect(() => {
     const v = viewRef.current;
@@ -231,8 +237,8 @@ export function MarkdownEditor({ docId }: { docId: string }) {
 
   /* Block formats from the Format menu, via the toolbar's helpers. */
   useEffect(() => {
-    const onPromote = () => shiftHeading(-1);
-    const onDemote = () => shiftHeading(1);
+    const onPromote = () => setHeading((level) => level - 1);
+    const onDemote = () => setHeading((level) => level + 1);
     const onBullet = () => insertAtLineStart("- ");
     const onNumber = () => insertAtLineStart("1. ");
     const onQuote = () => insertAtLineStart("> ");
@@ -248,7 +254,7 @@ export function MarkdownEditor({ docId }: { docId: string }) {
       window.removeEventListener("spark:md:format:listNumber", onNumber);
       window.removeEventListener("spark:md:format:quote", onQuote);
     };
-  }, [shiftHeading, insertAtLineStart]);
+  }, [setHeading, insertAtLineStart]);
 
   /* View → Toggle Word Wrap / Toggle Preview. */
   useEffect(() => {
@@ -265,44 +271,29 @@ export function MarkdownEditor({ docId }: { docId: string }) {
   /* Edit / Selection menu events. */
   useEffect(() => bindEditEvents(() => viewRef.current), []);
 
-  const wordCount = useMemo(() => {
-    const text = doc?.raw ?? "";
-    return text.trim().split(/\s+/).filter(Boolean).length;
-  }, [doc?.raw]);
-
-  const cursorPos = doc?.cursor;
-
   return (
-    <div className={`md-editor ${preview ? "md-editor--with-preview" : ""}`}>
+    <div ref={rootRef} className={`md-editor ${preview ? "md-editor--with-preview" : ""}`}>
       <div className="md-editor__toolbar">
-        <Button size="sm" variant="ghost" icon="h1" onClick={() => insert("# ")} title="Heading 1" />
-        <Button size="sm" variant="ghost" icon="h2" onClick={() => insert("## ")} title="Heading 2" />
-        <Button size="sm" variant="ghost" icon="h3" onClick={() => insert("### ")} title="Heading 3" />
+        <Button size="sm" variant="ghost" icon="h1" onClick={() => setHeading((level) => (level === 1 ? 0 : 1))} title="Heading 1" />
+        <Button size="sm" variant="ghost" icon="h2" onClick={() => setHeading((level) => (level === 2 ? 0 : 2))} title="Heading 2" />
+        <Button size="sm" variant="ghost" icon="h3" onClick={() => setHeading((level) => (level === 3 ? 0 : 3))} title="Heading 3" />
         <span className="md-editor__divider" />
         <Button size="sm" variant="ghost" icon="bold" onClick={() => insert("**", "**")} title="Bold (⌘B)" />
         <Button size="sm" variant="ghost" icon="italic" onClick={() => insert("_", "_")} title="Italic (⌘I)" />
         <Button size="sm" variant="ghost" icon="link" onClick={() => insert("[", "](https://)")} title="Link (⌘K)" />
-        <Button size="sm" variant="ghost" icon="list-ul" onClick={() => insert("- ")} title="Bulleted list" />
-        <Button size="sm" variant="ghost" icon="list-ol" onClick={() => insert("1. ")} title="Numbered list" />
-        <Button size="sm" variant="ghost" icon="quote" onClick={() => insert("> ")} title="Blockquote" />
+        <Button size="sm" variant="ghost" icon="list-ul" onClick={() => insertAtLineStart("- ")} title="Bulleted list" />
+        <Button size="sm" variant="ghost" icon="list-ol" onClick={() => insertAtLineStart("1. ")} title="Numbered list" />
+        <Button size="sm" variant="ghost" icon="quote" onClick={() => insertAtLineStart("> ")} title="Blockquote" />
         <span className="md-editor__divider" />
         <Button size="sm" variant="ghost" icon="code" onClick={() => insert("`", "`")} title="Inline code (⌘E)" />
         <Button size="sm" variant="ghost" icon="divider" onClick={insertDivider} title="Thematic break (---)" />
         <Button size="sm" variant="ghost" icon="check" onClick={() => insertAtLineStart("- [ ] ")} title="Task list" />
-        <Button size="sm" variant="ghost" icon="file" onClick={insertImage} title="Image" />
+        <Button size="sm" variant="ghost" icon="file" onClick={() => insert("![", "](https://)")} title="Image" />
         <Button size="sm" variant="ghost" icon="code" onClick={insertCodeBlock} title="Code block" />
         <span style={{ flex: 1 }} />
-        <span className="md-editor__status" style={{ color: "var(--text-muted)", fontSize: "var(--size-xs, 12px)" }}>
-          <span style={{ marginRight: 12 }}>Markdown</span>
-          <span style={{ marginRight: 12 }}>
-            Ln {cursorPos?.line ?? 1}, Col {cursorPos?.col ?? 1}
-          </span>
-          <span>{wordCount} words</span>
-        </span>
         <Button
           size="sm"
           variant={preview ? "secondary" : "ghost"}
-          icon={preview ? "maximize" : "restore"}
           onClick={() => setPreview((v) => !v)}
         >
           {preview ? "Hide preview" : "Show preview"}
@@ -320,7 +311,7 @@ export function MarkdownEditor({ docId }: { docId: string }) {
             onClick={(e) => followLink(e, doc?.path ?? null)}
             onAuxClick={(e) => followLink(e, doc?.path ?? null)}
           >
-            <div className="md-rendered" dangerouslySetInnerHTML={{ __html: html }} />
+            <Preview raw={doc?.raw ?? ""} docPath={doc?.path ?? null} />
           </motion.div>
         )}
       </div>

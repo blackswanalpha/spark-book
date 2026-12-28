@@ -17,8 +17,11 @@ import { motion } from "@motion/index";
 import "../editor.css";
 import "./RichEditor.css";
 import { restoreElementScroll, trackElementScroll } from "@editor/CodeEditor/viewState";
+import { useFileDrop } from "@editor/shared/text/fileDrop";
 import { followLink } from "@editor/shared/text/followLink";
-import { holdSession, richSession } from "./session";
+import { onHistoryCommand } from "@editor/shared/text/historyCommand";
+import { isPicture } from "@editor/shared/text/pictures";
+import { holdSession, refusePicture, richSession } from "./session";
 
 /* ----------------------------------------------------------------
    Slash menu definition. A flat list of block transforms the
@@ -102,13 +105,18 @@ export function RichEditor({ docId }: { docId: string }) {
   const setMode = useDocs((s) => s.setMode);
   const [session] = useState(() => richSession(docId));
   const { editor, load, writable } = session;
-  // The toolbar, the notice and the block count read the editor directly.
+  // The toolbar and the notice read the editor directly.
   useEditorState({ editor, selector: ({ transactionNumber }) => transactionNumber });
   useEffect(() => holdSession(docId, session), [docId, session]);
   useEffect(() => {
     if (doc) session.adopt(doc.path ?? doc.name, doc.raw);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, doc?.raw]);
+  useEffect(() => onHistoryCommand(docId, (what) => {
+    if (!session.writable) return false;
+    editor.commands[what]();
+    return true;
+  }), [docId, session, editor]);
 
   // Local UI state
   const [slashOpen, setSlashOpen] = useState(false);
@@ -118,6 +126,11 @@ export function RichEditor({ docId }: { docId: string }) {
   const [linkHref, setLinkHref] = useState("");
   const [wrapped, setWrapped] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  useFileDrop(containerRef, (path) => {
+    if (!session.writable || !isPicture(path)) return false;
+    refusePicture();
+    return true;
+  });
   const selectionRef = useRef({
     getBoundingClientRect: () => posToDOMRect(editor.view, editor.state.selection.from, editor.state.selection.to),
   });
@@ -157,8 +170,9 @@ export function RichEditor({ docId }: { docId: string }) {
         setSlashOpen(false);
         return;
       }
-      // Enter / arrows only matter when the menu is open
-      if (!slashOpen) return;
+      // Enter / arrows only matter when the menu is open. While text is
+      // being composed they belong to the input method.
+      if (!slashOpen || event.isComposing) return;
 
       if (event.key === "ArrowDown") {
         event.preventDefault();
@@ -199,7 +213,8 @@ export function RichEditor({ docId }: { docId: string }) {
         setSlashPos({ x: coords.left, y: coords.bottom });
         setActiveIdx(0);
         setSlashOpen(true);
-      } else if (slashOpen && !text.startsWith("/")) {
+      } else {
+        // More was typed: a path, or a comment.
         setSlashOpen(false);
       }
     };
@@ -208,11 +223,12 @@ export function RichEditor({ docId }: { docId: string }) {
       setTimeout(() => setSlashOpen(false), 120);
     };
 
-    root.addEventListener("keydown", onKey);
+    // Before the editor, which would split the line at Enter first.
+    root.addEventListener("keydown", onKey, true);
     root.addEventListener("input", onInput);
     root.addEventListener("blur", onBlur);
     return () => {
-      root.removeEventListener("keydown", onKey);
+      root.removeEventListener("keydown", onKey, true);
       root.removeEventListener("input", onInput);
       root.removeEventListener("blur", onBlur);
     };
@@ -319,7 +335,6 @@ export function RichEditor({ docId }: { docId: string }) {
   }, [editor]);
 
   const sourceLabel = load.format === null ? "Code" : load.format === "html" ? "HTML" : "Markdown";
-  const blockCount = editor.state.doc.childCount;
 
   /* While editing, a click on a link only places the caret. */
   const openLink = (e: React.MouseEvent) => {
@@ -379,10 +394,6 @@ export function RichEditor({ docId }: { docId: string }) {
           <Button size="sm" variant="ghost" icon="divider"
             onClick={() => editor.chain().focus().setHorizontalRule().run()}
             title="Horizontal rule" />
-          <span className="rich-toolbar__spacer" />
-          <span className="rich-toolbar__status" aria-live="polite">
-            {blockCount} {blockCount === 1 ? "block" : "blocks"}
-          </span>
         </div>
       )}
 
@@ -497,6 +508,8 @@ export function RichEditor({ docId }: { docId: string }) {
           <span className="rich-notice__text">
             {load.format === null
               ? "Rich text edits Markdown and HTML files. Switch to Code to edit this one."
+              : load.tooLarge
+                ? `This file is too large for rich text. Switch to ${sourceLabel} to edit it.`
               : load.readOnlyReason
                 ? `${load.readOnlyReason} Rich text cannot keep that, so this view is read-only. Switch to ${sourceLabel} to edit.`
                 : load.format === "html"
@@ -516,7 +529,7 @@ export function RichEditor({ docId }: { docId: string }) {
       )}
 
       {/* ---- Surface ----------------------------------------- */}
-      {load.format !== null && (
+      {load.format !== null && !load.tooLarge && (
         <EditorContent
           editor={editor}
           className="editor editor--rich"

@@ -16,7 +16,8 @@
    HTML file's parent directory (docPath).
    ============================================================ */
 import { readFile } from "@bridge/commands";
-import { joinPath } from "@bridge/commands";
+import { linkTarget, resolveFrom } from "@editor/shared/text/links";
+import { toEditorText } from "@editor/shared/text/lineEndings";
 
 /* Map extension → MIME for image data URIs */
 const MIME: Record<string, string> = {
@@ -31,51 +32,14 @@ const MIME: Record<string, string> = {
   avif: "image/avif",
 };
 
-function isExternal(href: string): boolean {
-  const h = href.trim();
-  if (!h) return true;
-  if (h.startsWith("data:")) return true;
-  if (h.startsWith("blob:")) return true;
-  if (h.startsWith("#")) return true;
-  if (/^(https?:)?\/\//i.test(h)) return true;
-  return false;
-}
-
-function stripQuery(href: string): string {
-  const q = href.indexOf("?");
-  const f = href.indexOf("#");
-  let end = href.length;
-  if (q !== -1) end = Math.min(end, q);
-  if (f !== -1) end = Math.min(end, f);
-  return href.slice(0, end);
-}
-
-function resolveAbsolute(baseDir: string, href: string): string | null {
-  if (isExternal(href)) return null;
-  const clean = stripQuery(href.trim());
-  if (!clean) return null;
-  if (clean.startsWith("/")) return clean; // absolute FS path
-  // relative
-  const joined = joinPath(baseDir || "/", clean);
-  return normalizePath(joined);
-}
-
-function normalizePath(p: string): string {
-  const parts = p.split("/").filter(Boolean);
-  const out: string[] = [];
-  for (const seg of parts) {
-    if (seg === ".") continue;
-    if (seg === "..") out.pop();
-    else out.push(seg);
-  }
-  return "/" + out.join("/");
-}
-
-function dirName(path: string | null): string {
-  if (!path) return "/";
-  const idx = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  if (idx <= 0) return "/";
-  return path.slice(0, idx) || "/";
+/** The file `href` names in the page at `docPath`, or null for an address
+    that is not a file's. */
+function localFile(docPath: string | null, href: string): string | null {
+  const link = href.trim();
+  const target = linkTarget(link);
+  // A Windows path looks like an address whose scheme is one letter.
+  const path = target.kind === "file" ? target.path : /^[a-z]:[\\/]/i.test(link) ? link : null;
+  return path && resolveFrom(docPath ?? "/", path);
 }
 
 /* Attempt to guess MIME from extension */
@@ -120,14 +84,13 @@ export async function bundleHtml(
   if (!raw.trim()) return { html: raw, warnings };
 
   const parser = new DOMParser();
-  const doc = parser.parseFromString(raw, "text/html");
-  const baseDir = dirName(docPath);
+  const doc = parser.parseFromString(toEditorText(raw), "text/html");
 
   // Inline stylesheets
   const links = Array.from(doc.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"][href]'));
   for (const link of links) {
     const href = link.getAttribute("href") ?? "";
-    const abs = resolveAbsolute(baseDir, href);
+    const abs = localFile(docPath, href);
     if (!abs) continue;
     try {
       const css = await readFile(abs);
@@ -154,7 +117,7 @@ export async function bundleHtml(
     let had = false;
     while ((m = importRe.exec(text))) {
       const href = m[1];
-      const abs = resolveAbsolute(baseDir, href);
+      const abs = localFile(docPath, href);
       if (!abs) continue;
       try {
         const css = await readFile(abs);
@@ -171,7 +134,7 @@ export async function bundleHtml(
   const scripts = Array.from(doc.querySelectorAll<HTMLScriptElement>("script[src]"));
   for (const scr of scripts) {
     const src = scr.getAttribute("src") ?? "";
-    const abs = resolveAbsolute(baseDir, src);
+    const abs = localFile(docPath, src);
     if (!abs) continue;
     try {
       const js = await readFile(abs);
@@ -193,7 +156,7 @@ export async function bundleHtml(
     const imgs = Array.from(doc.querySelectorAll<HTMLImageElement>("img[src]"));
     for (const img of imgs) {
       const src = img.getAttribute("src") ?? "";
-      const abs = resolveAbsolute(baseDir, src);
+      const abs = localFile(docPath, src);
       if (!abs) continue;
       const mime = mimeFor(abs);
       // Only inline image-like files

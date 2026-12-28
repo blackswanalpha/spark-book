@@ -38,6 +38,13 @@ const attempt = (what: string, fn: () => Promise<unknown>) => async () => {
 };
 const mod = (key: string) => isMac ? `⌘+${key}` : `Ctrl+${key}`;
 
+/** Shows the editor an undo or redo. Returns whether it is left for the store. */
+function offer(name: string, doc: { id: string; mode: DocMode }): boolean {
+  const free = window.dispatchEvent(new CustomEvent(name, { detail: { docId: doc.id }, cancelable: true }));
+  // These are not text, so the store's copies say nothing about them.
+  return free && !["imageedit", "video", "audio"].includes(doc.mode);
+}
+
 export function buildCommands(): CommandSpec[] {
   /** Go `step` tabs along, around the ends. */
   const cycleTab = (step: 1 | -1) => () => {
@@ -329,24 +336,15 @@ export function buildCommands(): CommandSpec[] {
     { id: "tab.next", title: "Next Tab", category: "View", icon: "arrow-right", shortcut: "Ctrl+Tab", run: cycleTab(1) },
     { id: "tab.prev", title: "Previous Tab", category: "View", icon: "arrow-left", shortcut: "Ctrl+Shift+Tab", run: cycleTab(-1) },
 
-    /* The image editor keeps its own layer-stack history; the text store's
-       raw-string undo cannot express it, so those modes get the event and
-       everything else goes through the store as before. */
+    /* An editor with a history of its own takes the event. The rest is the
+       store's, which would undo an editor's undo. */
     { id: "edit.undo", title: "Undo", category: "Edit", icon: "undo",  shortcut: mod("Z"),
       run: runIfActive((a) => {
-        if (a.mode === "imageedit") {
-          window.dispatchEvent(new CustomEvent("spark:surface:undo", { detail: { docId: a.id } }));
-          return;
-        }
-        useDocs.getState().undo(a.id);
+        if (offer("spark:surface:undo", a)) useDocs.getState().undo(a.id);
       }) },
     { id: "edit.redo", title: "Redo", category: "Edit", icon: "redo",  shortcut: mod("Shift+Z"),
       run: runIfActive((a) => {
-        if (a.mode === "imageedit") {
-          window.dispatchEvent(new CustomEvent("spark:surface:redo", { detail: { docId: a.id } }));
-          return;
-        }
-        useDocs.getState().redo(a.id);
+        if (offer("spark:surface:redo", a)) useDocs.getState().redo(a.id);
       }) },
     {
       id: "code.goToLine", title: "Go to Line", category: "Edit",

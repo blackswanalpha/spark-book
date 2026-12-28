@@ -398,6 +398,30 @@ describe("streamed documents (video, audio)", () => {
   });
 });
 
+describe("undo history", () => {
+  it("does not hold a hundred copies of a large file", () => {
+    useDocs.setState({ docs: {}, order: [], active: null, history: {} });
+    const big = "x".repeat(3_000_000);
+    const id = useDocs.getState().open({ path: "/big.svg", name: "big.svg", raw: big, mode: "svg" });
+    for (let i = 0; i < 60; i++) useDocs.getState().setRaw(id, big + i);
+    const { past } = useDocs.getState().history[id];
+    expect(past.reduce((n, p) => n + p.raw.length, 0)).toBeLessThanOrEqual(20_000_000);
+    useDocs.getState().undo(id);
+    expect(useDocs.getState().docs[id].raw).toBe(big + 58);
+  });
+
+  it("always keeps one step back, however large the file, and a hundred for a small one", () => {
+    useDocs.setState({ docs: {}, order: [], active: null, history: {} });
+    const huge = "x".repeat(21_000_000);
+    const id = useDocs.getState().open({ path: "/huge.svg", name: "huge.svg", raw: huge, mode: "svg" });
+    useDocs.getState().setRaw(id, "small");
+    useDocs.getState().undo(id);
+    expect(useDocs.getState().docs[id].raw.length).toBe(huge.length);
+    for (let i = 0; i < 150; i++) useDocs.getState().setRaw(id, `v${i}`);
+    expect(useDocs.getState().history[id].past).toHaveLength(100);
+  });
+});
+
 describe("viewsOf", () => {
   const views = (name: string, mode: DocMode, raw = "") => viewsOf({ name, mode, raw, binary: isBinaryMode(mode) });
   it.each<[string, DocMode, DocMode[]]>([

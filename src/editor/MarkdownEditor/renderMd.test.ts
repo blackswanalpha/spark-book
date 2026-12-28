@@ -88,3 +88,7 @@ describe("links and code spans", () => {
     },
   );
 });
+
+it("reads a first line that follows a byte order mark", () => {
+  expect(renderMd("\uFEFF# T")).toBe("<h1>T</h1>");
+});

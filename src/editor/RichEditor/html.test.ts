@@ -23,8 +23,6 @@ describe("loadHtml", () => {
     ['<p><code class="language-js">x</code></p>', "class attributes"],
     ['<p><img src="a.png"></p>', "images"],
     ["<table><tr><td>x</td></tr></table>", "tables"],
-    ['<p><a href="x.html"><code>x</code></a></p>', "nested formatting"],
-    ["<p><strong><code>x</code></strong></p>", "nested formatting"],
     ["<pre><strong>x</strong> y</pre>", "nested formatting"],
     ["<p><a>x</a></p>", "nested formatting"],
     ["<p><b>a</b>\n<b>b</b></p>", "nested formatting"],
@@ -44,6 +42,7 @@ describe("loadHtml", () => {
     "<h1>T</h1>\n\n<p>one\n   two<br>\nthree</p>\n<hr>\n<ul>\n  <li>a</li>\n  <li>b <em><strong>c</strong></em>\n    <ol start=\"3\"><li>d</li></ol>\n  </li>\n</ul>",
     "<blockquote>q</blockquote><pre>a\n  b</pre>",
     '<p>caf&eacute; &lt;b&gt; <a href="x.html">x</a></p>',
+    '<p><a href="x.html" title="t"><code>x</code></a> <strong><code>y</code></strong></p>',
   ])("lets %j be edited", (html) => {
     expect(load(html).readOnlyReason).toBeNull();
   });

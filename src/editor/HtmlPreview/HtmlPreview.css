@@ -71,6 +71,7 @@
   display: flex;
   flex-direction: column;
 }
+.html-preview__code[hidden] { display: none; }
 .html-preview__frame-wrap {
   min-width: 0;
   background: white;

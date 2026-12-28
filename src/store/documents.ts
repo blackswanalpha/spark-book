@@ -159,6 +159,19 @@ interface State extends TabGroup {
 }
 interface Snapshot { ir: Document; raw: string }
 
+/** Characters one document's undo history may hold. A step is a whole copy. */
+const HISTORY_ROOM = 20_000_000;
+
+/** `past` with `doc` as it stands, less the oldest steps that do not fit. */
+function remember(past: Snapshot[], doc: Snapshot): Snapshot[] {
+  const steps = [...past, { ir: doc.ir, raw: doc.raw }].slice(-100);
+  let room = HISTORY_ROOM;
+  let from = steps.length - 1;
+  room -= steps[from].raw.length;
+  while (from > 0 && steps[from - 1].raw.length <= room) room -= steps[--from].raw.length;
+  return steps.slice(from);
+}
+
 /** What `open` needs to know about a document. */
 export type DocInit = Partial<OpenDoc> & { name: string };
 
@@ -425,7 +438,7 @@ return {
         docs: { ...s.docs, [id]: { ...current, raw, dirty: raw !== current.savedRaw } },
         history: {
           ...s.history,
-          [id]: { past: [...past, { ir: current.ir, raw: current.raw }].slice(-100), future: [] },
+          [id]: { past: remember(past, current), future: [] },
         },
       };
     });
@@ -441,7 +454,7 @@ return {
         docs: { ...s.docs, [id]: { ...current, ir, dirty: true } },
         history: {
           ...s.history,
-          [id]: { past: [...past, { ir: current.ir, raw: current.raw }].slice(-100), future: [] },
+          [id]: { past: remember(past, current), future: [] },
         },
       };
     });

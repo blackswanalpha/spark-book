@@ -1,15 +1,19 @@
 /* ============================================================
    sparkBook · src/editor/shared/text/lineEndings.ts
 
-   Files end their lines with "\n", "\r\n" or a mixture. The editors
-   only know "\n". These functions carry an edit from the editor's text
-   back to the file's, so a line nobody touched keeps the ending it had.
+   Files end their lines with "\n", "\r\n" or a mixture, and may start
+   with a byte order mark. The editors only know "\n", and would let the
+   user type in front of the mark. These functions carry an edit from the
+   editor's text back to the file's, which keeps both.
    ============================================================ */
 import type { ChangeSet } from "@codemirror/state";
 
+/** The byte order mark `raw` starts with, or "". */
+export const bomOf = (raw: string): string => (raw.startsWith("\uFEFF") ? "\uFEFF" : "");
+
 /** `raw` as an editor holds it. */
 export function toEditorText(raw: string): string {
-  return raw.replace(/\r\n?/g, "\n");
+  return raw.slice(bomOf(raw).length).replace(/\r\n?/g, "\n");
 }
 
 /** The line break `raw` starts out using, or null when it is one line. */
@@ -22,8 +26,8 @@ export function lineBreakOf(raw: string): string | null {
  * outside the changes is copied byte for byte. New lines end in `eol`.
  */
 export function applyToRaw(raw: string, changes: ChangeSet, eol: string): string {
-  let out = "";
-  let at = 0; // offset in raw…
+  let out = bomOf(raw);
+  let at = out.length; // offset in raw…
   let pos = 0; // …and the same place in the editor's text
   const pairs = raw.includes("\r\n");
   const advance = (to: number) => {

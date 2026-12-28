@@ -17,6 +17,7 @@
    • Browser mock: works with MEMORY_FS.
    ============================================================ */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { EditorView, keymap, highlightActiveLine } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
 import { defaultKeymap, historyKeymap, indentWithTab } from "@codemirror/commands";
@@ -27,7 +28,9 @@ import { useDocs } from "@store/documents";
 import { useTheme } from "@theme/ThemeProvider";
 import { Button } from "@ui/Button";
 import { bundleHtml } from "./bundle";
+import { bindEditEvents, findKeymap } from "@editor/CodeEditor/editEvents";
 import { documentText } from "@editor/shared/text/documentText";
+import { useFileDrop } from "@editor/shared/text/fileDrop";
 import { editorSettings } from "@editor/shared/text/editorSettings";
 import "./HtmlPreview.css";
 import "../editor.css";
@@ -44,6 +47,9 @@ export function HtmlPreview({ docId }: { docId: string }) {
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [zoom, setZoom] = useState(1);
 
+  const rootRef = useRef<HTMLDivElement>(null);
+  useFileDrop(rootRef);
+
   // CodeMirror for the HTML source
   const ref = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -51,7 +57,6 @@ export function HtmlPreview({ docId }: { docId: string }) {
 
   useEffect(() => {
     if (!ref.current || !doc) return;
-    if (!showCode) return;
     const text = documentText(docId);
     const state = EditorState.create({
       doc: text.doc,
@@ -69,7 +74,7 @@ export function HtmlPreview({ docId }: { docId: string }) {
           { tag: tagExtension.comment, color: "var(--syn-comment)", fontStyle: "italic" },
           { tag: tagExtension.keyword, color: "var(--syn-keyword)", fontWeight: "600" },
         ])),
-        keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+        keymap.of([...defaultKeymap, ...historyKeymap, ...findKeymap, indentWithTab]),
         themeComp.of(EditorView.theme({}, { dark: isDark })),
       ],
     });
@@ -77,13 +82,20 @@ export function HtmlPreview({ docId }: { docId: string }) {
     viewRef.current = v;
     return () => { v.destroy(); viewRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docId, showCode]);
+  }, [docId]);
 
   useEffect(() => {
     const v = viewRef.current;
     if (!v) return;
     v.dispatch({ effects: themeComp.reconfigure(EditorView.theme({}, { dark: isDark })) });
   }, [isDark]);
+
+  /* Edit / Selection menu events. They bring a hidden source back: the
+     panel or the selection they make would not be seen. */
+  useEffect(() => bindEditEvents(() => {
+    flushSync(() => setShowCode(true));
+    return viewRef.current;
+  }), []);
 
   const rebuild = useCallback(async () => {
     if (!doc) return;
@@ -114,7 +126,7 @@ export function HtmlPreview({ docId }: { docId: string }) {
   if (!doc) return null;
 
   return (
-    <div className={`html-preview ${showCode ? "html-preview--with-code" : ""}`}>
+    <div ref={rootRef} className={`html-preview ${showCode ? "html-preview--with-code" : ""}`}>
       <div className="html-preview__toolbar" role="toolbar" aria-label="HTML preview toolbar">
         <Button size="sm" variant="ghost" icon="refresh" onClick={() => void rebuild()} title="Reload preview" disabled={busy}>
           {busy ? "Bundling…" : "Reload"}
@@ -145,11 +157,10 @@ export function HtmlPreview({ docId }: { docId: string }) {
       )}
 
       <div className="html-preview__split">
-        {showCode && (
-          <div className="html-preview__code">
-            <div ref={ref} className="editor editor--code" style={{ flex: 1, minHeight: 0 }} />
-          </div>
-        )}
+        {/* Hidden, not removed: Edit > Undo needs the source's history. */}
+        <div className="html-preview__code" hidden={!showCode}>
+          <div ref={ref} className="editor editor--code" style={{ flex: 1, minHeight: 0 }} />
+        </div>
         <div className="html-preview__frame-wrap" style={{ zoom: zoom as any }}>
           <iframe
             title="HTML preview"

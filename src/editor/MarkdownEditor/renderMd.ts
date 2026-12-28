@@ -12,6 +12,7 @@
    user input is never injected as raw HTML.
    ============================================================ */
 import { linkTarget } from "@editor/shared/text/links";
+import { toEditorText } from "@editor/shared/text/lineEndings";
 
 const ESC: Record<string, string> = {
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -55,8 +56,11 @@ function startsBlock(line: string): boolean {
   return FENCE.test(line) || /^#{1,6}\s|^[-*+]\s|^\d+\.\s|^>/.test(line);
 }
 
-export function renderMd(src: string): string {
-  const lines = src.replace(/\r\n?/g, "\n").split("\n");
+export const renderMd = (src: string): string => renderBlocks(src).join("\n");
+
+/** The document as HTML, one element to each string. */
+export function renderBlocks(src: string): string[] {
+  const lines = toEditorText(src).split("\n");
   const out: string[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -132,5 +136,5 @@ export function renderMd(src: string): string {
     } while (i < lines.length && lines[i].trim() !== "" && !startsBlock(lines[i]));
     out.push(`<p>${inline(esc(para.join(" ")))}</p>`);
   }
-  return out.join("\n");
+  return out;
 }

@@ -63,12 +63,60 @@ describe.each([
       expect(docOf(id)).toMatchObject({ raw: "one\ntwo\r\n", dirty: false });
     });
 
-    it("follows Edit > Undo", () => {
+    it("follows an undo made in the store", () => {
       const id = show("a\r\nb");
       type("c");
       act(() => useDocs.getState().undo(id));
       expect(shown()).toBe("a\nb");
       expect(docOf(id).raw).toBe("a\r\nb");
+    });
+  });
+
+  describe("a byte order mark", () => {
+    it("is kept, but is no part of the text", () => {
+      const id = show("\uFEFF# a\r\nb");
+      expect(shown()).toBe("# a\nb");
+      type("x", 0);
+      type("!");
+      expect(docOf(id).raw).toBe("\uFEFFx# a\r\nb!");
+      act(() => cmView().dispatch({ changes: { from: 0, to: shown().length } }));
+      expect(docOf(id).raw).toBe("\uFEFF");
+      act(() => useDocs.getState().setRaw(id, "\uFEFFnew"));
+      expect(shown()).toBe("new");
+    });
+  });
+
+  describe("Edit > Undo and Redo", () => {
+    /** Whether the surface took the command, as the menu asks. */
+    const menu = (what: "undo" | "redo", docId: string) => {
+      let free = true;
+      act(() => {
+        free = window.dispatchEvent(new CustomEvent(`spark:surface:${what}`, { detail: { docId }, cancelable: true }));
+      });
+      return !free;
+    };
+
+    it("walk the same history as Ctrl+Z", () => {
+      const id = show("a");
+      type("b");
+      act(() => cmView().dispatch({ selection: { anchor: 0 } }));
+      type("c");
+      act(() => { undo(cmView()); });
+      expect(docOf(id).raw).toBe("ab");
+      expect(menu("undo", id)).toBe(true);
+      expect(docOf(id).raw).toBe("a");
+      expect(menu("undo", id)).toBe(true);
+      expect(docOf(id).raw).toBe("a");
+      menu("redo", id);
+      act(() => { redo(cmView()); });
+      expect(docOf(id).raw).toBe("abc");
+    });
+
+    it("leave other documents alone", () => {
+      const id = show("a");
+      type("b");
+      expect(menu("undo", "another")).toBe(false);
+      expect(docOf(id).raw).toBe("ab");
     });
   });
 

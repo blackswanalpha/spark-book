@@ -64,6 +64,7 @@ import "./CodeEditor.css";
 import { onRevealRequest, restoreViewState, trackScroll } from "./viewState";
 import { bindEditEvents, findKeymap } from "./editEvents";
 import { documentText } from "@editor/shared/text/documentText";
+import { useFileDrop } from "@editor/shared/text/fileDrop";
 import { editorSettings, toggleWordWrap } from "@editor/shared/text/editorSettings";
 import { canFormat, formatErrorMessage, formatSource } from "./format";
 
@@ -151,6 +152,8 @@ function requestGoToLine(): boolean {
 export function CodeEditor({ docId, onCursor }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useFileDrop(rootRef);
   const langComp = useRef(new Compartment()).current;
   const themeComp = useRef(new Compartment()).current;
 
@@ -394,11 +397,10 @@ export function CodeEditor({ docId, onCursor }: Props) {
 
   if (!doc) return null;
 
-  const langLabel = LANG_LABELS[currentLangId] || (currentLangId ? currentLangId.toUpperCase() : "Plain");
-  const cursor = doc.cursor;
+  const langLabel = LANG_LABELS[currentLangId] || (currentLangId ? currentLangId[0].toUpperCase() + currentLangId.slice(1) : "Plain");
 
   return (
-    <div className="code-editor">
+    <div className="code-editor" ref={rootRef}>
       <div className="code-editor__toolbar" role="toolbar" aria-label="Code editor toolbar">
         <Button
           size="sm"
@@ -457,15 +459,9 @@ export function CodeEditor({ docId, onCursor }: Props) {
           </span>
         ) : null}
         <span className="code-editor__spacer" />
-        <span className="code-editor__status" aria-live="polite">
-          <span className="code-editor__langchip">
-            {currentLangId ? <LangLogo langId={currentLangId} size={14} /> : null}
-            <span>{langLabel}</span>
-          </span>
-          <span className="code-editor__status-sep" />
-          <span>Ln {cursor.line}, Col {cursor.col}</span>
-          <span className="code-editor__status-sep" />
-          <span>UTF-8</span>
+        <span className="code-editor__lang">
+          {currentLangId ? <LangLogo langId={currentLangId} size={14} /> : null}
+          <span>{langLabel}</span>
         </span>
       </div>
       <div className="code-editor__body">

@@ -19,7 +19,7 @@ const KEPT_TAGS: Record<string, string> = {
 
 /** What the attributes on kept tags must look like to be kept too. */
 const KEPT_ATTRIBUTES: Record<string, Record<string, RegExp>> = {
-  a: { href: /^/, target: /^/, rel: /^/, class: /^/ },
+  a: { href: /^/, title: /^/, target: /^/, rel: /^/, class: /^/ },
   ol: { start: /^\d+$/, type: /^/ },
   pre: { class: /^rich-code$/ },
 };
@@ -111,7 +111,7 @@ export function loadHtml(raw: string, extensions: readonly AnyExtension[]): Rich
   const found = unsupportedIn(raw, page);
   const written = getHTMLFromFragment(createDocument(raw, schema).content, schema);
   // Every tag is one the schema has, but it may not allow them together:
-  // code inside a link comes back as code alone.
+  // bold inside a code block comes back as plain code.
   if (found.size === 0 && outline(page.body) !== outline(parse(written).body)) found.add("nested formatting");
   const reasons = [...found];
   if (reasons.length > 3) reasons.splice(3, reasons.length, "more");

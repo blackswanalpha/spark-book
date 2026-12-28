@@ -3,6 +3,7 @@
    it dead. */
 import { describe, it, expect, beforeEach } from "vitest";
 import { act, fireEvent, waitFor } from "@testing-library/react";
+import { HtmlPreview } from "@editor/HtmlPreview";
 import { MarkdownEditor } from "@editor/MarkdownEditor";
 import { cmView, mount, openDoc, resetDocs } from "@editor/shared/text/testing";
 import { CodeEditor } from "./index";
@@ -17,7 +18,7 @@ const press = (el: Element, key: string, init: KeyboardEventInit = {}) =>
 const panel = () => document.querySelector(".cm-search");
 const focused = () => (document.activeElement as HTMLInputElement | null)?.name;
 
-describe.each([["Code", CodeEditor], ["Markdown", MarkdownEditor]])("%s", (_name, Surface) => {
+describe.each([["Code", CodeEditor], ["Markdown", MarkdownEditor], ["HTML", HtmlPreview]])("%s", (_name, Surface) => {
   beforeEach(() => { mount(<Surface docId={openDoc({ raw: "one\ntwo\nthree" })} />); });
 
   it("finds with Ctrl+F and closes the panel with Escape", () => {
@@ -34,6 +35,11 @@ describe.each([["Code", CodeEditor], ["Markdown", MarkdownEditor]])("%s", (_name
     press(cmView().contentDOM, "f", { ctrlKey: true });
     press(document.activeElement!, "h", { ctrlKey: true });
     expect(focused()).toBe("replace");
+  });
+
+  it.each([["find", "search"], ["replace", "replace"]])("answers Edit > %s", (command, field) => {
+    act(() => { window.dispatchEvent(new CustomEvent(`spark:edit:${command}`)); });
+    expect(focused()).toBe(field);
   });
 });
 

@@ -2,8 +2,9 @@
    sparkBook · src/editor/shared/text/documentText.ts
 
    Ties a CodeMirror view to its document in the store: edits go to the
-   store, changes made in the store (Edit > Undo, Revert File) come to
-   the view, and the undo history outlives the view.
+   store, changes made in the store (Revert File) come to the view, the
+   Edit menu's Undo and Redo use the view's own history, and that history
+   outlives the view.
 
    Only the active tab's surface is mounted, so switching tabs, modes or
    projects destroys the view. Its undo history is parked here until the
@@ -11,9 +12,10 @@
    ============================================================ */
 import { Annotation, type Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
-import { history, historyField } from "@codemirror/commands";
+import { history, historyField, redo, undo } from "@codemirror/commands";
 import { useDocs } from "@store/documents";
 import { applyToRaw, lineBreakOf, toEditorText } from "./lineEndings";
+import { onHistoryCommand } from "./historyCommand";
 
 interface Parked {
   /** The document's text when its view went away. */
@@ -62,9 +64,14 @@ export function documentText(docId: string): { doc: string; extensions: Extensio
     }),
     ViewPlugin.define((view) => {
       const unsubscribe = useDocs.subscribe((s) => adopt(view, s.docs[docId]?.raw));
+      const stopHistory = onHistoryCommand(docId, (what) => {
+        (what === "undo" ? undo : redo)(view);
+        return true;
+      });
       return {
         destroy() {
           unsubscribe();
+          stopHistory();
           // A closed document leaves the store before its surface unmounts.
           if (!useDocs.getState().docs[docId]) return;
           parked.set(docId, { raw, eol, history: view.state.field(historyField) });

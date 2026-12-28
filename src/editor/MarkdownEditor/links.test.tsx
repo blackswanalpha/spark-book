@@ -1,7 +1,7 @@
 /* Links in the Markdown preview. The webview is the whole app: letting a
    link navigate it threw away every unsaved tab. */
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { fireEvent, waitFor } from "@testing-library/react";
 
 const host = vi.hoisted(() => ({ isTauri: true }));
 
@@ -72,13 +72,10 @@ describe("web and mail links", () => {
     expect(openUrl).not.toHaveBeenCalled();
   });
 
-  it("hand mail to the OS, unless a shell could read a second command in it", async () => {
-    navigates(preview("[x](mailto:a@e.x?subject=hi)").link);
-    expect(openWithOS).toHaveBeenCalledWith("mailto:a@e.x?subject=hi");
-    cleanup();
-    navigates(preview("[x](mailto:a@e.x&calc)", "/other.md").link);
-    await waitFor(() => expect(toasts).toHaveBeenCalled());
-    expect(openWithOS).toHaveBeenCalledTimes(1);
+  it("hand mail to the host with its subject and body", () => {
+    navigates(preview("[x](mailto:a@e.x?subject=hi&body=there)").link);
+    expect(openUrl).toHaveBeenCalledWith("mailto:a@e.x?subject=hi&body=there");
+    expect(openWithOS).not.toHaveBeenCalled();
   });
 });
 
@@ -117,6 +114,22 @@ describe("links within the page", () => {
     pane.scrollTop = 30;
     expect(navigates(link)).toBe(false);
     expect(pane.scrollTop).toBe(430);
+  });
+
+  it("arrive even when blocks on the way turn out taller than assumed", async () => {
+    const { link, pane } = preview("[x](#there)\n\n# There\n");
+    let real = 700; // where the heading is, two frames after the pane gets near it
+    let frames = 0;
+    const frame = () => { if (pane.scrollTop >= 300) frames++; requestAnimationFrame(frame); };
+    frame();
+    pane.getBoundingClientRect = () => new DOMRect(0, 0, 10, 10);
+    pane.querySelector("h1")!.getBoundingClientRect = () => new DOMRect(0, (frames < 3 ? 400 : real) - pane.scrollTop, 10, 10);
+    navigates(link);
+    await waitFor(() => expect(pane.scrollTop).toBe(700));
+    await new Promise((done) => setTimeout(done, 400));
+    real = 900;
+    await new Promise((done) => setTimeout(done, 100));
+    expect(pane.scrollTop).toBe(700); // settled: later changes are the reader's
   });
 
   it("go nowhere for a heading that is not there", () => {

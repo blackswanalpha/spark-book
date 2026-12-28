@@ -7,13 +7,18 @@
    kept until the document closes or its text changes elsewhere.
    ============================================================ */
 import { Editor, Extension } from "@tiptap/core";
+import type { Node as PMNode } from "@tiptap/pm/model";
 import { Selection } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
+import Code from "@tiptap/extension-code";
 import Link from "@tiptap/extension-link";
 import { useDocs } from "@store/documents";
-import { lineBreakOf } from "@editor/shared/text/lineEndings";
+import { bomOf, lineBreakOf } from "@editor/shared/text/lineEndings";
+import { pictureIn } from "@editor/shared/text/pictures";
+import { toast } from "@editor/shared/text/toast";
 import { loadHtml } from "./html";
-import { loadMarkdown, richFormat, toMarkdown, type RichContent, type RichFormat } from "./markdown";
+import { loadMarkdown, richFormat, type RichContent, type RichFormat } from "./markdown";
+import { toMarkdown } from "./toMarkdown";
 
 /* Ctrl+[ / Ctrl+] promote and demote headings, as the Format menu lists.
    Routed through the menu's own event so there is one implementation. */
@@ -28,27 +33,68 @@ const HeadingKeys = Extension.create({
   },
 });
 
+/* What a file says that the stock schema has nowhere to keep. */
+const Details = Extension.create({
+  name: "sparkDetails",
+  addGlobalAttributes() {
+    return [
+      { types: ["link"], attributes: { title: { default: null } } },
+      // No blank lines between the items. Markdown shows the two apart.
+      { types: ["bulletList", "orderedList"], attributes: { tight: { default: true, rendered: false } } },
+    ];
+  },
+});
+
 /* Module-level, so the markdown parser built from them is built once.
    HeadingKeys adds no schema, so the markdown schema is unaffected. */
 export const EXTENSIONS = [
-  StarterKit.configure({ codeBlock: { HTMLAttributes: { class: "rich-code" } } }),
+  StarterKit.configure({ code: false, codeBlock: { HTMLAttributes: { class: "rich-code" } } }),
+  // The stock mark refuses all others, which strips the link and the bold
+  // from linked and bold code. The low priority puts it innermost, where
+  // the Markdown writer needs it.
+  Code.extend({ excludes: "", priority: 10 }),
   // Null, or the extension's own target and rel are written onto every
   // link in the file. Clicks go through followLink, which needs neither.
   Link.configure({ openOnClick: false, HTMLAttributes: { target: null, rel: null, class: null } }),
+  Details,
   HeadingKeys,
 ];
 
 interface RichLoad extends RichContent {
   /** What edits are saved as; null when rich text cannot hold the file. */
   format: RichFormat | null;
+  /** The text was not even loaded. */
+  tooLarge?: boolean;
 }
 
+/** Characters. Beyond this the window stands still for seconds while the
+    file opens, and for half of one at every key. */
+const LARGEST = 2_000_000;
+
 /** Decide what the surface shows and writes back. */
-function loadFor(name: string | null, raw: string): RichLoad {
+function loadFor(name: string | null, file: string): RichLoad {
+  const raw = file.slice(bomOf(file).length);
   const format = richFormat(name, raw);
+  if (format && raw.length > LARGEST) {
+    return { format, content: "", readOnlyReason: "This file is too large.", normalises: false, tooLarge: true };
+  }
   if (format === "markdown") return { format, ...loadMarkdown(raw, EXTENSIONS) };
   if (format === "html") return { format, ...loadHtml(raw, EXTENSIONS) };
   return { format: null, content: "", readOnlyReason: null, normalises: false };
+}
+
+export function refusePicture(): void {
+  toast("info", "Rich text cannot hold pictures", "Switch to Markdown to add one.");
+}
+
+/** Answers a paste or a drop that brings a picture and no text. Left to
+    itself the paste does nothing, and the drop leaves the app. */
+function refusesPicture(_view: unknown, event: Event): boolean {
+  const { clipboardData, dataTransfer } = event as ClipboardEvent & DragEvent;
+  if (!pictureIn(clipboardData ?? dataTransfer)) return false;
+  event.preventDefault();
+  refusePicture();
+  return true;
 }
 
 export class RichSession {
@@ -58,6 +104,9 @@ export class RichSession {
       of its closing animation. */
   mounted = false;
   private eol: string;
+  /** The file as it was loaded, the line breaks it ends in, and what the
+      editor made of it. */
+  private file: { raw: string; ending: string; doc: PMNode };
 
   constructor(private readonly docId: string, name: string | null, private raw: string) {
     this.load = loadFor(name, raw);
@@ -66,8 +115,14 @@ export class RichSession {
       extensions: EXTENSIONS,
       content: this.load.content,
       editable: this.writable,
+      editorProps: { handleDOMEvents: { paste: refusesPicture, drop: refusesPicture } },
       onUpdate: () => this.write(),
     });
+    this.file = this.loaded(raw);
+  }
+
+  private loaded(raw: string) {
+    return { raw, ending: raw ? /[\r\n]*$/.exec(raw)![0] : this.eol, doc: this.editor.state.doc };
   }
 
   get writable(): boolean {
@@ -85,12 +140,19 @@ export class RichSession {
     if (!this.writable) return;
     // Markdown stays markdown. Writing HTML here is what used to turn a
     // .md file into HTML on the first keystroke.
-    const text = this.load.format === "markdown" ? toMarkdown(this.editor.state.doc) : this.editor.getHTML();
-    this.raw = text.replaceAll("\n", this.eol);
+    const { doc } = this.editor.state;
+    const { raw, ending } = this.file;
+    if (doc.eq(this.file.doc)) {
+      // Everything is undone, so the file is what it was to the byte.
+      this.raw = raw;
+    } else {
+      const text = this.load.format === "markdown" ? toMarkdown(doc).replace(/\n$/, "") : this.editor.getHTML();
+      this.raw = bomOf(raw) + text.replaceAll("\n", this.eol) + ending;
+    }
     useDocs.getState().setRaw(this.docId, this.raw);
   }
 
-  /** Show text the store holds and this editor did not write: Edit > Undo,
+  /** Show text the store holds and this editor did not write, such as
       Revert File. Otherwise the next keystroke writes the old text back. */
   adopt(name: string | null, raw: string): void {
     if (raw === this.raw) return;
@@ -108,6 +170,7 @@ export class RichSession {
         return true;
       })
       .run();
+    this.file = this.loaded(raw);
   }
 }
 

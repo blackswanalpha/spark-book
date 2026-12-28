@@ -148,3 +148,113 @@ it("a link in a read-only view opens its file instead of navigating the app", ()
   expect(fireEvent.click(surface().querySelector("a")!)).toBe(false);
   expect(openPath).toHaveBeenCalledWith("/proj/other.md");
 });
+
+describe("the file around the text", () => {
+  it.each([
+    ["no final newline", "a.md", "# T\n\none", "# T\n\none!"],
+    ["several final newlines", "a.md", "one\n\n\n", "one!\n\n\n"],
+    ["a byte order mark", "a.md", "\uFEFF# T\r\n\r\none\r\n", "\uFEFF# T\r\n\r\none!\r\n"],
+    ["a final newline in HTML", "a.html", "<p>one</p>\n", "<p>one!</p>\n"],
+    ["nothing at all", "a.md", "", "!\n"],
+  ])("with %s keeps it", (_what, name, before, after) => {
+    const id = show(name, before);
+    type("!");
+    expect(docOf(id).raw).toBe(after);
+  });
+
+  it("is front matter even behind a byte order mark", () => {
+    show("a.md", "\uFEFF---\ntitle: x\n---\n\nbody\n");
+    expect(surface().getAttribute("contenteditable")).toBe("false");
+  });
+});
+
+describe("Edit > Undo and Redo", () => {
+  const menu = (what: "undo" | "redo", docId: string) => {
+    let free = true;
+    act(() => { free = window.dispatchEvent(new CustomEvent(`spark:surface:${what}`, { detail: { docId }, cancelable: true })); });
+    return !free;
+  };
+
+  it("walk the editor's own history, back to the file as it was", () => {
+    const raw = "* star\n* bullets\n\nTitle\n=====\n\none\n";
+    const id = show("a.md", raw);
+    type("!");
+    expect(docOf(id)).toMatchObject({ raw: "- star\n- bullets\n\n# Title\n\none!\n", dirty: true });
+    expect(menu("undo", id)).toBe(true);
+    expect(docOf(id)).toMatchObject({ raw, dirty: false });
+    expect(menu("undo", id)).toBe(true);
+    expect(docOf(id).raw).toBe(raw);
+    menu("redo", id);
+    expect(docOf(id).raw).toContain("one!");
+  });
+
+  it("are left to the store where the view is read-only", () => {
+    expect(menu("undo", show("page.html", PAGE))).toBe(false);
+  });
+});
+
+describe("the slash menu", () => {
+  const key = (name: string) => act(() => { fireEvent.keyDown(surface(), { key: name }); });
+  const typed = (text: string) => {
+    act(() => { editor().commands.insertContent(text); });
+    fireEvent.input(surface());
+  };
+  const list = () => screen.queryByRole("listbox", { name: "Block type" });
+
+  it("opens for a lone slash and turns the line into the chosen block", () => {
+    const id = show("a.md", "");
+    act(() => { editor().view.coordsAtPos = () => ({ left: 0, right: 0, top: 0, bottom: 0 }); });
+    typed("/");
+    expect(list()).not.toBeNull();
+    key("Enter");
+    expect(editor().isActive("heading", { level: 1 })).toBe(true);
+    expect(docOf(id).raw).not.toContain("/");
+  });
+
+  it("lets go of a line that goes on, such as a path", () => {
+    const id = show("a.md", "");
+    act(() => { editor().view.coordsAtPos = () => ({ left: 0, right: 0, top: 0, bottom: 0 }); });
+    typed("/");
+    typed("usr/bin");
+    expect(list()).toBeNull();
+    key("Enter");
+    expect(docOf(id).raw).toBe("/usr/bin\n");
+  });
+});
+
+describe("a picture", () => {
+  const toasts = vi.fn();
+  window.addEventListener("spark:toast:info", (e) => toasts((e as CustomEvent).detail));
+  const bring = (kind: "paste" | "drop", text = "") => {
+    const data = { getData: (type: string) => (type === "text/plain" ? text : ""), files: [new File(["x"], "a.png", { type: "image/png" })], types: ["Files"] };
+    const event = new Event(kind, { bubbles: true, cancelable: true });
+    Object.assign(event, kind === "paste" ? { clipboardData: data } : { dataTransfer: data, clientX: 0, clientY: 0 });
+    act(() => { surface().dispatchEvent(event); });
+    return event;
+  };
+  beforeEach(() => toasts.mockClear());
+
+  it.each(["paste", "drop"] as const)("says why it is not taken, on %s", (kind) => {
+    const id = show("a.md", "one\n");
+    expect(bring(kind).defaultPrevented).toBe(true);
+    expect(toasts).toHaveBeenCalledWith(expect.objectContaining({ title: expect.stringMatching(/pictures/i) }));
+    expect(docOf(id)).toMatchObject({ raw: "one\n", dirty: false });
+  });
+
+  it("is ignored when the text it was made from comes along", () => {
+    show("a.md", "one\n");
+    bring("paste", "words");
+    expect(toasts).not.toHaveBeenCalled();
+  });
+});
+
+it("a file too large to edit here says so at once, and is left alone", () => {
+  const raw = "Some *text*.\n\n".repeat(160_000);
+  const id = show("big.md", raw);
+  expect(screen.getByRole("status").textContent).toMatch(/too large/);
+  expect(surface()).toBeNull();
+  act(() => { window.dispatchEvent(new CustomEvent("spark:rich:format:bold")); });
+  expect(docOf(id)).toMatchObject({ raw, dirty: false });
+  fireEvent.click(screen.getByRole("button", { name: /switch to markdown/i }));
+  expect(docOf(id).mode).toBe("markdown");
+});

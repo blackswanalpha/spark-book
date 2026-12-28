@@ -6,10 +6,11 @@
    Clicks are caught here and go to the browser, to a tab, or to a
    heading.
    ============================================================ */
-import { isTauri, openUrl, openWithOS } from "@bridge/commands";
+import { isTauri, openUrl } from "@bridge/commands";
 import { openPath } from "@shell/openDocument";
 import { describeError } from "@store/explorer";
 import { linkTarget, resolveFrom } from "./links";
+import { toast } from "./toast";
 
 /** The id GitHub gives a heading, which is what `#links` are written for. */
 function slugOf(heading: Element): string {
@@ -30,22 +31,22 @@ function findHeading(pane: Element, slug: string): Element | undefined {
   });
 }
 
-function fail(title: string, body: string): void {
-  window.dispatchEvent(new CustomEvent("spark:toast:error", { detail: { title, body } }));
+async function openOutside(url: string): Promise<void> {
+  // Not openWithOS: on Windows that goes through `cmd /C start`, which
+  // runs whatever follows an "&" in the address.
+  if (isTauri) await openUrl(url);
+  else window.open(url, "_blank", "noopener");
 }
 
-async function openOutside(target: { kind: "web" | "mail"; url: string }): Promise<void> {
-  if (!isTauri) {
-    window.open(target.url, "_blank", "noopener");
-  } else if (target.kind === "web") {
-    // Not openWithOS: on Windows that goes through `cmd /C start`, which
-    // runs whatever follows an "&" in the address.
-    await openUrl(target.url);
-  } else if (/[&|<>^"]/.test(target.url)) {
-    throw new Error("The address has characters that are not safe to pass on.");
-  } else {
-    await openWithOS(target.url);
-  }
+/** Puts `heading` at the top of `pane`. The height of a block that has not
+    been in view is a guess, and it is put right a few frames after the
+    block comes into view. So the heading is followed until it has held
+    still for a while. */
+function scrollToHeading(pane: Element, heading: Element, still = 0): void {
+  const was = pane.scrollTop;
+  pane.scrollTop += heading.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+  const next = pane.scrollTop === was ? still + 1 : 0;
+  if (next < 6) requestAnimationFrame(() => scrollToHeading(pane, heading, next));
 }
 
 /**
@@ -61,14 +62,14 @@ export function followLink(
   event.preventDefault();
   const pane = event.currentTarget;
   const target = linkTarget(link.getAttribute("href") ?? "");
-  const failed = (err: unknown) => fail("Could not open link", describeError(err));
+  const failed = (err: unknown) => toast("error", "Could not open link", describeError(err));
   if (target.kind === "web" || target.kind === "mail") {
-    void openOutside(target).catch(failed);
+    void openOutside(target.url).catch(failed);
   } else if (target.kind === "heading") {
     const heading = findHeading(pane, target.slug);
-    if (heading) pane.scrollTop += heading.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+    if (heading) scrollToHeading(pane, heading);
   } else if (target.kind === "file") {
     if (docPath) void openPath(resolveFrom(docPath, target.path)).catch(failed);
-    else fail("Could not open link", "Save this document first. Its links are relative to its folder.");
+    else toast("error", "Could not open link", "Save this document first. Its links are relative to its folder.");
   }
 }

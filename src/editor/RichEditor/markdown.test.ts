@@ -1,12 +1,11 @@
 /* Markdown through the rich surface: what goes in comes back out. */
 import { describe, it, expect } from "vitest";
-import StarterKit from "@tiptap/starter-kit";
-import Link from "@tiptap/extension-link";
 import { getSchema } from "@tiptap/core";
 import { Node as PMNode } from "@tiptap/pm/model";
-import { loadMarkdown, richFormat, toMarkdown } from "./markdown";
+import { loadMarkdown, richFormat } from "./markdown";
+import { EXTENSIONS } from "./session";
+import { toMarkdown } from "./toMarkdown";
 
-const EXTENSIONS = [StarterKit, Link];
 const schema = getSchema(EXTENSIONS);
 
 function roundTrip(md: string): string {

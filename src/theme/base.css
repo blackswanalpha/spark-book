@@ -47,8 +47,9 @@ code, kbd, pre, samp {
 
 /* Focus ring (A11Y-002) */
 :focus { outline: none; }
-:focus-visible {
-  outline: none;
+:focus-visible { outline: none; }
+/* Not a whole menu or dialog: the item inside shows where the keys go. */
+:focus-visible:where(:not([role="menu"], [role="dialog"], [role="listbox"])) {
   /* Paint only. Anything that affects layout moves what has the focus. */
   box-shadow: var(--focus-ring);
 }

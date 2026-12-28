@@ -1,10 +1,9 @@
 /* ============================================================
    sparkBook · src/editor/CodeEditor/editEvents.ts
    Edit → Find / Replace and the Selection menu, with the keys the
-   menu shows for them, shared by the two CodeMirror surfaces (code
-   and markdown). Only the active
-   document's surface is mounted, so a window listener already
-   reaches the right view.
+   menu shows for them, shared by the CodeMirror surfaces (code,
+   markdown and the HTML source). Only the active document's surface
+   is mounted, so a window listener already reaches the right view.
    ============================================================ */
 import type { EditorView, KeyBinding } from "@codemirror/view";
 import type { StateCommand } from "@codemirror/state";

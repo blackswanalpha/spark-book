@@ -23,19 +23,17 @@
   background: var(--border);
   margin: 0 4px;
 }
-.rich-toolbar__spacer { flex: 1; }
-.rich-toolbar__status {
-  font-size: var(--size-sm);
-  color: var(--text-muted);
-  padding: 0 8px;
-  font-family: var(--font-ui);
-  user-select: none;
-}
 
 /* ----------------------------------------------------------------
    Word-wrap toggle (toggled by the view.toggleWordWrap command).
    ---------------------------------------------------------------- */
 .rich-editor { white-space: pre; }
+
+/* The page reaches the bottom of the pane, so a click below the last
+   line lands in it. A ring around the whole page says nothing the caret
+   does not. */
+.editor--rich > .ProseMirror { min-height: 100%; box-sizing: border-box; }
+.editor--rich > .ProseMirror:focus-visible { box-shadow: none; }
 
 /* Why a file is read-only here, or what an edit will rewrite. */
 .rich-notice {
