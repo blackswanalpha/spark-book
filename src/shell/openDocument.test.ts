@@ -134,3 +134,20 @@ describe("pickMode", () => {
     expect(pickMode("/a/notes.md")).toBe("markdown");
   });
 });
+
+describe("openPath — racing opens", () => {
+  it("two opens of one file at once give one tab, not two buffers", async () => {
+    const [a, b] = await Promise.all([openPath("/notes.md"), openPath("/notes.md")]);
+    expect(a.id).toBe(b.id);
+    expect(useDocs.getState().order).toEqual([a.id]);
+  });
+
+  it("a file asked for in one project lands there even after switching away", async () => {
+    useDocs.setState({ project: "/one", parked: {} });
+    const pending = openPath("/one/slow.md");
+    useDocs.getState().enterProject("/two");
+    const { id } = await pending;
+    expect(useDocs.getState().order).toEqual([]);
+    expect(useDocs.getState().parked["/one"]).toEqual({ order: [id], active: id });
+  });
+});

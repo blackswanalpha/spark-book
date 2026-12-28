@@ -8,8 +8,14 @@
    holds what the panel needs to decide which sessions to show and
    what to spawn them with. The transitions are in
    shell/Terminal/sessions.ts, shared with the pop-out window.
+
+   Each open project has its own tabs. The ones in front are at the
+   top level of the state and the rest are in `parked`. A view ends
+   its shell when it unmounts, so the panel renders the sessions of
+   every project and a switch only changes which one is visible.
    ============================================================ */
 import { create } from "zustand";
+import { LOOSE_ID } from "@store/projectKey";
 import { useExplorer } from "@store/explorer";
 import { getSettings } from "@store/settings";
 import {
@@ -47,12 +53,32 @@ export interface NewSessionOptions {
   initialInput?: string;
 }
 
-interface TerminalState {
+/** One project's terminal tabs. */
+export interface TerminalGroup {
   isOpen: boolean;
   sessions: TerminalSession[];
   activeId: string | null;
   /** Name for the next tab. Never decremented, so names are not reused. */
   nextOrdinal: number;
+  /** The shells of these tabs have been started. False for tabs a restore
+      put back behind a closed panel: nobody has asked to see them yet. */
+  spawned: boolean;
+  /** The panel is showing what a workspace restore put back and nobody
+      has touched it yet: its surfaces must not take the keyboard off the
+      editor at boot. Any user-driven transition ends it. */
+  restoredOpen: boolean;
+}
+
+interface TerminalState extends TerminalGroup {
+  /** The project in front, which the tabs at this level belong to. */
+  project: string;
+  /** The tabs of every other open project, by project id. */
+  parked: Record<string, TerminalGroup>;
+  /** Number for the next session id. Shared by all projects and never
+      reused: the id keys the view, and two shells must not share one. */
+  nextId: number;
+  /** Sessions that rang the bell since they were last looked at. */
+  bells: ReadonlySet<string>;
   /** What each session's shell is doing, as its view last reported. */
   statuses: Record<string, TerminalStatus>;
   /** Panel pinned to the mobile viewport from Settings → Terminal. */
@@ -61,10 +87,6 @@ interface TerminalState {
   panel: PanelRect;
   /** False until the panel has placed itself for the first time. */
   panelPlaced: boolean;
-  /** The panel is showing what a workspace restore put back and nobody
-      has touched it yet: its surfaces must not take the keyboard off the
-      editor at boot. Any user-driven transition ends it. */
-  restoredOpen: boolean;
 
   open: () => void;
   close: () => void;
@@ -91,8 +113,16 @@ interface TerminalState {
   setPanelRect: (patch: Partial<PanelRect>, placed?: boolean) => void;
   /** Rebuild the tab list from a persisted workspace. */
   restoreTabs: (tabs: RestoredTab[], activeIndex: number, nextOrdinal: number, isOpen: boolean) => void;
-  /** Drop every session and close the panel — leaving a project. */
+  /** Drop the front project's sessions and close the panel. */
   reset: () => void;
+  /** Bring another project's terminals to the front. */
+  enterProject: (project: string) => void;
+  /** Forget a project's terminals, which ends their shells. */
+  dropProject: (project: string) => void;
+  /** A shell rang its bell. */
+  ring: (id: string) => void;
+  /** The user is looking at the visible shell: clear its bell. */
+  seen: () => void;
 }
 
 const defaultPrivilege = () => getSettings().terminal.defaultPrivilege;
@@ -101,36 +131,95 @@ const defaultPrivilege = () => getSettings().terminal.defaultPrivilege;
 const isLive = (status: TerminalStatus | undefined) =>
   !status || status.phase === "starting" || status.phase === "running";
 
-/** Drop the status of every session that is gone, or the map grows for
-    the life of the window. */
-function pruneStatuses(
-  statuses: Record<string, TerminalStatus>,
-  sessions: TerminalSession[],
-): Record<string, TerminalStatus> {
-  const live = new Set(sessions.map((s) => s.id));
-  const keys = Object.keys(statuses);
-  if (keys.every((k) => live.has(k))) return statuses;
-  const next: Record<string, TerminalStatus> = {};
-  for (const k of keys) if (live.has(k)) next[k] = statuses[k];
-  return next;
-}
-
-export const useTerminal = create<TerminalState>((set) => ({
+const NO_TERMINALS: TerminalGroup = {
   isOpen: false,
   sessions: [],
   activeId: null,
   nextOrdinal: 1,
+  spawned: false,
+  restoredOpen: false,
+};
+
+type Groups = TerminalGroup & Pick<TerminalState, "project" | "parked">;
+
+/** The terminals of `project`, in front or parked. */
+export function terminalsOf(s: Groups, project: string): TerminalGroup {
+  if (project !== s.project) return s.parked[project] ?? NO_TERMINALS;
+  const { isOpen, sessions, activeId, nextOrdinal, spawned, restoredOpen } = s;
+  return { isOpen, sessions, activeId, nextOrdinal, spawned, restoredOpen };
+}
+
+const idNumber = (s: TerminalSession) => Number(s.id.slice(s.id.lastIndexOf("-") + 1));
+
+/* Creation order, whichever project is in front. The views are siblings
+   keyed by id, and one that changes place is moved in the DOM, which
+   costs it its focus. */
+const inOrder = (groups: TerminalGroup[]) =>
+  groups.flatMap((g) => g.sessions).sort((a, b) => idNumber(a) - idNumber(b));
+
+/** Every project's sessions. */
+export function allSessions(s: Groups): TerminalSession[] {
+  return inOrder([s, ...Object.values(s.parked)]);
+}
+
+/** The sessions whose views must be mounted, because their shells run. */
+export function mountedSessions(s: Groups): TerminalSession[] {
+  return inOrder([s, ...Object.values(s.parked)].filter((g) => g.spawned));
+}
+
+/** Drop what is kept per session for every session that is gone, or it
+    grows for the life of the window. */
+function prune(s: TerminalState, next: Partial<TerminalState>): Partial<TerminalState> {
+  const live = new Set(allSessions({ ...s, ...next }).map((x) => x.id));
+  const statuses = Object.fromEntries(Object.entries(s.statuses).filter(([id]) => live.has(id)));
+  const bells = new Set([...s.bells].filter((id) => live.has(id)));
+  return { ...next, statuses, bells };
+}
+
+/** Patch one session, whichever project it belongs to. Returns the state
+    itself when nothing changed. */
+function patchAny(s: TerminalState, id: string, patch: Partial<TerminalSession>): Partial<TerminalState> {
+  const front = patchSession(s.sessions, id, patch);
+  if (front !== s.sessions) return { sessions: front };
+  for (const [project, group] of Object.entries(s.parked)) {
+    const sessions = patchSession(group.sessions, id, patch);
+    if (sessions !== group.sessions) return { parked: { ...s.parked, [project]: { ...group, sessions } } };
+  }
+  return s;
+}
+
+/** A new tab at the end of the front project's list, focused. */
+function appended(s: TerminalState, cwd: string, extra?: Partial<TerminalSession>): Partial<TerminalState> {
+  const session = {
+    ...createSession(cwd, defaultPrivilege(), s.nextOrdinal, s.nextId),
+    ...extra,
+  };
+  return {
+    sessions: [...s.sessions, session],
+    activeId: session.id,
+    nextOrdinal: s.nextOrdinal + 1,
+    nextId: s.nextId + 1,
+    // Whatever adds a tab shows it or runs a command in it.
+    spawned: true,
+  };
+}
+
+export const useTerminal = create<TerminalState>((set) => ({
+  ...NO_TERMINALS,
+  project: LOOSE_ID,
+  parked: {},
+  nextId: 1,
   statuses: {},
+  bells: new Set<string>(),
   mobile: false,
   panel: { ...DEFAULT_PANEL },
   panelPlaced: false,
-  restoredOpen: false,
 
   // Opening does not spawn anything: the panel derives the cwd from the
   // explorer and calls ensureSession once it has one.
-  open: () => set({ isOpen: true, restoredOpen: false }),
+  open: () => set({ isOpen: true, spawned: true, restoredOpen: false }),
   close: () => set({ isOpen: false, restoredOpen: false }),
-  toggle: () => set((s) => ({ isOpen: !s.isOpen, restoredOpen: false })),
+  toggle: () => set((s) => ({ isOpen: !s.isOpen, spawned: true, restoredOpen: false })),
 
   openAt: (cwd) =>
     set((s) => {
@@ -141,13 +230,9 @@ export const useTerminal = create<TerminalState>((set) => ({
         s.sessions.filter((x) => isLive(s.statuses[x.id])),
         cwd,
       );
-      if (existing) return { isOpen: true, activeId: existing.id, restoredOpen: false };
-      const session = createSession(cwd, defaultPrivilege(), s.nextOrdinal);
       return {
+        ...(existing ? { activeId: existing.id, spawned: true } : appended(s, cwd)),
         isOpen: true,
-        sessions: [...s.sessions, session],
-        activeId: session.id,
-        nextOrdinal: s.nextOrdinal + 1,
         restoredOpen: false,
       };
     }),
@@ -159,24 +244,14 @@ export const useTerminal = create<TerminalState>((set) => ({
       if (s.sessions.length > 0) {
         return s.activeId ? {} : { activeId: s.sessions[0].id };
       }
-      const session = createSession(cwd, defaultPrivilege(), s.nextOrdinal);
-      return { sessions: [session], activeId: session.id, nextOrdinal: s.nextOrdinal + 1 };
+      return appended(s, cwd);
     }),
 
   addSession: (cwd, opts) =>
-    set((s) => {
-      const session = {
-        ...createSession(cwd, defaultPrivilege(), s.nextOrdinal),
-        name: cleanName(opts?.name),
-        initialInput: opts?.initialInput,
-      };
-      return {
-        sessions: [...s.sessions, session],
-        activeId: session.id,
-        nextOrdinal: s.nextOrdinal + 1,
-        restoredOpen: false,
-      };
-    }),
+    set((s) => ({
+      ...appended(s, cwd, { name: cleanName(opts?.name), initialInput: opts?.initialInput }),
+      restoredOpen: false,
+    })),
 
   closeSession: (id) =>
     set((s) => {
@@ -184,13 +259,13 @@ export const useTerminal = create<TerminalState>((set) => ({
       const sessions = removeSession(s.sessions, id);
       // The last tab closing closes the panel: an empty terminal panel is
       // just chrome around nothing.
-      return {
+      return prune(s, {
         sessions,
         activeId,
-        isOpen: sessions.length > 0,
-        statuses: pruneStatuses(s.statuses, sessions),
+        isOpen: s.isOpen && sessions.length > 0,
+        spawned: s.spawned && sessions.length > 0,
         restoredOpen: false,
-      };
+      });
     }),
 
   setActiveSession: (id) => set({ activeId: id, restoredOpen: false }),
@@ -198,7 +273,7 @@ export const useTerminal = create<TerminalState>((set) => ({
   cycleSession: (step) =>
     set((s) => {
       const next = cycleFrom(s.sessions, s.activeId, step);
-      return next === s.activeId ? {} : { activeId: next, isOpen: true, restoredOpen: false };
+      return next === s.activeId ? {} : { activeId: next, isOpen: true, spawned: true, restoredOpen: false };
     }),
 
   renameSession: (id, name) =>
@@ -207,11 +282,7 @@ export const useTerminal = create<TerminalState>((set) => ({
   // Both arrive with every frame. Returning the state itself for a no-op
   // is what keeps zustand from notifying: a fresh `{}` counts as a change,
   // and would restart the workspace autosave's debounce on every frame.
-  setSessionCwd: (id, cwd) =>
-    set((s) => {
-      const sessions = patchSession(s.sessions, id, { liveCwd: cwd });
-      return sessions === s.sessions ? s : { sessions };
-    }),
+  setSessionCwd: (id, cwd) => set((s) => patchAny(s, id, { liveCwd: cwd })),
 
   // Privilege is per session and keyed by the view, so flipping it
   // respawns that one shell and leaves the other tabs alone. A task's
@@ -231,17 +302,13 @@ export const useTerminal = create<TerminalState>((set) => ({
       restoredOpen: false,
     })),
 
-  setSessionTitle: (id, title) =>
-    set((s) => {
-      const sessions = patchSession(s.sessions, id, { title });
-      return sessions === s.sessions ? s : { sessions };
-    }),
+  setSessionTitle: (id, title) => set((s) => patchAny(s, id, { title })),
 
   setStatus: (id, status) =>
     set((s) => {
-      // Only for a session the panel still shows; a view tearing down after
+      // Only for a session that still has a tab; a view tearing down after
       // its tab closed must not resurrect an entry.
-      if (!s.sessions.some((x) => x.id === id) || s.statuses[id] === status) return s;
+      if (!allSessions(s).some((x) => x.id === id) || s.statuses[id] === status) return s;
       return { statuses: { ...s.statuses, [id]: status } };
     }),
 
@@ -260,35 +327,52 @@ export const useTerminal = create<TerminalState>((set) => ({
   restoreTabs: (tabs, activeIndex, nextOrdinal, isOpen) =>
     set((s) => {
       const sessions = tabs.map((t, i) => ({
-        ...createSession(t.cwd, t.privilege, i + 1),
+        ...createSession(t.cwd, t.privilege, i + 1, s.nextId + i),
         label: t.label,
         name: cleanName(t.name),
       }));
       const idx = activeIndex >= 0 && activeIndex < sessions.length ? activeIndex : 0;
-      return {
+      const shown = isOpen && sessions.length > 0;
+      return prune(s, {
         sessions,
         activeId: sessions.length ? sessions[idx].id : null,
         nextOrdinal: Math.max(nextOrdinal, sessions.length + 1),
-        isOpen: isOpen && sessions.length > 0,
-        restoredOpen: isOpen && sessions.length > 0,
-        // A restored tab that matches a live one by id and cwd keeps its
-        // view, so its status must survive too; the rest are stale.
-        statuses: pruneStatuses(s.statuses, sessions),
-      };
+        nextId: s.nextId + sessions.length,
+        isOpen: shown,
+        spawned: shown,
+        restoredOpen: shown,
+      });
     }),
 
-  // Terminal tabs are part of a project's workspace, the same as its
-  // document tabs. Switching or closing a project used to leave the
-  // outgoing project's shells running, and the next autosave wrote them
-  // into the incoming project's snapshot.
-  reset: () =>
-    set({
-      sessions: [],
-      activeId: null,
-      nextOrdinal: 1,
-      statuses: {},
-      isOpen: false,
-      restoredOpen: false,
+  reset: () => set((s) => prune(s, NO_TERMINALS)),
+
+  enterProject: (project) =>
+    set((s) => {
+      if (project === s.project) return s;
+      const { [project]: entering = NO_TERMINALS, ...rest } = s.parked;
+      return { project, ...entering, parked: { ...rest, [s.project]: terminalsOf(s, s.project) } };
+    }),
+
+  dropProject: (project) =>
+    set((s) => {
+      if (project === s.project) return prune(s, NO_TERMINALS);
+      const { [project]: _gone, ...parked } = s.parked;
+      return prune(s, { parked });
+    }),
+
+  ring: (id) =>
+    set((s) => {
+      // The tab in front of a focused window needs no badge.
+      const visible = s.isOpen && s.activeId === id && document.hasFocus();
+      return visible || s.bells.has(id) ? s : { bells: new Set(s.bells).add(id) };
+    }),
+
+  seen: () =>
+    set((s) => {
+      if (!s.isOpen || !s.activeId || !s.bells.has(s.activeId)) return s;
+      const bells = new Set(s.bells);
+      bells.delete(s.activeId);
+      return { bells };
     }),
 }));
 
