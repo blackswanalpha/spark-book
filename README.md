@@ -48,8 +48,8 @@ out of step.
 ### The same file, however you prefer to work
 
 Some days you want to see the raw text. Some days you want clean prose with a toolbar. Some days
-it is code and you want line numbers and colour. sparkBook gives you nine ways to look at a
-document and lets you change your mind at any moment:
+it is code and you want line numbers and colour. The ways to look at a file sit side by side above
+it, and you can change your mind at any moment:
 
 | | |
 |---|---|
@@ -62,6 +62,9 @@ document and lets you change your mind at any moment:
 | **Image editor** | Layers, brushes, shapes, selections and adjustments — the useful half of Photoshop |
 | **Animation** | A keyframe timeline over a plain-JSON scene, with a standalone HTML export |
 | **PDF** | Read, search and select text in a PDF, with thumbnails and bookmarks |
+| **Social post** | Write once, see it as each platform shows it, and plan it on a board or a calendar |
+| **Storyboard** | Shots with pictures, timing and voiceover, played as an animatic or read from a teleprompter |
+| **Video and audio** | Play a clip, mark it, take notes with their time, and export a cut or a crop with ffmpeg |
 
 ### Pictures, motion and PDFs, in the same window
 
@@ -83,18 +86,19 @@ which pages hold what you are looking for.
 
 ### Everything is one keystroke away
 
-Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> and start typing what you want. Open a file,
-change modes, split the view, jump to a line, start a terminal — the whole application answers to
-a search box, so you never have to hunt through menus for something you already know the name of.
+Press <kbd>Ctrl</kbd>+<kbd>K</kbd> and start typing what you want. A file, a project, a command, or
+something new: `post Launch day` writes the post into your project and opens it. You never have to
+hunt through menus for something you already know the name of.
 
 <p align="center">
   <img src="screenshots/06-command-palette.png" alt="The command palette" width="900">
 </p>
 
-### Your project, on the left, exactly where you left it
+### Every project, on the left, exactly where you left it
 
-Folders, tabs, recent files, and a working terminal at the bottom of the window. Close the app and
-reopen it tomorrow — the window comes back the size you left it, with your recent files waiting.
+Open as many projects as you like in the same window. Each keeps its own tabs, files and terminals,
+and its shells keep running while you work in another one. Close the app and reopen it tomorrow, and
+they are all back where you left them.
 
 <p align="center">
   <img src="screenshots/05-tabs-and-explorer.png" alt="File explorer with several tabs open" width="900">
@@ -172,14 +176,16 @@ also check whenever you like from **Help → Check for Updates**.
 
 | | |
 |---|---|
-| Command palette | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd> |
+| Search or create | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>K</kbd> |
+| Go to project 1 to 9 | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>1</kbd> to <kbd>9</kbd> |
+| Project home | <kbd>Alt</kbd> + <kbd>Home</kbd> |
 | New document | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>N</kbd> |
 | Open | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>O</kbd> |
 | Save | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>S</kbd> |
 | Find / replace | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>F</kbd> / <kbd>H</kbd> |
 | Show or hide the sidebar | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>B</kbd> |
 | Show or hide the terminal | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>`</kbd> |
-| Close tab | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>W</kbd> |
+| Close tab / bring it back | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>W</kbd> / <kbd>Shift</kbd> + <kbd>T</kbd> |
 
 ---
 

@@ -8,14 +8,49 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+One window with every open project beside the others, and three new surfaces: social posts, storyboards and a video desk. Every editor was gone through for lost edits, wrong files and controls that did nothing.
+
 ### Added
-- Nothing yet.
+
+- **Projects open side by side in one window.** The sidebar lists every open project with its terminals and open files. Switching keeps tabs, undo, terminals and the file tree of the others as they are. `Ctrl+1` to `Ctrl+9` pick a project.
+- **Search or create (Ctrl+K).** One box finds files, projects and commands, and makes new work: `post Launch day` writes the post into the project and opens it.
+- **Project home (Alt+Home).** Recent files, tasks, posts, storyboards and clips of the project, and buttons to start each kind of work.
+- **Social posts.** A post is one `.post.md` file. The composer counts characters the way each platform does, marks what is over, splits threads, previews X, LinkedIn, Instagram, Threads, Bluesky, TikTok, YouTube and Facebook, and copies the text or opens the platform's own page. It holds no accounts or passwords.
+- **Posts board and calendar.** Dragging a card changes the status or the date in its file.
+- **Storyboards.** A `.shots.md` file as a board or a list, with a timing strip, framing guides, pictures by paste or drop, an animatic, a teleprompter, and exports to CSV, subtitles and a voiceover script.
+- **Video desk.** Marks, notes with their time, crop guides and exports beside the player. Exports run ffmpeg in a terminal and never overwrite a file. Notes are kept in a Markdown file next to the clip.
+- **Reopen closed tab (Ctrl+Shift+T)**, tabs that can be dragged and middle-clicked, and Next and Previous Tab with Ctrl+Tab.
+- **The terminal sits under the editor** and can fill the window. A shell can move to a window of its own and keeps running.
+- **Files changed on disk are noticed.** An open file without edits is loaded again. One with edits asks.
+- **Pictures can be pasted or dropped into Markdown.** They are written beside the file.
 
 ### Changed
-- Nothing yet.
+
+- **The Projects window and one window per project are gone.** The sidebar replaces them.
+- **The ways to show a file sit side by side in the top bar**, and only those that suit the file.
+- **Closing a tab, a project or the window goes through one check for unsaved changes** that covers every open project. It waits for notes and cards still being written.
+- **No welcome steps before the first file.** The start page offers the same choices.
+- **The opening screen lasts as long as loading does**, not a fixed second.
+- **An update waits for you before it restarts the app.**
 
 ### Fixed
-- Nothing yet.
+
+- **A failed save is never reported as saved**, and a save cannot be cut short: the new file is written in full before it takes the old one's place.
+- **Rich text keeps everything it opens.** Bold or a link on inline code was lost, and bold across a line break could delete text. A file that Rich cannot hold opens read-only.
+- **The Markdown preview no longer hangs on common code fences**, and a link in it no longer takes the window away from the app.
+- **Editing a file with Windows line endings keeps them.** Every line was rewritten.
+- **Undo survives a tab switch, and Edit > Undo undoes the last edit.** It used to bring back what Ctrl+Z had removed.
+- **Code is shown in the code font.** It was drawn in the interface font.
+- **A 5 MB text file opens in under a second.** It took 14.
+- **Opening an SVG or an image no longer rewrites it.** SVG edits change only the text they concern, and nothing in the file runs or is fetched.
+- **An edited image is written in the type its name says.** A type that cannot hold the edits says so.
+- **An animation that cannot be read is left alone**, and the last key on the timeline can be reached.
+- **PDF pages respect their own rotation.**
+- **Closing a shell no longer runs a half typed command**, and closing ten takes as long as closing one.
+- **Keys typed while a shell starts reach it.** They were dropped.
+- **Copying or deleting a link leaves its target alone.**
+- **A file or folder that moves keeps its open tabs.**
+- **Layouts fit at every text size on Linux.** With larger desktop text a narrow window got the wide layout and cut controls off.
 
 ---
 
