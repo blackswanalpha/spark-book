@@ -198,6 +198,8 @@ export function TerminalView({
      runs its command again; the session drops the command when the
      privilege flips, so a task is never re-run as root. */
   const initialInputRef = useRef(initialInput);
+  /** What was typed before the shell was up, or null once it is. */
+  const typedAheadRef = useRef<string | null>(null);
   useEffect(() => {
     onStatusRef.current = onStatus;
     onTitleRef.current = onTitle;
@@ -321,6 +323,7 @@ export function TerminalView({
     setSelection(null);
     scrollRef.current = { pending: 0, absolute: null, busy: false };
     publishStatus({ phase: "starting" });
+    typedAheadRef.current = "";
 
     (async () => {
       try {
@@ -395,6 +398,9 @@ export function TerminalView({
           initialInputRef.current = undefined;
           void ptyWrite(session.id, pending).catch(() => {});
         }
+        const typed = typedAheadRef.current;
+        typedAheadRef.current = null;
+        if (typed) void ptyWrite(session.id, typed).catch(() => {});
 
         /* A shell that died before the listener attached — a bad login
            shell, a pkexec the user cancelled — would otherwise sit on
@@ -406,6 +412,7 @@ export function TerminalView({
         }
       } catch (err) {
         if (disposed) return;
+        typedAheadRef.current = null;
         const message =
           err instanceof PtyUnavailable
             ? err.message
@@ -416,6 +423,7 @@ export function TerminalView({
 
     return () => {
       disposed = true;
+      typedAheadRef.current = null;
       unlistenFrame?.();
       unlistenExit?.();
       unlistenExtras?.();
@@ -459,6 +467,10 @@ export function TerminalView({
      too whenever a full-screen program owns the screen. */
 
   const send = useCallback((data: string) => {
+    if (typedAheadRef.current !== null) {
+      typedAheadRef.current += data;
+      return;
+    }
     const id = sessionRef.current;
     if (!id) return;
     void ptyWrite(id, data).catch(() => {});
@@ -483,7 +495,7 @@ export function TerminalView({
       `ctrlVBytes` for why that is what makes image paste work. */
   const pasteClipboard = useCallback(
     async (forwardKey = false) => {
-      if (!sessionRef.current) return;
+      if (!sessionRef.current && typedAheadRef.current === null) return;
       const text = await readClipboardText();
       if (text) send(encodePaste(text, modesRef.current.bracketedPaste));
       else if (forwardKey) send(ctrlVBytes(modesRef.current.kittyFlags));
@@ -935,7 +947,8 @@ export function TerminalView({
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (status.phase !== "running") return;
+      // What is typed at a shell on its way up waits for it, see `send`.
+      if (status.phase !== "running" && status.phase !== "starting") return;
 
       // Ctrl+Shift+F searches the scrollback. Plain Ctrl+F stays the
       // shell's (readline's forward-char).

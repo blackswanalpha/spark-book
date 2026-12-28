@@ -82,6 +82,7 @@ vi.mock("@bridge/pty", async (importActual) => {
   };
 });
 
+import { ptySpawn, type PtySessionInfo } from "@bridge/pty";
 import { TerminalView, detachOnUnmount, type TerminalStatus } from "./TerminalView";
 
 /** Mount and wait for the session to reach "running". */
@@ -281,6 +282,45 @@ describe("TerminalView — a program that owns the mouse", () => {
   it("still selects normally when no program asked for the mouse", async () => {
     const surface = await mountTerminal();
     pointer(surface, "pointerdown", { button: 0, clientX: 0, clientY: 0 });
+    expect(ptyWrite).not.toHaveBeenCalled();
+  });
+});
+
+describe("TerminalView — while the shell is starting", () => {
+  beforeEach(() => {
+    ptyWrite.mockClear();
+    frameHandlers.length = 0;
+  });
+  afterEach(cleanup);
+
+  it("keeps what is typed and hands it over in order", async () => {
+    let started: (s: PtySessionInfo) => void = () => {};
+    vi.mocked(ptySpawn).mockReturnValueOnce(new Promise((resolve) => { started = resolve; }));
+    render(<TerminalView cwd="/tmp" privilege="user" initialInput={"cd app\r"} />);
+    const surface = screen.getByRole("textbox", { name: "Terminal" });
+    act(() => surface.focus());
+    press(surface, { key: "l" });
+    press(surface, { key: "s" });
+    expect(ptyWrite).not.toHaveBeenCalled();
+    await act(async () => {
+      started({ id: "pty-1", shell: "/bin/bash", cwd: "/tmp", privilege: "user", rows: 24, cols: 80 });
+      // Typed after the host has answered, before the view has settled.
+      await Promise.resolve();
+      press(surface, { key: "Enter" });
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    expect(ptyWrite.mock.calls.map((c) => (c as unknown[])[1]).join("")).toBe("cd app\rls\r");
+  });
+
+  it("does not hand one shell's keys to the next", async () => {
+    vi.mocked(ptySpawn).mockRejectedValueOnce(new Error("no shell"));
+    const { rerender } = render(<TerminalView cwd="/tmp" privilege="user" />);
+    const surface = screen.getByRole("textbox", { name: "Terminal" });
+    act(() => surface.focus());
+    press(surface, { key: "x" });
+    await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+    rerender(<TerminalView cwd="/tmp" privilege="user" restartKey={1} />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
     expect(ptyWrite).not.toHaveBeenCalled();
   });
 });

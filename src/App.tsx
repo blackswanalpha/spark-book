@@ -31,6 +31,7 @@ import { useUnsavedGuard } from "@shell/useUnsavedGuard";
 import { ThemeProvider } from "@theme/ThemeProvider";
 import { ToastProvider, useToast } from "@ui/Toast";
 import { basename, docsOnlyIn, useDocs, type DocMode } from "@store/documents";
+import { useTerminal } from "@store/terminal";
 import { dirName, isUnder, useExplorer } from "@store/explorer";
 import { loadRecents, useRecents } from "@store/recents";
 import { hydrateSettings } from "@store/settings";
@@ -306,20 +307,26 @@ function Shell() {
      else has it: the shell being typed in, a dialog, the file tree. */
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const activeId = activeDoc?.id;
+  const shellOpen = useTerminal((s) => s.isOpen);
+  const front = useRef({ activeId, shellOpen });
   useEffect(() => {
-    if (!activeId) return;
+    const was = front.current;
+    front.current = { activeId, shellOpen };
+    // Hiding the shell gives the keyboard back too. Showing it does not.
+    if (!activeId || (activeId === was.activeId && !(was.shellOpen && !shellOpen))) return;
     // Surfaces are split into chunks, so the first of a kind mounts late.
     let tries = 30;
     let timer: ReturnType<typeof setTimeout>;
     const take = () => {
-      if (document.activeElement && document.activeElement !== document.body) return;
+      const has = document.activeElement;
+      if (has && has !== document.body && (shellOpen || !has.closest(".term"))) return;
       const field = surfaceRef.current?.querySelector<HTMLElement>(".cm-content, .ProseMirror, textarea");
       if (field) field.focus({ preventScroll: true });
       else if (--tries > 0) timer = setTimeout(take, 50);
     };
     timer = setTimeout(take);
     return () => clearTimeout(timer);
-  }, [activeId]);
+  }, [activeId, shellOpen]);
 
   /* ---------- View ---------- */
 

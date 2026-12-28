@@ -155,7 +155,8 @@ function SessionTabs({
      are the only way to reach the others from the keyboard. And once a
      tab's own close button is gone the keyboard lands on the body; put
      it on whichever tab took over instead. A surface holding focus is
-     left alone — it is the user typing. */
+     left alone — it is the user typing — and a new shell takes the
+     keyboard itself. */
   const seenRef = useRef<{ activeId: string | null; count: number } | null>(null);
   useEffect(() => {
     const seen = seenRef.current;
@@ -165,7 +166,8 @@ function SessionTabs({
     if (!seen || !activeId || (seen.activeId === activeId && seen.count === sessions.length)) return;
     const focus = document.activeElement;
     const strip = stripRef.current;
-    if (focus === document.body || (strip && focus && strip.contains(focus))) focusTab(activeId);
+    const closed = sessions.length < seen.count;
+    if ((closed && focus === document.body) || (strip && focus && strip.contains(focus))) focusTab(activeId);
   }, [activeId, sessions.length, focusTab]);
 
   const onTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>, id: string) => {
