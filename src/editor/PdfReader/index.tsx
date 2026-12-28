@@ -336,7 +336,7 @@ export function PdfReader({ docId }: { docId: string }) {
             onClick={() => setZoomMode("fit-width")} title="Fit page width">Width</Button>
           <Button size="sm" variant={zoomMode === "fit-page" ? "primary" : "ghost"}
             onClick={() => setZoomMode("fit-page")} title="Fit whole page">Page</Button>
-          <Button size="sm" variant="ghost" icon="redo" aria-label="Rotate"
+          <Button size="sm" variant="ghost" icon="refresh" aria-label="Rotate"
             title="Rotate 90°" onClick={() => setRotation((r) => (r + 90) % 360)} />
         </div>
 

@@ -827,9 +827,9 @@ export function ImageEditor({ docId }: { docId: string }) {
 
   const canvasActions = (
     <div className="imged__group">
-      <Button size="sm" variant="ghost" icon="undo" aria-label="Rotate left"
+      <Button size="sm" variant="ghost" icon="reset" aria-label="Rotate left"
         title="Rotate canvas left" onClick={() => applyRotate(-1)} />
-      <Button size="sm" variant="ghost" icon="redo" aria-label="Rotate right"
+      <Button size="sm" variant="ghost" icon="refresh" aria-label="Rotate right"
         title="Rotate canvas right" onClick={() => applyRotate(1)} />
       <Button size="sm" variant="ghost" icon="flip-h" aria-label="Flip horizontal"
         title="Flip canvas horizontally" onClick={() => applyFlip("x")} />

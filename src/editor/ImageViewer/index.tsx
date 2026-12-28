@@ -190,9 +190,9 @@ export function ImageViewer({ docId }: { docId: string }) {
         <div className="img-view__sep" aria-hidden />
 
         <div className="img-view__group">
-          <Button size="sm" variant="ghost" icon="undo" aria-label="Rotate left"
+          <Button size="sm" variant="ghost" icon="reset" aria-label="Rotate left"
             title="Rotate left (Shift+R)" onClick={() => rotate(-1)} />
-          <Button size="sm" variant="ghost" icon="redo" aria-label="Rotate right"
+          <Button size="sm" variant="ghost" icon="refresh" aria-label="Rotate right"
             title="Rotate right (R)" onClick={() => rotate(1)} />
           <Button size="sm" variant={flipX ? "primary" : "ghost"} icon="flip-h" aria-label="Flip horizontal" aria-pressed={flipX}
             onClick={() => setFlipX((v) => !v)} title="Flip horizontal (H)" />
