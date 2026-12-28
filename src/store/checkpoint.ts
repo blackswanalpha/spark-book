@@ -97,8 +97,6 @@ export interface Checkpoint {
 export interface Session {
   file: Checkpoint;
   pending: WindowRecord[] | null;
-  /** Next `editor-N` suffix. Allocated under the same lock as everything else. */
-  nextLabel: number;
   /** Next `order` for a window row. */
   nextOrder: number;
   /** True once the app is quitting: closing windows stop forgetting themselves. */
@@ -262,7 +260,6 @@ export function openSession(raw: unknown, now = Date.now()): Session {
   return {
     file: { ...file, windows: [], updatedAt: now },
     pending,
-    nextLabel: 1,
     nextOrder: 1,
     exiting: false,
   };
@@ -277,14 +274,6 @@ export function claimRestore(s: Session): { session: Session; plan: WindowRecord
   if (s.pending === null) return { session: s, plan: null };
   const plan = s.pending.slice(0, MAX_WINDOWS);
   return { session: { ...s, pending: null }, plan };
-}
-
-/** Allocate the next window label. Under the same lock as the tables. */
-export function allocateLabel(s: Session): { session: Session; label: string } {
-  return {
-    session: { ...s, nextLabel: s.nextLabel + 1 },
-    label: `${EDITOR_LABEL_PREFIX}${s.nextLabel}`,
-  };
 }
 
 export interface WindowSave {

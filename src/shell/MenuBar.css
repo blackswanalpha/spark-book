@@ -1,23 +1,15 @@
 /* ============================================================
-   MenuBar — horizontal row of top-level menus below TitleBar.
-   Visual language mirrors TitleBar: surface-2 background,
-   border-bottom, size-sm typography, radius-sm controls.
+   sparkBook · src/shell/MenuBar.css
    ============================================================ */
 .menubar {
+  flex: none;
+  position: relative;
+  z-index: 25;
   display: flex;
   align-items: center;
-  height: 28px;
-  padding: 0 6px;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--border);
   color: var(--text-muted);
   font-size: var(--size-sm);
   user-select: none;
-  -webkit-user-select: none;
-  position: relative;
-  z-index: 25;
-  overflow: visible;
-  flex-shrink: 0;
 }
 
 .menubar__list {
@@ -40,8 +32,8 @@
 .menubar__top {
   display: inline-flex;
   align-items: center;
-  height: 22px;
-  padding: 4px 10px;
+  height: 28px;
+  padding: 0 9px;
   border: 0;
   background: transparent;
   color: var(--text-muted);
@@ -64,8 +56,8 @@
 }
 
 .menubar__top--active {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--surface-3);
+  color: var(--text);
 }
 
 .menubar__top u {
@@ -74,11 +66,9 @@
   text-decoration-thickness: 1px;
 }
 
-.menubar__spacer { flex: 1 1 auto; }
-
 .menubar__dropdown {
   position: absolute;
-  top: calc(100% - 2px);
+  top: calc(100% + 4px);
   left: 0;
   min-width: 240px;
   background: var(--surface-1);
@@ -87,6 +77,8 @@
   box-shadow: var(--shadow-2);
   padding: 4px;
   z-index: 30;
+  max-height: calc(100vh - 60px);
+  overflow-y: auto;
   list-style: none;
   margin: 0;
 }
@@ -151,12 +143,4 @@
   font-family: var(--font-code);
   font-size: var(--size-xs);
   letter-spacing: 0.02em;
-}
-
-.menubar__sep {
-  height: 1px;
-  margin: 4px 0;
-  background: var(--border);
-  border: 0;
-  padding: 0;
 }

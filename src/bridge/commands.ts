@@ -66,7 +66,7 @@ export const mediaAllow = (path: string) => call<void>("media_allow", { path });
 
 /**
  * Create a new file at `path` with optional `contents` (defaults to "").
- * Throws `{ kind: "AlreadyExists", path }` if the path already exists.
+ * Throws `{ kind: "AlreadyExists", data: { path } }` if the path already exists.
  * Returns a fresh `FileStat` for the new file.
  */
 export const createFile = (path: string, contents: string = "") =>
@@ -506,6 +506,11 @@ const MEMORY_BIN = new Map<string, string>([
  * so the existing flat file map stays compatible with `read_file` /
  * `write_file` / `stat`. `read_dir` consults this set to expose folders.
  */
+let MEMORY_RECENTS = [
+  "/welcome.md", "/notes.md", "/hello.ts", "/README.md",
+  "/demo/index.html", "/sample.svg", "/sample.png", "/sample.pdf",
+  "/demo/sample.webm", "/demo/tone.mp3",
+];
 const MEMORY_DIRS: Set<string> = new Set<string>([
   "/",
   "/docs",
@@ -538,7 +543,7 @@ function mock<T>(cmd: string, args?: any): T {
   switch (cmd) {
     case "read_file": {
       const v = MEMORY_FS.get(args.path);
-      if (v === undefined) throw { kind: "NotFound", path: args.path };
+      if (v === undefined) throw { kind: "NotFound", data: { path: args.path } };
       return v as unknown as T;
     }
     case "write_file": {
@@ -547,7 +552,7 @@ function mock<T>(cmd: string, args?: any): T {
     }
     case "create_file": {
       if (MEMORY_FS.has(args.path) || MEMORY_DIRS.has(args.path)) {
-        throw { kind: "AlreadyExists", path: args.path };
+        throw { kind: "AlreadyExists", data: { path: args.path } };
       }
       MEMORY_FS.set(args.path, args.contents ?? "");
       const stat = {
@@ -615,11 +620,11 @@ function mock<T>(cmd: string, args?: any): T {
       const bin = MEMORY_BIN.get(args.path);
       if (bin !== undefined) return bin as unknown as T;
       const v = MEMORY_FS.get(args.path);
-      if (v === undefined) throw { kind: "NotFound", path: args.path };
+      if (v === undefined) throw { kind: "NotFound", data: { path: args.path } };
       try { return btoa(unescape(encodeURIComponent(v))) as unknown as T; } catch { return "" as unknown as T; }
     }
     case "media_allow": {
-      if (!MEMORY_BIN.has(args.path) && !MEMORY_FS.has(args.path)) throw { kind: "NotFound", path: args.path };
+      if (!MEMORY_BIN.has(args.path) && !MEMORY_FS.has(args.path)) throw { kind: "NotFound", data: { path: args.path } };
       return undefined as unknown as T;
     }
     case "watch_path":
@@ -632,7 +637,7 @@ function mock<T>(cmd: string, args?: any): T {
       const from = args.from as string;
       const to = args.to as string;
       if (MEMORY_FS.has(to) || MEMORY_DIRS.has(to)) {
-        throw { kind: "AlreadyExists", path: to };
+        throw { kind: "AlreadyExists", data: { path: to } };
       }
       const fromPrefix = from + "/";
       const toPrefix = to + "/";
@@ -664,7 +669,7 @@ function mock<T>(cmd: string, args?: any): T {
       const from = args.from as string;
       const to = args.to as string;
       if (MEMORY_FS.has(to) || MEMORY_DIRS.has(to)) {
-        throw { kind: "AlreadyExists", path: to };
+        throw { kind: "AlreadyExists", data: { path: to } };
       }
       const fromPrefix = from + "/";
       const toPrefix = to + "/";
@@ -722,11 +727,10 @@ function mock<T>(cmd: string, args?: any): T {
     case "project_git_branches":
       return ((args?.roots as string[] | undefined) ?? []).map(() => null) as unknown as T;
     case "recents_get":
-      return [
-        "/welcome.md", "/notes.md", "/hello.ts", "/README.md",
-        "/demo/index.html", "/sample.svg", "/sample.png", "/sample.pdf",
-        "/demo/sample.webm", "/demo/tone.mp3",
-      ] as unknown as T;
+      return MEMORY_RECENTS as unknown as T;
+    case "recents_add":
+      MEMORY_RECENTS = [args.path, ...MEMORY_RECENTS.filter((p) => p !== args.path)].slice(0, 10);
+      return MEMORY_RECENTS as unknown as T;
     case "open_file":
     case "open_folder":
     case "save_file":

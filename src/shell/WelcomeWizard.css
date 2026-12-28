@@ -115,9 +115,9 @@
 /* Each preview is the theme's editor surface with its accent across the
    corner — the same reading as the title bar chips. Amber previously
    previewed as near-black (#201810) even though it is a light theme. */
-.wizard-theme[data-theme-preview="system"] i { background: linear-gradient(135deg, #ffffff 50%, #181c23 50%); }
+.wizard-theme[data-theme-preview="system"] i { background: linear-gradient(135deg, #ffffff 50%, #0b0b0d 50%); }
 .wizard-theme[data-theme-preview="light"]  i { background: linear-gradient(135deg, #ffffff 58%, #1f5ed0 58%); }
-.wizard-theme[data-theme-preview="dark"]   i { background: linear-gradient(135deg, #181c23 58%, #7aa5ff 58%); }
+.wizard-theme[data-theme-preview="dark"]   i { background: linear-gradient(135deg, #0b0b0d 58%, #7aa5ff 58%); }
 .wizard-theme[data-theme-preview="navy"]   i { background: linear-gradient(135deg, #0e1c30 58%, #5cd6e8 58%); }
 .wizard-theme[data-theme-preview="amber"]  i { background: linear-gradient(135deg, #f5eeda 58%, #a04a12 58%); }
 .wizard-theme[data-theme-preview="red"]    i { background: linear-gradient(135deg, #221014 58%, #ff7a76 58%); }

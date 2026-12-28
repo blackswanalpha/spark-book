@@ -22,6 +22,7 @@ import {
   projectCreate,
 } from "@bridge/commands";
 import { folderNameProblem, repoName } from "./model";
+import "./CreateDialogs.css";
 
 const CLONE_PROGRESS_EVENT = "project://clone-progress";
 

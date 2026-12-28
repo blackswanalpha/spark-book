@@ -1,112 +1,138 @@
 /* ============================================================
    sparkBook · src/shell/SideBar.css
-   Tabs (Explorer / Recents) + folder tree.
-   Class names mirror designlabs/assets/css/surfaces.css so the
-   lab prototype and the live component stay visually identical.
+   The sidebar frame and the folder tree.
    ============================================================ */
 
 .sidebar {
   display: flex;
   flex-direction: column;
-  /* Fill the pane. This used to be a hard `width: 260px` with a 200px
-     floor, which in a column flex container is the CROSS axis — so the
-     explorer's content stayed 260px wide no matter where the resize
-     handle was dragged. The pane's boundary moved and its contents did
-     not follow it, which is what made resizing look like it overshot.
-     The width the user drags lives on .app__sidebar; this fills it. */
+  /* The dragged width lives on .app__sidebar; this fills it. */
   width: 100%;
   min-width: 0;
   height: 100%;
-  flex: 1;
-  background: var(--surface-2);
-  border-right: 1px solid var(--border);
-  overflow: hidden;
   min-height: 0;
+  background: var(--bg);
+  overflow: hidden;
 }
 
-.sidebar__tabs {
+.sidebar__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 8px 0 14px;
+  user-select: none;
+}
+.app--mac .sidebar__head { padding-left: 78px; }
+.sidebar__brand {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--size-md);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.sidebar__head .icon-btn { width: 28px; height: 28px; }
+
+.sidebar__search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  margin: 4px 8px 8px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  color: var(--text-muted);
+  font-size: var(--size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.sidebar__search span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar__search kbd { border: 0; background: transparent; padding: 0 4px; font-family: inherit; color: var(--text-faint); }
+.sidebar__search:active { transform: scale(0.99); }
+@media (hover: hover) and (pointer: fine) {
+  .sidebar__search:hover { background: var(--surface-2); color: var(--text); }
+}
+
+.sidebar__files {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 140px;
+  border-top: 1px solid var(--border);
+}
+
+.sidebar__foot {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 6px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-2);
+  height: 44px;
+  padding: 0 8px;
+  border-top: 1px solid var(--border);
 }
-/* Pushed to the trailing edge of the tab strip. */
-.sidebar__collapse {
-  margin-left: auto;
-  width: 22px;
-  height: 22px;
+.sidebar__foot-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-faint);
+  gap: 8px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  font-size: var(--size-sm);
   cursor: pointer;
 }
-.sidebar__collapse:hover { background: var(--surface-3); color: var(--text); }
-.sidebar__collapse:focus-visible { box-shadow: var(--focus-ring); }
+.sidebar__foot-btn--icon { justify-content: center; padding: 0; }
+.sidebar__foot-gap { flex: 1; }
+.sidebar__foot-btn:active { transform: scale(0.97); }
+.sidebar__foot-btn[data-state="open"] { background: var(--surface-3); color: var(--text); }
+.sidebar__update {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: var(--size-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.sidebar__update:hover { background: var(--accent-hover); }
+@media (hover: hover) and (pointer: fine) {
+  .sidebar__foot-btn:hover { background: var(--surface-3); color: var(--text); }
+}
 
-.sidebar__tab {
-  display: inline-flex; align-items: center; gap: 6px;
-  height: 24px;
+.theme-menu { min-width: 168px; padding: 4px; display: flex; flex-direction: column; gap: 1px; }
+.theme-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
   padding: 0 8px;
   border-radius: var(--radius-sm);
   font-size: var(--size-sm);
-  color: var(--text-muted);
-  cursor: pointer;
-  background: transparent;
-  border: none;
-}
-.sidebar__tab:hover { color: var(--text); background: var(--surface-3); }
-.sidebar__tab.is-active { color: var(--text); background: var(--surface-3); }
-
-.sidebar__body {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  padding: 0;
-  min-height: 0;
-}
-.sidebar__list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-/* Recents tab is a plain <ul> — it should scroll as a whole */
-ul.sidebar__list {
-  display: block;
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
-}
-.sidebar__empty { padding: 12px; color: var(--text-faint); font-size: var(--size-sm); }
-
-.sidebar__entry {
-  display: flex; flex-direction: column; align-items: flex-start;
-  width: 100%;
-  padding: 6px 10px;
-  cursor: pointer;
   text-align: left;
-  background: transparent;
-  color: var(--text);
-  border: none;
-  border-radius: 0;
+  cursor: pointer;
 }
-.sidebar__entry:hover { background: var(--surface-3); }
-.sidebar__entry.is-active { background: var(--accent-soft); color: var(--text); }
-.sidebar__entry-name { font-size: var(--size-sm); }
-.sidebar__entry-path { font-size: var(--size-xs); color: var(--text-faint); font-family: var(--font-code); }
+.theme-menu__item:hover { background: var(--surface-3); }
+.theme-menu__item span { flex: 1; }
+.theme-menu__chip { flex: none; width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--border-strong); }
+/* Each chip is the theme's own ground with its own accent. */
+.theme-menu__chip--light  { background: linear-gradient(135deg, #ffffff 55%, #1d4fd7 55%); }
+.theme-menu__chip--dark   { background: linear-gradient(135deg, #0b0b0d 55%, #7aa5ff 55%); }
+.theme-menu__chip--navy   { background: linear-gradient(135deg, #0e1c30 55%, #5cd6e8 55%); }
+.theme-menu__chip--amber  { background: linear-gradient(135deg, #f5eeda 55%, #a04a12 55%); }
+.theme-menu__chip--red    { background: linear-gradient(135deg, #221014 55%, #ff7a76 55%); }
+.theme-menu__chip--system { background: linear-gradient(135deg, #ffffff 50%, #0b0b0d 50%); }
+
+.sidebar__empty { padding: 12px; color: var(--text-faint); font-size: var(--size-sm); }
 
 .sidebar__open-btn {
   display: inline-block;
@@ -137,22 +163,15 @@ ul.sidebar__list {
   overflow: hidden;
   font-size: var(--size-sm);
 }
-/* The header is two groups of fixed 22px controls — four for moving
-   around (back, forward, up, project folder) and five actions. When the
-   pane is too narrow for both, the actions wrap onto their own line
-   rather than overflowing; the folder path lives in the breadcrumb. */
 .explorer__header {
   display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1);
-  padding: var(--sp-2) var(--sp-2) var(--sp-1);
-  font-size: var(--size-xs);
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  padding: 6px 8px 4px;
   color: var(--text-muted);
   user-select: none;
   min-width: 0;
   overflow: hidden;
 }
+.explorer__title { padding-left: 6px; font-size: var(--size-sm); font-weight: 500; color: var(--text-muted); }
 .explorer__nav {
   display: inline-flex; align-items: center; gap: 2px;
   flex: 0 0 auto;
@@ -207,8 +226,6 @@ ul.sidebar__list {
 .explorer__bubble-title {
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-muted);
   padding: 4px 6px 2px;
 }
@@ -234,6 +251,7 @@ ul.sidebar__list {
 .icon-btn {
   display: inline-flex; align-items: center; justify-content: center;
   width: 22px; height: 22px;
+  padding: 0;
   background: transparent;
   color: var(--text-muted);
   border: none;
@@ -265,10 +283,10 @@ ul.sidebar__list {
   display: flex; align-items: center; gap: var(--sp-1);
   margin: 0 var(--sp-2) var(--sp-1);
   padding: 0 4px 0 6px;
-  height: 24px;
+  height: 28px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
+  border-radius: var(--radius-md);
+  background: transparent;
   color: var(--text-muted);
 }
 .explorer__filter:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
@@ -290,6 +308,7 @@ ul.sidebar__list {
   /* The row is exactly the pane's width; anything that still does not
      fit is clipped here rather than escaping into the layout. */
   overflow: hidden;
+  min-height: 26px;
   padding: 3px 6px;
   border: none;
   border-radius: var(--radius-sm);
@@ -301,11 +320,10 @@ ul.sidebar__list {
   font-family: inherit;
 }
 .tree-item:hover { background: var(--surface-3); }
-.tree-item[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
-.tree-item.is-active { background: var(--accent-soft); }
+.tree-item[aria-selected="true"],
+.tree-item.is-active { background: var(--surface-3); }
 .tree-item:focus-visible { box-shadow: var(--focus-ring); outline: none; }
 .tree-item__icon { width: 15px; height: 15px; color: var(--text-muted); flex: none; display: inline-flex; }
-.tree-item[aria-selected="true"] .tree-item__icon { color: var(--accent); }
 .tree-item__chev {
   width: 14px; height: 14px; flex: none;
   color: var(--text-faint);

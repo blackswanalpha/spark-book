@@ -24,8 +24,6 @@ export const SIDEBAR_DEFAULT = 260;
 /** Dragging narrower than this snaps the pane closed, like an IDE. */
 export const SIDEBAR_COLLAPSE_AT = 120;
 
-/** The plugin rail's fixed column, from the grid in App.css. */
-const RAIL_WIDTH = 51;
 /** Editor width that must survive however far the pane is dragged. */
 const MAIN_MIN = 320;
 
@@ -42,7 +40,7 @@ const COLLAPSED_KEY = "spark.sidebar.collapsed";
  */
 export function maxWidthFor(viewportWidth: number): number {
   if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) return SIDEBAR_MAX;
-  return Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, viewportWidth - RAIL_WIDTH - MAIN_MIN));
+  return Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, viewportWidth - MAIN_MIN));
 }
 
 export function clampWidth(px: number, max: number = SIDEBAR_MAX): number {
@@ -204,12 +202,13 @@ export function useSidebarLayout(): SidebarLayout {
         rafRef.current = 0;
         paint();
       }
-      // Commit whatever the DOM is showing, then hand the element back to
-      // React so the next render owns its width again.
+      // Commit whatever the DOM is showing. The width stays on the element:
+      // when it equals the last committed one React has nothing to write,
+      // and taking it off left the pane with no width at all.
       const live = liveRef.current;
       liveRef.current = null;
       if (live != null) {
-        if (paneRef.current) paneRef.current.style.removeProperty("width");
+        if (paneRef.current) paneRef.current.style.width = `${live}px`;
         setWidthState(live);
       }
       setDragging(false);

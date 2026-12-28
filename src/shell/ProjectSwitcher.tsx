@@ -1,24 +1,23 @@
 /* ============================================================
    sparkBook · src/shell/ProjectSwitcher.tsx
 
-   Switch between projects (= opened folders). A dialog rather than a
-   cascading menu because MenuBar's Dropdown is a flat <ul> with no
-   submenu support and the command palette has no sub-item mode.
-
-   Opened by the `spark:projects:open` CustomEvent, the same way every
-   other shell dialog is triggered.
+   Every project ever opened, with the open ones first. Opened by the
+   `spark:projects:open` event: the project name in the top bar,
+   Ctrl+Shift+E, or "All projects" in the sidebar.
    ============================================================ */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "@ui/Dialog";
 import { Input } from "@ui/Input";
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
-import { useProjects, LOOSE_ID, type Project } from "@store/projects";
-import { dropProject, mirrorProject } from "@shell/checkpointManager";
-import { stat } from "@bridge/commands";
+import { useProjects, type Project } from "@store/projects";
+import { mirrorProject } from "@shell/checkpointManager";
+import { projectGitBranches, stat } from "@bridge/commands";
+import { activateProject } from "./projectSession";
+import { avatarIndex, filterRows, initials } from "./projects/model";
 import "./ProjectSwitcher.css";
 
-/** "2 hours ago" — coarse on purpose; the list is ordered, not audited. */
+/** "2 hours ago". Coarse on purpose: the list is ordered, not audited. */
 export function relativeTime(then: number, now = Date.now()): string {
   if (!then) return "never";
   const secs = Math.max(0, Math.round((now - then) / 1000));
@@ -35,29 +34,23 @@ export function relativeTime(then: number, now = Date.now()): string {
   return `${years} year${years === 1 ? "" : "s"} ago`;
 }
 
-export function matchesFilter(p: Project, needle: string): boolean {
-  if (!needle) return true;
-  const hay = `${p.name} ${p.rootPath ?? ""}`.toLowerCase();
-  return hay.includes(needle.toLowerCase());
-}
+const run = (id: string) => window.dispatchEvent(new CustomEvent("spark:command", { detail: { id } }));
 
 export default function ProjectSwitcher() {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
-  const renameRef = useRef<HTMLInputElement | null>(null);
   /** Keyboard highlight, an index into `visible`. */
   const [cursor, setCursor] = useState(0);
   /** Projects whose folder no longer exists, checked on every open. */
   const [missing, setMissing] = useState<ReadonlySet<string>>(() => new Set());
+  const [branches, setBranches] = useState<ReadonlyMap<string, string | null>>(() => new Map());
   const listRef = useRef<HTMLUListElement | null>(null);
 
   const projects = useProjects((s) => s.projects);
+  const openIds = useProjects((s) => s.openIds);
   const activeId = useProjects((s) => s.activeId);
-  const renameProject = useProjects((s) => s.renameProject);
-  const removeProject = useProjects((s) => s.removeProject);
-  const togglePin = useProjects((s) => s.togglePin);
 
   useEffect(() => {
     const onOpen = () => {
@@ -71,68 +64,56 @@ export default function ProjectSwitcher() {
       void Promise.all(
         list.map((p) => stat(p.rootPath as string).then((st) => (st.isDir ? null : p.id), () => p.id)),
       ).then((ids) => setMissing(new Set(ids.filter((id): id is string => id !== null))));
+      void projectGitBranches(list.map((p) => p.rootPath as string)).then(
+        (found) => setBranches(new Map(list.map((p, i) => [p.id, found[i] ?? null]))),
+        () => {},
+      );
     };
     window.addEventListener("spark:projects:open", onOpen);
     return () => window.removeEventListener("spark:projects:open", onOpen);
   }, []);
 
-  useEffect(() => {
-    if (renaming) renameRef.current?.focus();
-  }, [renaming]);
-
-  const visible = useMemo(
-    () => projects.filter((p) => matchesFilter(p, filter.trim())),
-    [projects, filter],
-  );
+  const visible = useMemo(() => {
+    // Open ones first, in the sidebar's order; the rest as the store
+    // sorts them, pinned then recent.
+    const isOpen = (p: Project) => openIds.includes(p.id);
+    const sorted = [
+      ...openIds.map((id) => projects.find((p) => p.id === id)).filter((p): p is Project => p !== undefined),
+      ...projects.filter((p) => !isOpen(p)),
+    ];
+    return filterRows(sorted, filter, branches).map((m) => m.row);
+  }, [projects, openIds, filter, branches]);
 
   useEffect(() => setCursor(0), [filter]);
   useEffect(() => {
     listRef.current?.querySelector(`[data-index="${cursor}"]`)?.scrollIntoView({ block: "nearest" });
   }, [cursor]);
 
-  const pin = useCallback(
-    (id: string) => {
-      const updated = togglePin(id);
-      if (updated) void mirrorProject(updated);
-    },
-    [togglePin],
-  );
-
   const switchTo = useCallback((p: Project) => {
     setOpen(false);
-    // Switching is a folder open: App's `spark:folder:open` handler owns
-    // the flush-then-restore sequence, so there is one code path for
-    // "open a folder" whether it came from the dialog or the OS picker.
-    window.dispatchEvent(
-      new CustomEvent("spark:folder:open", { detail: { path: p.rootPath, projectId: p.id } }),
-    );
+    void activateProject(p.rootPath);
   }, []);
 
-  const commitRename = useCallback(() => {
-    if (renaming) {
-      renameProject(renaming, draftName);
-      // The mirror only follows the project in front, so a rename here
-      // has to reach the checkpoint itself or the next launch undoes it.
+  const pin = (id: string) => {
+    const updated = useProjects.getState().togglePin(id);
+    if (updated) void mirrorProject(updated);
+  };
+
+  const commitRename = () => {
+    if (renaming && draftName.trim()) {
+      useProjects.getState().renameProject(renaming, draftName);
       const renamed = useProjects.getState().get(renaming);
       if (renamed) void mirrorProject(renamed);
     }
     setRenaming(null);
-  }, [renaming, draftName, renameProject]);
-
-  const forget = useCallback(
-    (id: string) => {
-      removeProject(id);
-      void dropProject(id);
-    },
-    [removeProject],
-  );
+  };
 
   return (
     <Dialog
       open={open}
       onOpenChange={setOpen}
       title="Projects"
-      description="Folders you have opened. Each remembers its own tabs, tree and terminals."
+      description="Each one keeps its own tabs, files and terminals."
       size="md"
     >
       <div className="projsw">
@@ -148,13 +129,13 @@ export default function ProjectSwitcher() {
               setCursor((i) => Math.max(0, i - 1));
             } else if (e.key === "Enter") {
               const p = visible[cursor];
-              if (p && p.rootPath && !missing.has(p.id)) {
+              if (p && !missing.has(p.id)) {
                 e.preventDefault();
                 switchTo(p);
               }
             }
           }}
-          placeholder="Filter projects…  (↑↓ to choose, Enter to open)"
+          placeholder="Name, path or branch"
           aria-label="Filter projects"
           autoFocus
         />
@@ -162,114 +143,108 @@ export default function ProjectSwitcher() {
         {visible.length === 0 ? (
           <p className="projsw__empty">
             {projects.length === 0
-              ? "No projects yet — open a folder and it will be remembered here."
-              : "No project matches that filter."}
+              ? "Open a folder and it is remembered here."
+              : `Nothing matches “${filter.trim()}”.`}
           </p>
         ) : (
-          <ul className="projsw__list" role="list" ref={listRef}>
-            {visible.map((p, i) => (
-              <li
-                key={p.id}
-                data-index={i}
-                className={[
-                  "projsw__row",
-                  p.id === activeId && "projsw__row--active",
-                  i === cursor && "projsw__row--cursor",
-                  missing.has(p.id) && "projsw__row--missing",
-                ].filter(Boolean).join(" ")}
-                onMouseMove={() => setCursor(i)}
-              >
-                {renaming === p.id ? (
-                  <Input
-                    ref={renameRef}
-                    value={draftName}
-                    onChange={(e) => setDraftName(e.target.value)}
-                    onBlur={commitRename}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") commitRename();
-                      if (e.key === "Escape") setRenaming(null);
-                    }}
-                    aria-label={`Rename ${p.name}`}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    className="projsw__main"
-                    onClick={() => switchTo(p)}
-                    disabled={(p.id === LOOSE_ID && !p.rootPath) || missing.has(p.id)}
-                  >
-                    <Icon name={p.id === activeId ? "open" : "folder"} size={16} />
-                    <span className="projsw__text">
-                      <span className="projsw__name">
-                        {p.name}
-                        {p.pinned && <Icon name="pin" size={12} className="projsw__pinMark" />}
+          <ul className="projsw__list" ref={listRef}>
+            {visible.map((p, i) => {
+              const gone = missing.has(p.id);
+              const branch = branches.get(p.id);
+              return (
+                <li
+                  key={p.id}
+                  data-index={i}
+                  className={[
+                    "projsw__row",
+                    i === cursor && "projsw__row--cursor",
+                    gone && "projsw__row--missing",
+                  ].filter(Boolean).join(" ")}
+                  onMouseMove={() => setCursor(i)}
+                >
+                  {renaming === p.id ? (
+                    <Input
+                      autoFocus
+                      value={draftName}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => setDraftName(e.target.value)}
+                      onBlur={commitRename}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") commitRename();
+                        if (e.key === "Escape") {
+                          // Only the rename, not the whole dialog.
+                          e.stopPropagation();
+                          setRenaming(null);
+                        }
+                      }}
+                      aria-label={`Rename ${p.name}`}
+                    />
+                  ) : (
+                    <button type="button" className="projsw__main" onClick={() => switchTo(p)} disabled={gone}>
+                      <span className="pnav__avatar" data-color={avatarIndex(p.id)} aria-hidden>
+                        {p.rootPath ? initials(p.name) : <Icon name="file" size={11} />}
                       </span>
-                      <span className="projsw__path">
-                        {missing.has(p.id) ? `Folder not found — ${p.rootPath}` : (p.rootPath ?? "Files opened without a folder")}
-                      </span>
-                    </span>
-                    <span className="projsw__meta">
-                      {p.workspace.tabs.length > 0 && (
-                        <span className="projsw__tabs">
-                          {p.workspace.tabs.length} tab{p.workspace.tabs.length === 1 ? "" : "s"}
+                      <span className="projsw__text">
+                        <span className="projsw__name">
+                          {p.name}
+                          {branch && <span className="projsw__branch">{branch}</span>}
                         </span>
-                      )}
-                      <span className="projsw__when">{relativeTime(p.lastOpened)}</span>
-                    </span>
-                  </button>
-                )}
+                        <span className="projsw__path">
+                          <bdi>{gone ? `Folder not found: ${p.rootPath}` : (p.rootPath ?? "Files opened without a folder")}</bdi>
+                        </span>
+                      </span>
+                      <span className="projsw__meta">
+                        {p.id === activeId ? "In front" : openIds.includes(p.id) ? "Open" : relativeTime(p.lastOpened)}
+                      </span>
+                    </button>
+                  )}
 
-                <span className="projsw__actions">
-                  <Button
-                    variant="icon"
-                    size="sm"
-                    aria-label={`${p.pinned ? "Unpin" : "Pin"} ${p.name}`}
-                    aria-pressed={p.pinned === true}
-                    title={p.pinned ? "Unpin" : "Pin to the top of the list"}
-                    onClick={() => pin(p.id)}
-                  >
-                    <Icon name={p.pinned ? "unpin" : "pin"} size={14} />
-                  </Button>
-                  <Button
-                    variant="icon"
-                    size="sm"
-                    aria-label={`Rename ${p.name}`}
-                    title="Rename"
-                    onClick={() => {
-                      setDraftName(p.name);
-                      setRenaming(p.id);
-                    }}
-                  >
-                    <Icon name="pencil" size={14} />
-                  </Button>
-                  <Button
-                    variant="icon"
-                    size="sm"
-                    aria-label={`Remove ${p.name}`}
-                    title="Remove from list"
-                    onClick={() => forget(p.id)}
-                  >
-                    <Icon name="trash" size={14} />
-                  </Button>
-                </span>
-              </li>
-            ))}
+                  <span className="projsw__actions">
+                    <Button
+                      variant="icon"
+                      size="sm"
+                      className={p.pinned ? "is-pinned" : undefined}
+                      aria-label={`${p.pinned ? "Unpin" : "Pin"} ${p.name}`}
+                      aria-pressed={p.pinned === true}
+                      title={p.pinned ? "Unpin" : "Keep at the top"}
+                      onClick={() => pin(p.id)}
+                    >
+                      <Icon name={p.pinned ? "unpin" : "pin"} size={14} />
+                    </Button>
+                    <Button
+                      variant="icon"
+                      size="sm"
+                      aria-label={`Rename ${p.name}`}
+                      title="Rename"
+                      onClick={() => {
+                        setDraftName(p.name);
+                        setRenaming(p.id);
+                      }}
+                    >
+                      <Icon name="pencil" size={14} />
+                    </Button>
+                    <Button
+                      variant="icon"
+                      size="sm"
+                      aria-label={`Remove ${p.name} from the list`}
+                      title="Remove from the list. The folder stays on disk."
+                      onClick={() => window.dispatchEvent(
+                        new CustomEvent("spark:project:close", { detail: { id: p.id, forget: true } }),
+                      )}
+                    >
+                      <Icon name="trash" size={14} />
+                    </Button>
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         )}
 
         <div className="projsw__foot">
-          <Button
-            variant="primary"
-            icon="open"
-            onClick={() => {
-              setOpen(false);
-              window.dispatchEvent(
-                new CustomEvent("spark:command", { detail: { id: "file.openFolder" } }),
-              );
-            }}
-          >
-            Open Folder…
-          </Button>
+          <Button variant="ghost" icon="git-branch" onClick={() => { setOpen(false); run("project.clone"); }}>Clone…</Button>
+          <Button variant="ghost" icon="folder-plus" onClick={() => { setOpen(false); run("project.new"); }}>New project…</Button>
+          <Button variant="primary" icon="open" onClick={() => { setOpen(false); run("file.openFolder"); }}>Open folder…</Button>
         </div>
       </div>
     </Dialog>

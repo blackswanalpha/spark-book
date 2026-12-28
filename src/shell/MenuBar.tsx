@@ -1,27 +1,15 @@
 /* ============================================================
    sparkBook · src/shell/MenuBar.tsx
-   In-window menu bar that lives directly below TitleBar.
-   Renders a horizontal row of top-level menus (File, Edit,
-   Selection, View, Format, Window, Help) with dropdowns
-   populated from the central CommandSpec registry.
+   The application menu. At rest it is one button in the top bar;
+   opened, by a click or Alt+<letter>, it unfolds into the row of
+   menus (File, Edit, …) and folds up again when they close.
 
-   Behaviour:
-     • Click a top-level to open / close its dropdown.
-     • Hovering another top-level while open switches dropdown
-       (with a 100 ms grace period to avoid diagonal flicker).
-     • Click outside closes the active dropdown.
-     • Full keyboard support: Esc, ↑/↓, ←/→, Enter, Space, and
-       Alt+<letter> mnemonics (top-level + item jump).
-     • Dispatches every command through the same "spark:command"
-       CustomEvent channel App.tsx listens to, then closes the
-       dropdown. No toast: the command's own effect is the feedback,
-       and a "dispatched" notice on every click was noise.
-     • Uses theme tokens, motion primitives, Icon, KbdChord.
-     • data-tauri-drag-region={false} so it does NOT trigger
-       Tauri window drag (TitleBar handles its own drag region).
+     • Hovering another menu while one is open switches to it, after
+       100 ms so a diagonal move does not flicker.
+     • Esc, arrows, Enter, Space, type-ahead and Alt+<letter>.
+     • Every item runs through the "spark:command" event App listens to.
    ============================================================ */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion, AnimatePresence, popoverVariants, staggerItem, staggerParent } from "@motion/index";
 import { Icon } from "@ui/Icon";
 import { KbdChord } from "@ui/Kbd";
 import type { CommandSpec } from "@commands/registry";
@@ -95,6 +83,7 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
 
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const [highlight, setHighlight] = useState<number>(0);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
 
   /* Group commands by category in the fixed top-level order. */
   const topLevels = useMemo<TopLevel[]>(() => {
@@ -117,13 +106,10 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
 
   /* ---- open / close helpers ---- */
   const closeMenu = useCallback((returnFocus = false) => {
-    const idx = openIndex;
     setOpenIndex(null);
     setHighlight(0);
-    if (returnFocus && idx != null) {
-      topRefs.current[idx]?.focus();
-    }
-  }, [openIndex]);
+    if (returnFocus) requestAnimationFrame(() => buttonRef.current?.focus());
+  }, []);
 
   const openMenu = useCallback((index: number) => {
     setOpenIndex(index);
@@ -184,8 +170,8 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
       const idx = topLevels.findIndex((tl) => tl.mnemonic === key);
       if (idx >= 0) {
         e.preventDefault();
-        topRefs.current[idx]?.focus();
         openMenu(idx);
+        requestAnimationFrame(() => topRefs.current[idx]?.focus());
       }
     };
     window.addEventListener("keydown", onKey);
@@ -197,10 +183,32 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
     if (hoverTimer.current != null) window.clearTimeout(hoverTimer.current);
   }, []);
 
+  if (openIndex == null) {
+    return (
+      <button
+        ref={buttonRef}
+        type="button"
+        className="topbar__btn"
+        aria-haspopup="menu"
+        aria-label="Menu"
+        title="Menu (Alt+F)"
+        onClick={() => openMenu(0)}
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowDown") return;
+          e.preventDefault();
+          openMenu(0);
+          requestAnimationFrame(() => focusItem(0, 0, 1));
+        }}
+      >
+        <Icon name="menu" size={16} />
+      </button>
+    );
+  }
+
   return (
     <div
       ref={rootRef}
-      className="menubar app__menubar"
+      className="menubar"
       role="menubar"
       aria-label="Application menu"
       data-tauri-drag-region={false}
@@ -223,13 +231,11 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
                 onMouseLeave={cancelHoverSwitch}
                 onKeyDown={(e) => onTopKeyDown(e, ti)}
               >
-                <u>{tl.label.charAt(0)}</u>{tl.label.slice(1)}
+                {mnemonic(tl)}
               </button>
 
-              <AnimatePresence>
-                {isOpen && (
+              {isOpen && (
                   <Dropdown
-                    key={`dropdown-${tl.id}`}
                     items={tl.items}
                     isDisabled={isDisabled}
                     highlight={highlight}
@@ -242,18 +248,28 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
                     }}
                     onItemKeyDown={onItemKeyDown}
                   />
-                )}
-              </AnimatePresence>
+              )}
             </li>
           );
         })}
       </ul>
-      <div className="menubar__spacer" />
     </div>
   );
 
   /* ---- keyboard handlers (defined inline as closures; declared as
      functions outside JSX so we can keep them readable). ---- */
+  /** Focus the item at `from`, or the next one along `step` that can be used. */
+  function focusItem(top: number, from: number, step: 1 | -1) {
+    const items = topLevels[top].items;
+    for (let n = 0, i = from; n < items.length; n++, i += step) {
+      const at = (i + items.length * 2) % items.length;
+      if (isDisabled(items[at])) continue;
+      setHighlight(at);
+      itemRefs.current[top]?.[at]?.focus();
+      return;
+    }
+  }
+
   function onTopKeyDown(e: React.KeyboardEvent<HTMLButtonElement>, index: number) {
     const items = topLevels[index].items;
     switch (e.key) {
@@ -263,17 +279,12 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
         e.preventDefault();
         openMenu(index);
         // Focus the first item after the dropdown renders.
-        requestAnimationFrame(() => {
-          itemRefs.current[index]?.[0]?.focus();
-        });
+        requestAnimationFrame(() => focusItem(index, 0, 1));
         break;
       case "ArrowUp":
         e.preventDefault();
         openMenu(index);
-        setHighlight(Math.max(0, items.length - 1));
-        requestAnimationFrame(() => {
-          itemRefs.current[index]?.[items.length - 1]?.focus();
-        });
+        requestAnimationFrame(() => focusItem(index, items.length - 1, -1));
         break;
       case "ArrowRight": {
         e.preventDefault();
@@ -298,7 +309,7 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
       default:
         if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.length === 1) {
           const letter = e.key.toLowerCase();
-          const i = items.findIndex((it) => it.title.toLowerCase().startsWith(letter));
+          const i = items.findIndex((it) => !isDisabled(it) && it.title.toLowerCase().startsWith(letter));
           if (i >= 0) {
             e.preventDefault();
             setHighlight(i);
@@ -313,20 +324,15 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
 
   function onItemKeyDown(e: React.KeyboardEvent<HTMLButtonElement>, topIndex: number, itemIndex: number) {
     const items = topLevels[topIndex].items;
-    const len = items.length;
     switch (e.key) {
       case "ArrowDown": {
         e.preventDefault();
-        const next = (itemIndex + 1) % len;
-        setHighlight(next);
-        itemRefs.current[topIndex]?.[next]?.focus();
+        focusItem(topIndex, itemIndex + 1, 1);
         break;
       }
       case "ArrowUp": {
         e.preventDefault();
-        const next = (itemIndex - 1 + len) % len;
-        setHighlight(next);
-        itemRefs.current[topIndex]?.[next]?.focus();
+        focusItem(topIndex, itemIndex - 1, -1);
         break;
       }
       case "ArrowRight": {
@@ -361,7 +367,7 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
       default:
         if (e.key.length === 1) {
           const letter = e.key.toLowerCase();
-          const i = items.findIndex((it) => it.title.toLowerCase().startsWith(letter));
+          const i = items.findIndex((it) => !isDisabled(it) && it.title.toLowerCase().startsWith(letter));
           if (i >= 0) {
             e.preventDefault();
             setHighlight(i);
@@ -371,6 +377,12 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
         break;
     }
   }
+}
+
+/** The label with its Alt letter underlined. */
+function mnemonic({ label, mnemonic: letter }: Pick<TopLevel, "label" | "mnemonic">) {
+  const at = label.toUpperCase().indexOf(letter);
+  return <>{label.slice(0, at)}<u>{label.charAt(at)}</u>{label.slice(at + 1)}</>;
 }
 
 interface DropdownProps {
@@ -389,30 +401,11 @@ function Dropdown({
   topIndex, onInvoke, registerItem, onItemKeyDown,
 }: DropdownProps) {
   return (
-    <motion.ul
-      className="menubar__dropdown"
-      role="menu"
-      variants={popoverVariants}
-      initial="initial"
-      animate="animate"
-      exit="exit"
-    >
-      <motion.div
-        variants={staggerParent(0.02)}
-        initial="initial"
-        animate="animate"
-        exit="exit"
-        style={{ display: "contents" }}
-      >
+    <ul className="menubar__dropdown" role="menu">
         {items.map((cmd, i) => {
           const disabled = isDisabled(cmd);
           return (
-            <motion.li
-              key={cmd.id}
-              role="none"
-              variants={staggerItem}
-              onMouseEnter={() => setHighlight(i)}
-            >
+            <li key={cmd.id} role="none" onMouseEnter={() => setHighlight(i)}>
               <button
                 ref={(el) => registerItem(i, el)}
                 type="button"
@@ -437,10 +430,9 @@ function Dropdown({
                   </span>
                 ) : null}
               </button>
-            </motion.li>
+            </li>
           );
         })}
-      </motion.div>
-    </motion.ul>
+    </ul>
   );
 }

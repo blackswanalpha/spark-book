@@ -142,8 +142,8 @@ describe("useSidebarLayout", () => {
 
 describe("maxWidthFor", () => {
   it("never lets the pane crowd the editor out of the window", () => {
-    // 900px window: rail (51) + pane + 320 of editor has to fit.
-    expect(maxWidthFor(900)).toBe(900 - 51 - 320);
+    // 900px window: pane + 320 of editor has to fit.
+    expect(maxWidthFor(900)).toBe(900 - 320);
     // A roomy window is limited by the pane's own maximum instead.
     expect(maxWidthFor(1600)).toBe(SIDEBAR_MAX);
   });
@@ -196,8 +196,22 @@ describe("dragging", () => {
     act(() => void up());
     expect(result.current.width).toBe(SIDEBAR_DEFAULT + 80);
     expect(result.current.dragging).toBe(false);
-    // React owns the width again once the drag is over.
-    expect(pane.style.width).toBe("");
+    expect(pane.style.width).toBe(`${SIDEBAR_DEFAULT + 80}px`);
+  });
+
+  it("keeps the pane's width when a drag ends where it began", async () => {
+    const { result } = renderHook(() => useSidebarLayout());
+    const pane = document.createElement("aside");
+    result.current.paneRef.current = pane;
+
+    act(() => result.current.startResize(pointerDown(300)));
+    act(() => void move(340));
+    await frame();
+    act(() => void move(300));
+    await frame();
+    act(() => void up());
+    // React has no change to write here, so the element must not be left bare.
+    expect(pane.style.width).toBe(`${SIDEBAR_DEFAULT}px`);
   });
 
   it("collapses when dragged past the snap threshold", async () => {

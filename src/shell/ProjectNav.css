@@ -1,0 +1,184 @@
+/* ============================================================
+   sparkBook · src/shell/ProjectNav.css
+   ============================================================ */
+.pnav {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 52%;
+}
+.pnav__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  padding: 0 8px 0 14px;
+}
+.pnav__head h2 { font-size: var(--size-sm); font-weight: 500; color: var(--text-muted); }
+.pnav__head .icon-btn { width: 24px; height: 24px; }
+.pnav__head .icon-btn[data-state="open"] { background: var(--surface-3); color: var(--text); }
+
+.pnav__list {
+  min-height: 0;
+  margin: 0;
+  padding: 2px 8px 10px;
+  list-style: none;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.pnav__group + .pnav__group { margin-top: 1px; }
+.pnav__group.is-dragging { opacity: 0.7; }
+.pnav__group.is-dragging * { cursor: grabbing; }
+
+.pnav__row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding-right: 4px;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+}
+.pnav__row.is-front { background: var(--surface-3); color: var(--text); }
+
+.pnav__fold {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 100%;
+  border-radius: var(--radius-md);
+  color: var(--text-faint);
+  cursor: pointer;
+}
+.pnav__fold svg { transition: transform 120ms var(--ease-out); }
+.pnav__fold[aria-expanded="true"] svg { transform: rotate(90deg); }
+.pnav__fold:disabled { opacity: 0; cursor: default; }
+
+.pnav__main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+.pnav__avatar {
+  --hue: 262;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  /* Mixed from the theme's own text and ground, so the letters keep
+     their contrast in every theme. */
+  background: color-mix(in oklab, oklch(0.6 0.15 var(--hue)) 26%, var(--surface-1));
+  color: color-mix(in oklab, oklch(0.6 0.15 var(--hue)) 25%, var(--text));
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.pnav__avatar[data-color="1"] { --hue: 25; }
+.pnav__avatar[data-color="2"] { --hue: 65; }
+.pnav__avatar[data-color="3"] { --hue: 110; }
+.pnav__avatar[data-color="4"] { --hue: 155; }
+.pnav__avatar[data-color="5"] { --hue: 200; }
+.pnav__avatar[data-color="6"] { --hue: 305; }
+.pnav__avatar[data-color="7"] { --hue: 345; }
+
+.pnav__name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--size-sm);
+}
+.pnav__row .pnav__name { flex-shrink: 1; min-width: 40px; font-weight: 500; color: var(--text); }
+.pnav__branch {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--size-xs);
+  color: var(--text-faint);
+}
+.pnav__row.is-front .pnav__branch { color: var(--text-muted); }
+
+.pnav__rename {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text);
+  font-size: var(--size-sm);
+}
+.pnav__rename:focus-visible { box-shadow: none; border-radius: var(--radius-sm); }
+
+.pnav__dot, .pnav__bell { flex: none; width: 7px; height: 7px; margin: 0 6px; border-radius: 50%; }
+.pnav__dot { background: var(--text-muted); }
+.pnav__bell { background: var(--accent); }
+
+.pnav__more {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  opacity: 0;
+  cursor: pointer;
+}
+.pnav__row:focus-within .pnav__more,
+.pnav__more[data-state="open"] { opacity: 1; }
+.pnav__more:hover, .pnav__more[data-state="open"] { background: var(--surface-4); color: var(--text); }
+
+.pnav__children { margin: 1px 0 4px; padding: 0 0 0 22px; list-style: none; }
+.pnav__child {
+  width: 100%;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 0 4px;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  text-align: left;
+  cursor: pointer;
+}
+.pnav__child > svg, .pnav__child > :first-child { flex: none; }
+.pnav__child > .pnav__name { flex: 1; }
+.pnav__child.is-active { color: var(--text); }
+.pnav__child.is-active .pnav__name { font-weight: 500; }
+.pnav__child--more { padding-left: 25px; color: var(--text-faint); font-size: var(--size-sm); }
+
+.pnav__empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  margin: 0 8px 10px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  font-size: var(--size-sm);
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pnav__row:not(.is-front):hover, .pnav__child:hover, .pnav__empty:hover { background: var(--surface-2); color: var(--text); }
+  .pnav__row:hover .pnav__more { opacity: 1; }
+  .pnav__fold:hover { color: var(--text); }
+}

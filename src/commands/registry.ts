@@ -5,14 +5,11 @@
    ============================================================ */
 import { useDocs, switchableModes, type DocMode } from "@store/documents";
 import { useTerminal, activeSession } from "@store/terminal";
-import {
-  readFile,
-  openFileDialog,
-  openFolderDialog,
-} from "@bridge/commands";
-import { openPath } from "@shell/openDocument";
-import { checkpointOpenWindow, hostErrorMessage } from "@bridge/checkpoint";
-import { openProjectsWindow } from "@shell/projects/windowBridge";
+import { openFileDialog, openFolderDialog } from "@bridge/commands";
+import { openPath, reopenClosedTab } from "@shell/openDocument";
+import { hostErrorMessage } from "@bridge/checkpoint";
+import { AGENTS, startAgent } from "@shell/agents";
+import { save, saveAs } from "@shell/save";
 import { useProjects } from "@store/projects";
 import { mirrorProject } from "@shell/checkpointManager";
 import { projectRoot } from "@shell/project/ProjectPicker";
@@ -33,15 +30,25 @@ let palette: { open: () => void; close: () => void } | null = null;
 export function bindPalette(p: { open: () => void; close: () => void }) { palette = p; }
 export const openPalette = () => palette?.open();
 
-/* Folder root state — exported so App can read it on first mount. */
-export let currentRoot: string | null = null;
-export function setCurrentRoot(path: string | null) { currentRoot = path; }
-
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+const send = (event: string, detail?: unknown) => { window.dispatchEvent(new CustomEvent(event, { detail })); };
+/** Report what went wrong instead of leaving a command that did nothing. */
+const attempt = (what: string, fn: () => Promise<unknown>) => async () => {
+  try {
+    await fn();
+  } catch (e) {
+    send("spark:toast:error", { title: what, body: hostErrorMessage(e) });
+  }
+};
 const mod = (key: string) => isMac ? `⌘+${key}` : `Ctrl+${key}`;
 
 export function buildCommands(): CommandSpec[] {
-  const docs = useDocs.getState();
+  /** Go `step` tabs along, around the ends. */
+  const cycleTab = (step: 1 | -1) => () => {
+    const { order, active, setActive } = useDocs.getState();
+    if (order.length < 2 || !active) return;
+    setActive(order[(order.indexOf(active) + step + order.length) % order.length]);
+  };
   const active = () => {
     const a = useDocs.getState().active;
     return a ? useDocs.getState().docs[a] : null;
@@ -69,7 +76,7 @@ export function buildCommands(): CommandSpec[] {
     },
     {
       id: "view.toggleTerminal", title: "Toggle Terminal", category: "View",
-      icon: "terminal", shortcut: mod("`"),
+      icon: "terminal", shortcut: mod("J"),
       keywords: ["terminal", "shell", "console", "bash", "pty", "root"],
       run: () => { useTerminal.getState().toggle(); },
     },
@@ -78,10 +85,7 @@ export function buildCommands(): CommandSpec[] {
       icon: "plus", shortcut: mod("Shift+`"),
       keywords: ["terminal", "shell", "new", "tab", "split", "add"],
       run: () => {
-        // The panel derives the directory from the explorer, so it — not
-        // the registry — decides where a new shell starts. It opens itself
-        // when it hears this, so a closed panel is not a special case.
-        window.dispatchEvent(new CustomEvent("spark:terminal:new"));
+        send("spark:terminal:new");
       },
     },
     {
@@ -128,6 +132,12 @@ export function buildCommands(): CommandSpec[] {
         if (s) t.setPrivilege(s.id, s.privilege === "root" ? "user" : "root");
       },
     },
+    ...AGENTS.map((a): CommandSpec => ({
+      id: `agent.${a.id}`, title: `Start ${a.name}`, category: "Terminal",
+      icon: "terminal",
+      keywords: ["agent", "ai", "assistant", "chat", a.command],
+      run: () => startAgent(a),
+    })),
     {
       id: "view.settings", title: "Settings", category: "View",
       icon: "settings", shortcut: mod(","),
@@ -196,7 +206,7 @@ export function buildCommands(): CommandSpec[] {
     {
       id: "file.new", title: "New Document", category: "File",
       icon: "plus", shortcut: mod("N"),
-      run: () => { docs.open({ name: "Untitled", mode: "markdown", raw: "" }); },
+      run: () => { useDocs.getState().open({ name: "Untitled.md", mode: "markdown", raw: "" }); },
     },
     {
       id: "file.newImage", title: "New Image", category: "File",
@@ -221,44 +231,37 @@ export function buildCommands(): CommandSpec[] {
     {
       id: "file.open", title: "Open File…", category: "File",
       icon: "open", shortcut: mod("O"),
-      run: async () => {
-        const result = await openFileDialog({ multiple: false });
-        if (result == null) return;
-        const path = Array.isArray(result) ? result[0] : result;
-        if (!path) return;
-        await openPath(path);
-      },
+      run: attempt("Could not open the file", async () => {
+        const picked = await openFileDialog({ multiple: true });
+        for (const path of [picked ?? []].flat()) await openPath(path);
+      }),
     },
     {
       id: "file.openFolder", title: "Open Folder…", category: "File",
       icon: "folder-open", shortcut: mod("Shift+O"),
       keywords: ["folder", "directory", "workspace"],
-      run: async () => {
+      run: attempt("Could not open the folder", async () => {
         const path = await openFolderDialog();
-        if (!path) return;
-        setCurrentRoot(path);
-        window.dispatchEvent(new CustomEvent("spark:folder:open", { detail: { path } }));
-      },
+        if (path) send("spark:folder:open", { path });
+      }),
     },
     {
-      id: "project.switch", title: "Switch Project…", category: "File",
+      id: "project.switch", title: "All Projects…", category: "File",
       icon: "folder", shortcut: mod("Shift+E"),
       keywords: ["project", "workspace", "switch", "recent", "folder"],
       run: () => { window.dispatchEvent(new CustomEvent("spark:projects:open")); },
     },
     {
-      id: "project.manage", title: "Manage Projects…", category: "File",
-      icon: "projects",
-      keywords: ["projects", "recent", "new project", "clone", "welcome", "window", "open"],
-      run: async () => {
-        try {
-          await openProjectsWindow();
-        } catch (e: unknown) {
-          window.dispatchEvent(new CustomEvent("spark:toast:error", {
-            detail: { title: "Could not open the Projects window", body: hostErrorMessage(e) },
-          }));
-        }
-      },
+      id: "project.new", title: "New Project…", category: "File",
+      icon: "folder-plus", shortcut: mod("Shift+N"),
+      keywords: ["project", "create", "folder", "git", "start"],
+      run: () => send("spark:project:new"),
+    },
+    {
+      id: "project.clone", title: "Clone Repository…", category: "File",
+      icon: "git-branch",
+      keywords: ["project", "git", "github", "checkout", "download"],
+      run: () => send("spark:project:clone"),
     },
     {
       id: "project.close", title: "Close Project", category: "File",
@@ -309,65 +312,36 @@ export function buildCommands(): CommandSpec[] {
       id: "file.recent", title: "Open Recent File", category: "File",
       icon: "refresh",
       keywords: ["recent", "history"],
-      run: () => { window.dispatchEvent(new CustomEvent("spark:sidebar:tab", { detail: { tab: "recents" } })); },
+      run: () => send("spark:project:picker", { mode: "recent" }),
     },
     {
       id: "file.save", title: "Save", category: "File",
       icon: "save", shortcut: mod("S"),
-      run: async () => {
-        const a = active(); if (!a) return;
-        if (!a.path) {
-          window.dispatchEvent(new CustomEvent("spark:saveas:open", { detail: { docId: a.id } }));
-          return;
-        }
-        const result = await useDocs.getState().saveDocument(a.id);
-        if (result.ok) {
-          window.dispatchEvent(new CustomEvent("spark:toast:success", { detail: { title: "File saved" } }));
-        } else if (result.reason === "error") {
-          const msg = result.error instanceof Error ? result.error.message : String(result.error ?? "Unknown error");
-          window.dispatchEvent(new CustomEvent("spark:toast:error", { detail: { title: "Save failed", body: msg } }));
-        }
-      },
+      run: () => { const a = active(); return a && save(a.id); },
     },
     {
       id: "file.saveAs", title: "Save As…", category: "File",
       icon: "save", shortcut: mod("Shift+S"),
-      run: async () => {
-        const a = active(); if (!a) return;
-        const result = await useDocs.getState().saveDocumentAs(a.id);
-        if (result.ok) {
-          window.dispatchEvent(new CustomEvent("spark:toast:success", { detail: { title: "File saved" } }));
-        } else if (result.reason === "error") {
-          const msg = result.error instanceof Error ? result.error.message : String(result.error ?? "Unknown error");
-          window.dispatchEvent(new CustomEvent("spark:toast:error", { detail: { title: "Save failed", body: msg } }));
-        }
-      },
+      run: () => { const a = active(); return a && saveAs(a.id); },
     },
     {
       id: "file.revert", title: "Revert File", category: "File",
       icon: "refresh",
-      run: async () => {
-        const a = active(); if (!a || !a.path) return;
-        try {
-          const text = await readFile(a.path);
-          useDocs.getState().setRaw(a.id, text);
-          useDocs.getState().markClean(a.id);
-        } catch (e: unknown) {
-          const err = e as { kind?: unknown };
-          const msg = err?.kind != null
-            ? String(err.kind)
-            : e instanceof Error
-              ? e.message
-              : String(e ?? "Unknown error");
-          window.dispatchEvent(new CustomEvent("spark:toast:error", { detail: { title: "Revert failed", body: msg } }));
-        }
-      },
+      run: attempt("Could not revert", async () => { const a = active(); if (a) await useDocs.getState().revert(a.id); }),
     },
     {
       id: "tab.close", title: "Close Tab", category: "File",
       icon: "close", shortcut: mod("W"),
       run: () => { const a = active(); if (a) window.dispatchEvent(new CustomEvent("spark:tab:close:request", { detail: { id: a.id } })); },
     },
+    {
+      id: "tab.reopen", title: "Reopen Closed Tab", category: "File",
+      icon: "history", shortcut: mod("Shift+T"),
+      keywords: ["tab", "undo close", "restore"],
+      run: attempt("Could not reopen the tab", reopenClosedTab),
+    },
+    { id: "tab.next", title: "Next Tab", category: "View", icon: "arrow-right", shortcut: "Ctrl+Tab", run: cycleTab(1) },
+    { id: "tab.prev", title: "Previous Tab", category: "View", icon: "arrow-left", shortcut: "Ctrl+Shift+Tab", run: cycleTab(-1) },
 
     /* The image editor keeps its own layer-stack history; the text store's
        raw-string undo cannot express it, so those modes get the event and
@@ -479,26 +453,6 @@ export function buildCommands(): CommandSpec[] {
 
     /* ---------- Window ---------- */
     {
-      id: "window.new", title: "New Window", category: "Window",
-      icon: "open", shortcut: mod("Shift+N"),
-      keywords: ["window", "new", "second", "split", "project"],
-      run: async () => {
-        // The host allocates the label and seeds the new window's row
-        // before the webview exists, so it opens straight into this
-        // project rather than booting empty and then being told.
-        try {
-          await checkpointOpenWindow(useProjects.getState().activeId);
-        } catch (e: unknown) {
-          window.dispatchEvent(new CustomEvent("spark:toast:error", {
-            detail: {
-              title: "Could not open a new window",
-              body: hostErrorMessage(e),
-            },
-          }));
-        }
-      },
-    },
-    {
       id: "window.minimize", title: "Minimize", category: "Window",
       icon: "minimize",
       run: () => { window.dispatchEvent(new CustomEvent("spark:window:minimize")); },
@@ -509,7 +463,7 @@ export function buildCommands(): CommandSpec[] {
       run: () => { window.dispatchEvent(new CustomEvent("spark:window:maximize")); },
     },
     {
-      id: "window.close", title: "Close Window", category: "Window",
+      id: "window.close", title: "Quit", category: "Window",
       icon: "close", shortcut: mod("Shift+W"),
       run: () => { window.dispatchEvent(new CustomEvent("spark:window:close:request")); },
     },

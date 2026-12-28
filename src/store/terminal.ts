@@ -35,7 +35,7 @@ import type { TerminalStatus } from "@shell/Terminal/TerminalView";
     local state so it can be captured into the project workspace. */
 export interface PanelRect { x: number; y: number; w: number; h: number }
 
-export const DEFAULT_PANEL: PanelRect = { x: 0, y: 0, w: 720, h: 440 };
+export const DEFAULT_PANEL: PanelRect = { x: 0, y: 0, w: 720, h: 300 };
 
 /** One restored terminal tab: the shell is respawned, not replayed. */
 export interface RestoredTab {

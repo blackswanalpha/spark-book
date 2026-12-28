@@ -31,45 +31,27 @@
   display: flex;
   align-items: center;
   gap: var(--sp-1);
-  border-radius: var(--radius-sm);
-}
-
-.projsw__row:hover,
-.projsw__row:focus-within {
-  background: var(--bg-hover);
+  border-radius: var(--radius-md);
 }
 
 .projsw__row--cursor {
-  background: var(--bg-hover);
-  box-shadow: inset 2px 0 0 var(--accent);
+  background: var(--surface-3);
 }
 
 .projsw__row--missing .projsw__path {
   color: var(--danger);
 }
 
-/* A long path must not squeeze the folder icon. */
-.projsw__main > .icon { flex: none; }
-
-.projsw__pinMark {
-  display: inline-block;
-  margin-left: 6px;
-  vertical-align: -1px;
-  color: var(--text-muted);
-}
-
-.projsw__row--active .projsw__name {
-  color: var(--accent);
-  font-weight: 600;
-}
+.projsw__branch { margin-left: 8px; font-size: var(--size-xs); font-weight: 400; color: var(--text-muted); }
 
 .projsw__main {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
-  padding: var(--sp-2);
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 8px;
   background: none;
   border: 0;
   border-radius: var(--radius-sm);
@@ -94,6 +76,7 @@
 
 .projsw__name {
   font-size: var(--size-md);
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -110,13 +93,10 @@
 }
 
 .projsw__meta {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 1px;
+  flex: none;
   font-size: var(--size-xs);
   color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .projsw__actions {
@@ -127,14 +107,16 @@
   padding-right: var(--sp-1);
 }
 
-.projsw__row:hover .projsw__actions,
+.projsw__row--cursor .projsw__actions,
 .projsw__row:focus-within .projsw__actions {
   opacity: 1;
 }
 
 .projsw__foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  gap: var(--sp-2);
   border-top: 1px solid var(--border);
   padding-top: var(--sp-3);
 }

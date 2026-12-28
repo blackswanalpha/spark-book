@@ -1,6 +1,7 @@
 /* ============================================================
    sparkBook · src/ui/StatusBar.tsx
-   Status bar segments: mode, language, encoding, Ln:Col.
+   Status bar segments: mode, language, encoding, Ln:Col. Whether the
+   file is unsaved shows on its tab and in the top bar.
 
    The mode chip opens a menu of the surfaces this document can be
    shown in. It used to render as a button with no handler, so it
@@ -27,22 +28,23 @@ export const MODE_LABELS: Record<DocMode, string> = {
   audio: "Audio",
 };
 
+/** The modes that edit text by line and column. */
+const TEXT: ReadonlySet<DocMode> = new Set(["markdown", "code"]);
+
 export function StatusBar({
-  mode, language, encoding, line, col, dirty, modes = [], onModeSelect,
+  mode, language, line, col, modes = [], onModeSelect,
 }: {
   mode: DocMode;
   language?: string;
-  encoding?: string;
   line: number;
   col: number;
-  dirty?: boolean;
   /** Surfaces the document can switch to, its current one included. */
   modes?: DocMode[];
   onModeSelect?: (mode: DocMode) => void;
 }) {
   const chip = (
     <>
-      <span className={`status__chip status__chip--${mode}`}>{mode}</span>
+      <span className="status__chip">{MODE_LABELS[mode]}</span>
       {language && <span className="status__lang">{language}</span>}
     </>
   );
@@ -78,9 +80,12 @@ export function StatusBar({
         </span>
       )}
       <span className="status__spacer" />
-      <span className="status__seg">{encoding ?? "UTF-8"}</span>
-      <span className="status__seg">Ln {line}, Col {col}</span>
-      {dirty && <span className="status__seg status__seg--dirty">●</span>}
+      {TEXT.has(mode) && (
+        <>
+          <span className="status__seg">UTF-8</span>
+          <span className="status__seg">Ln {line}, Col {col}</span>
+        </>
+      )}
     </footer>
   );
 }

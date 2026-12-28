@@ -42,6 +42,8 @@
    could not be clicked while the keyboard was on the terminal. */
 .tv__screen:focus-visible {
   z-index: auto;
+  /* The cursor shows the focus: solid here, hollow without. */
+  box-shadow: none;
 }
 
 /* Highlight for the grid selection. It sits ON TOP of the text rather

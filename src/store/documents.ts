@@ -189,7 +189,8 @@ interface Actions {
   checkDisk: (ids: string[]) => Promise<void>;
   saveDocumentAs: (
     id: string,
-    opts?: { defaultPath?: string; filters?: DialogFilter[] }
+    /** `name` is suggested in place of the document's own. */
+    opts?: { name?: string; filters?: DialogFilter[] }
   ) => Promise<SaveResult>;
   /** Save every unsaved document, or the unsaved ones among `ids`. */
   saveAllDirty: (ids?: string[]) => Promise<{
@@ -538,10 +539,11 @@ return {
     const { docs, project } = get();
     const doc = docs[id];
     if (!doc) return { ok: false, reason: "no-active-doc" };
-    // A file that has never been saved belongs in the project's folder.
-    const inProject = project === LOOSE_ID ? doc.name : `${project.replace(/\/$/, "")}/${doc.name}`;
+    // Beside the file, or in the project's folder if it was never saved.
+    const name = opts?.name ?? doc.name;
+    const folder = doc.path ? doc.path.slice(0, -basename(doc.path).length) : project === LOOSE_ID ? "" : `${project.replace(/\/$/, "")}/`;
     const path = await saveFileDialog({
-      defaultPath: opts?.defaultPath ?? doc.path ?? inProject,
+      defaultPath: folder + name,
       filters: opts?.filters,
     });
     if (path == null || path === "") return { ok: false, reason: "cancelled" };

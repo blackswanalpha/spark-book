@@ -1,6 +1,6 @@
 /* ============================================================
    sparkBook · src/shell/SideBar.tsx
-   Left pane: folder explorer (Files) + recents tab.
+   Left pane: open projects, then the files of the one in front.
    The explorer follows VS Code's and the WAI-ARIA tree view:
      - Lazy read_dir per directory; folders first, natural order
      - Keyboard: ↑↓ move, → expand / first child, ← collapse /
@@ -16,9 +16,8 @@ import {
   Component, Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type ReactNode,
 } from "react";
-import { motion, AnimatePresence } from "@motion/index";
 import { Icon } from "@ui/Icon";
-import { LangLogo } from "@ui/LangLogo";
+import { FileIcon } from "@ui/FileIcon";
 import { Spinner as Loader } from "@ui/Loader";
 import { Popover, PopoverTrigger, PopoverContent } from "@ui/Popover";
 import {
@@ -27,12 +26,13 @@ import {
 } from "@store/explorer";
 import { useDocs } from "@store/documents";
 import { useProjects } from "@store/projects";
-import { langIdOf } from "@editor/CodeEditor/languages";
 import {
   ExplorerContextMenu, ExplorerActionsContext, DeleteDialog, runExplorerAction,
   type ExplorerActions, type DeleteTarget,
 } from "./ExplorerContextMenu";
 import { openTerminalAt } from "@store/terminal";
+import { ProjectNav } from "./ProjectNav";
+import { SideBarFooter } from "./SideBarFooter";
 import "./SideBar.css";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -54,116 +54,47 @@ class TreeErrorBoundary extends Component<{ children: ReactNode }, { hasError: b
   }
 }
 
-export interface RecentsEntry { path: string; name: string; }
-
 export interface SideBarProps {
-  recents: RecentsEntry[];
   onOpen: (path: string) => void;
+  /** Path of the active document, so the file can be highlighted. */
   activePath?: string;
   onRequestOpenFolder?: () => void;
+  /** Toast a non-error notice (used by explorer actions). */
   onInfo?: (message: string) => void;
+  /** Toast an error (used by explorer actions). */
   onError?: (message: string, detail?: string) => void;
-  /** Hide the pane. Rendered as a header affordance next to the tabs. */
-  onCollapse?: () => void;
+  onCollapse: () => void;
 }
 
-export function SideBar({
-  recents, onOpen, activePath, onRequestOpenFolder, onInfo, onError, onCollapse,
-}: SideBarProps) {
-  const [tab, setTab] = useState<"files" | "recents">("files");
+const run = (id: string) => window.dispatchEvent(new CustomEvent("spark:command", { detail: { id } }));
 
-  /* "Open Recent File" in the palette/menu points here rather than at a
-     second file picker — the recents list already lives in this pane. */
-  useEffect(() => {
-    const onTab = (e: Event) => {
-      const want = (e as CustomEvent<{ tab?: "files" | "recents" }>).detail?.tab;
-      if (want === "files" || want === "recents") setTab(want);
-    };
-    window.addEventListener("spark:sidebar:tab", onTab);
-    return () => window.removeEventListener("spark:sidebar:tab", onTab);
-  }, []);
-
+export function SideBar({ onOpen, activePath, onRequestOpenFolder, onInfo, onError, onCollapse }: SideBarProps) {
   return (
-    <aside className="sidebar">
-      <div className="sidebar__tabs" role="tablist">
-        <button
-          role="tab"
-          aria-selected={tab === "files"}
-          className={`sidebar__tab ${tab === "files" ? "is-active" : ""}`}
-          onClick={() => setTab("files")}
-        >
-          <Icon name="folder" size={14} />
-          <span>Explorer</span>
+    <div className="sidebar">
+      <header className="sidebar__head" data-tauri-drag-region>
+        <img src="/spark-mark.svg" alt="" width={18} height={18} data-tauri-drag-region />
+        <span className="sidebar__brand" data-tauri-drag-region>sparkBook</span>
+        <button type="button" className="icon-btn" aria-label="Hide sidebar" title="Hide sidebar (Ctrl+B)" onClick={onCollapse}>
+          <Icon name="sidebar-toggle" size={15} />
         </button>
-        <button
-          role="tab"
-          aria-selected={tab === "recents"}
-          className={`sidebar__tab ${tab === "recents" ? "is-active" : ""}`}
-          onClick={() => setTab("recents")}
-        >
-          <Icon name="refresh" size={14} />
-          <span>Recents</span>
-        </button>
-        {onCollapse && (
-          <button
-            type="button"
-            className="sidebar__collapse"
-            aria-label="Hide explorer"
-            title="Hide explorer (Ctrl+B)"
-            onClick={onCollapse}
-          >
-            <Icon name="sidebar-toggle" size={14} />
-          </button>
-        )}
+      </header>
+      <button type="button" className="sidebar__search" onClick={() => run("view.commandPalette")}>
+        <Icon name="search" size={14} />
+        <span>Search or create</span>
+        <kbd>{isMac ? "⌘K" : "Ctrl K"}</kbd>
+      </button>
+      <ProjectNav />
+      <div className="sidebar__files">
+        <ExplorerPane
+          onOpen={onOpen}
+          activePath={activePath}
+          onRequestOpenFolder={onRequestOpenFolder}
+          onInfo={onInfo}
+          onError={onError}
+        />
       </div>
-
-      <div className="sidebar__body">
-        <AnimatePresence mode="wait">
-          {tab === "files" ? (
-            <motion.div
-              key="files"
-              className="sidebar__list"
-              initial={{ opacity: 0, x: -4 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -4 }}
-              transition={{ duration: 0.12 }}
-            >
-              <ExplorerPane
-                onOpen={onOpen}
-                activePath={activePath}
-                onRequestOpenFolder={onRequestOpenFolder}
-                onInfo={onInfo}
-                onError={onError}
-              />
-            </motion.div>
-          ) : (
-            <motion.ul
-              key="recents"
-              className="sidebar__list"
-              initial={{ opacity: 0, x: -4 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -4 }}
-              transition={{ duration: 0.12 }}
-            >
-              {recents.length ? recents.map((r) => (
-                <li key={r.path}>
-                  <button
-                    className={`sidebar__entry ${activePath === r.path ? "is-active" : ""}`}
-                    onClick={() => onOpen(r.path)}
-                  >
-                    <Icon name="file" size={14} />
-                    <span className="sidebar__entry-name">{r.name}</span>
-                    <span className="sidebar__entry-path">{r.path}</span>
-                  </button>
-                </li>
-              )) : (
-                <div className="sidebar__empty">No recent files.</div>
-              )}
-            </motion.ul>
-          )}
-        </AnimatePresence>
-      </div>
-    </aside>
+      <SideBarFooter />
+    </div>
   );
 }
 
@@ -256,6 +187,8 @@ function Explorer({
   const home = projectRoot ? normalizeRoot(projectRoot) : (history[0] ?? root);
   const canGoBack = historyIndex > 0;
   const canGoForward = historyIndex >= 0 && historyIndex < history.length - 1;
+  /* The way back only matters once the tree shows another folder. */
+  const away = root !== home;
 
   const treeRef = useRef<HTMLDivElement | null>(null);
   const filterRef = useRef<HTMLInputElement | null>(null);
@@ -319,48 +252,52 @@ function Explorer({
     <ExplorerActionsContext.Provider value={actions}>
       <div className="explorer" aria-label="File explorer">
         <div className="explorer__header">
-          <div className="explorer__nav" aria-label="Navigation">
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Go back"
-              title={canGoBack ? `Back to ${history[historyIndex - 1]} (Alt+←)` : "Go back (Alt+←)"}
-              disabled={!canGoBack}
-              onClick={() => { void useExplorer.getState().goBack(); }}
-            >
-              <Icon name="arrow-left" size={14} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Go forward"
-              title={canGoForward ? `Forward to ${history[historyIndex + 1]} (Alt+→)` : "Go forward (Alt+→)"}
-              disabled={!canGoForward}
-              onClick={() => { void useExplorer.getState().goForward(); }}
-            >
-              <Icon name="arrow-right" size={14} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Up to parent folder"
-              title="Up to Parent Folder (Alt+↑)"
-              disabled={root === "/"}
-              onClick={() => { void useExplorer.getState().goUp(); }}
-            >
-              <Icon name="arrow-up" size={14} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Back to project folder"
-              title={`Back to Project Folder: ${home} (Alt+Home)`}
-              disabled={root === home}
-              onClick={() => { void useExplorer.getState().navigateTo(home); }}
-            >
-              <Icon name="home" size={14} />
-            </button>
-          </div>
+          {away ? (
+            <div className="explorer__nav" aria-label="Navigation">
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Go back"
+                title={canGoBack ? `Back to ${history[historyIndex - 1]} (Alt+←)` : "Go back (Alt+←)"}
+                disabled={!canGoBack}
+                onClick={() => { void useExplorer.getState().goBack(); }}
+              >
+                <Icon name="arrow-left" size={14} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Go forward"
+                title={canGoForward ? `Forward to ${history[historyIndex + 1]} (Alt+→)` : "Go forward (Alt+→)"}
+                disabled={!canGoForward}
+                onClick={() => { void useExplorer.getState().goForward(); }}
+              >
+                <Icon name="arrow-right" size={14} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Up to parent folder"
+                title="Up to Parent Folder (Alt+↑)"
+                disabled={root === "/"}
+                onClick={() => { void useExplorer.getState().goUp(); }}
+              >
+                <Icon name="arrow-up" size={14} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Back to project folder"
+                title={`Back to Project Folder: ${home} (Alt+Home)`}
+                disabled={root === home}
+                onClick={() => { void useExplorer.getState().navigateTo(home); }}
+              >
+                <Icon name="home" size={14} />
+              </button>
+            </div>
+          ) : (
+            <h2 className="explorer__title">Files</h2>
+          )}
           <span className="explorer__actions">
             <button
               type="button"
@@ -380,24 +317,6 @@ function Explorer({
             >
               <Icon name="folder-plus" size={14} />
             </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Refresh explorer"
-              title="Refresh"
-              onClick={() => { void useExplorer.getState().refresh(); }}
-            >
-              <Icon name="refresh" size={14} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Collapse folders"
-              title="Collapse Folders"
-              onClick={() => useExplorer.getState().collapseAll()}
-            >
-              <Icon name="collapse-all" size={14} />
-            </button>
             <Popover open={moreOpen} onOpenChange={setMoreOpen}>
               <PopoverTrigger asChild>
                 <button type="button" className="icon-btn" aria-label="More actions" title="More actions">
@@ -405,9 +324,22 @@ function Explorer({
                 </button>
               </PopoverTrigger>
               <PopoverContent align="end" sideOffset={6} className="explorer__bubble">
-                <button type="button" className="explorer__bubble-item" onClick={() => runMore(() => onRequestOpenFolder?.())}>
-                  <Icon name="folder-open" size={16} />
-                  <span>Open Folder…</span>
+                <button type="button" className="explorer__bubble-item" onClick={() => runMore(() => { void useExplorer.getState().refresh(); })}>
+                  <Icon name="refresh" size={16} />
+                  <span>Refresh</span>
+                </button>
+                <button type="button" className="explorer__bubble-item" onClick={() => runMore(() => useExplorer.getState().collapseAll())}>
+                  <Icon name="collapse-all" size={16} />
+                  <span>Collapse Folders</span>
+                </button>
+                <button
+                  type="button"
+                  className="explorer__bubble-item"
+                  disabled={root === "/"}
+                  onClick={() => runMore(() => { void useExplorer.getState().goUp(); })}
+                >
+                  <Icon name="arrow-up" size={16} />
+                  <span>Up to Parent Folder</span>
                 </button>
                 <div className="explorer__bubble-sep" role="separator" />
                 <button
@@ -452,7 +384,7 @@ function Explorer({
           </span>
         </div>
 
-        <Breadcrumb root={root} home={home} />
+        {away && <Breadcrumb root={root} home={home} />}
 
         <div className="explorer__filter">
           <Icon name="search" size={13} className="explorer__filter-icon" />
@@ -1207,30 +1139,6 @@ function InlineEdit({
       {message && <div className="tree-edit__error" role="alert">{message}</div>}
     </div>
   );
-}
-
-/* ---------- File icons ---------- */
-const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i;
-
-function FileIcon({ name }: { name: string }) {
-  if (IMAGE_EXT.test(name)) return <Icon name="mode-image" size={14} />;
-  if (/\.pdf$/i.test(name)) return <Icon name="mode-pdf" size={14} />;
-  if (/\.sparkanim$/i.test(name)) return <Icon name="mode-animation" size={14} />;
-  let lid: string | undefined;
-  try {
-    lid = langIdOf(name);
-  } catch {
-    lid = undefined;
-  }
-  if (lid) {
-    // LangLogo itself is now defensive; still guard with error boundary fallback
-    try {
-      return <LangLogo langId={lid} size={14} />;
-    } catch {
-      return <Icon name="file" size={14} />;
-    }
-  }
-  return <Icon name="file" size={14} />;
 }
 
 /* ---------- helpers ---------- */
