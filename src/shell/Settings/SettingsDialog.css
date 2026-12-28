@@ -21,6 +21,7 @@
   z-index: var(--z-modal);
   overflow: hidden;
 }
+.settings:focus-visible { box-shadow: var(--shadow-3); }
 
 .settings__head {
   position: relative;
@@ -98,9 +99,8 @@
 .settings__navItem:hover { background: var(--surface-3); color: var(--text); }
 .settings__navItem:focus-visible { box-shadow: var(--focus-ring); outline: none; }
 .settings__navItem.is-active {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
+  background: var(--surface-4);
+  color: var(--text);
 }
 
 /* ---------- Pane ---------- */
@@ -182,7 +182,7 @@
   background: var(--surface-2);
   max-width: 100%;
 }
-.seg--wrap { flex-wrap: wrap; gap: 2px; justify-content: flex-end; }
+.seg--wrap { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; }
 
 .seg__item {
   height: 24px;
@@ -199,9 +199,8 @@
 .seg__item:hover { color: var(--text); }
 .seg__item:focus-visible { box-shadow: var(--focus-ring); outline: none; }
 .seg__item.is-active {
-  background: var(--accent);
-  color: var(--on-accent);
-  font-weight: 600;
+  background: var(--surface-4);
+  color: var(--text);
 }
 
 /* ---------- Switch ---------- */
@@ -288,5 +287,4 @@
   }
   .settings__row { grid-template-columns: 1fr; gap: 8px; }
   .settings__control, .settings__stack { justify-content: flex-start; align-items: flex-start; }
-  .seg--wrap { justify-content: flex-start; }
 }

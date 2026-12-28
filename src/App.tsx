@@ -22,9 +22,7 @@ import { RichEditor } from "@editor/RichEditor";
 import { HtmlPreview } from "@editor/HtmlPreview";
 import { SvgEditor } from "@editor/SvgEditor";
 import { SplashScreen } from "@shell/SplashScreen";
-import { WelcomeWizard } from "@shell/WelcomeWizard";
 import { Home } from "@shell/home/Home";
-import { shouldShowWelcome } from "@shell/firstRun";
 import { openPath } from "@shell/openDocument";
 import { activateProject, bootProjects, closeProject, flushProjects, removeProject } from "@shell/projectSession";
 import { saveAs } from "@shell/save";
@@ -116,7 +114,6 @@ function Shell() {
   const [showStatus, setShowStatus] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [bootReady, setBootReady] = useState(false);
-  const [welcomeOpen, setWelcomeOpen] = useState(false);
   const { mayDrop, modal: unsavedModal } = useUnsavedGuard();
   const commands = useMemo<CommandSpec[]>(() => buildCommands(), []);
 
@@ -155,14 +152,7 @@ function Shell() {
       // Whatever could not be read, the editor itself must open.
       toast.error("Your last session could not be restored", hostErrorMessage(e));
     });
-    void booted.then(() => {
-      setWelcomeOpen(shouldShowWelcome({
-        recentsCount: useRecents.getState().paths.length,
-        docsOpen: useDocs.getState().order.length,
-        projectsCount: useProjects.getState().projects.length,
-      }));
-      setBootReady(true);
-    });
+    void booted.then(() => setBootReady(true));
   }, [toast]);
 
   /* ---------- Closing things that may hold unsaved work ---------- */
@@ -241,7 +231,6 @@ function Shell() {
     "spark:window:minimize": () => { if (isTauri) void getCurrentWindow().minimize(); },
     "spark:window:maximize": () => { if (isTauri) void getCurrentWindow().toggleMaximize(); },
 
-    "spark:help:welcome": () => setWelcomeOpen(true),
     "spark:help:checkForUpdates": () => void checkForUpdates({
       silent: false, onInfo: toast.info, onSuccess: toast.success, onError: toast.error,
     }),
@@ -448,7 +437,6 @@ function Shell() {
       <SplashScreen ready={bootReady} />
       <Omnibox commands={commands} />
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
-      <WelcomeWizard open={welcomeOpen} onOpenChange={setWelcomeOpen} />
       <OpenDialog />
       <ProjectSwitcher />
       <ProjectDialogs />

@@ -151,7 +151,12 @@ export function SettingsDialog({
                 exit="exit"
               />
             </RD.Overlay>
-            <RD.Content asChild onCloseAutoFocus={returnFocus}>
+            <RD.Content
+              asChild
+              onCloseAutoFocus={returnFocus}
+              // Not the close button, which is what comes first.
+              onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).focus(); }}
+            >
               <motion.div
                 className="settings"
                 variants={modalVariants}

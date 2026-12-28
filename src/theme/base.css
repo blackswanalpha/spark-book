@@ -49,10 +49,8 @@ code, kbd, pre, samp {
 :focus { outline: none; }
 :focus-visible {
   outline: none;
+  /* Paint only. Anything that affects layout moves what has the focus. */
   box-shadow: var(--focus-ring);
-  border-radius: var(--radius-sm);
-  position: relative;
-  z-index: 1;
 }
 
 ::selection { background: var(--selection); color: var(--text); }
