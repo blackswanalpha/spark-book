@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { create } from "zustand";
 import { readFile, writeFile } from "@bridge/commands";
+import { inFlight } from "@bridge/inFlight";
 import { findOpenDoc } from "@shell/openDocument";
 import { basename, useDocs, type OpenDoc } from "@store/documents";
 import { stemOf } from "@/content/clips";
@@ -99,7 +100,7 @@ function commit(path: string, change: NoteChange): Promise<NoteChange | null> {
   const known = fileOf(path).text;
   const shown = known != null && !findOpenDoc(path) && applyChange(known, change);
   if (shown) patch(path, { text: shown.raw });
-  const turn = (writing.get(path) ?? Promise.resolve()).then(run);
+  const turn = inFlight((writing.get(path) ?? Promise.resolve()).then(run));
   writing.set(path, turn);
   void turn.finally(() => { if (writing.get(path) === turn) writing.delete(path); });
   return turn;

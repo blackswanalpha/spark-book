@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { readFile, writeFile } from "@bridge/commands";
 import { onFileChanged } from "@bridge/events";
+import { inFlight } from "@bridge/inFlight";
 import { flushSurfaces, useDocs } from "@store/documents";
 import { parsePost, patchPost, type Post, type PostPatch } from "@/content/post";
 
@@ -111,7 +112,7 @@ export function usePosts(paths: string[]): Posts {
         setMoving((m) => m.filter((x) => x !== move));
       }
     };
-    const done = (queue.current.get(path) ?? Promise.resolve()).then(run, run);
+    const done = inFlight((queue.current.get(path) ?? Promise.resolve()).then(run, run));
     queue.current.set(path, done.catch(() => {}));
     return done;
   }, []);

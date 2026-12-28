@@ -30,7 +30,7 @@ import { shortcutFor, YIELDS, isMac } from "@shell/shortcuts";
 import { useUnsavedGuard } from "@shell/useUnsavedGuard";
 import { ThemeProvider } from "@theme/ThemeProvider";
 import { ToastProvider, useToast } from "@ui/Toast";
-import { basename, docsOnlyIn, useDocs, type DocMode } from "@store/documents";
+import { basename, docsOnlyIn, flushSurfaces, useDocs, type DocMode } from "@store/documents";
 import { useTerminal } from "@store/terminal";
 import { dirName, isUnder, useExplorer } from "@store/explorer";
 import { loadRecents, useRecents } from "@store/recents";
@@ -40,6 +40,7 @@ import { registerLayoutBridge, isRestoring } from "@shell/workspace";
 import { isTauri, openUrl } from "@bridge/commands";
 import { hostErrorMessage } from "@bridge/checkpoint";
 import { onFileChanged } from "@bridge/events";
+import { written } from "@bridge/inFlight";
 import { checkForUpdates, checkForUpdatesOnBoot, getRuntimeVersion, restartToUpdate } from "@bridge/updater";
 import { APP_VERSION } from "@version";
 import { restoreZoom, zoomIn, zoomOut, zoomReset } from "@shell/zoom";
@@ -161,6 +162,10 @@ function Shell() {
   const leaving = useRef(false);
   /** Everything saved or let go, and the session written down. */
   const mayQuit = async (context?: string) => {
+    // First what is typed but not handed over. It can land in a tab that
+    // was saved until now, so the question comes after.
+    flushSurfaces();
+    await written();
     if (!(await mayDrop(() => Object.values(useDocs.getState().docs), context))) return false;
     await flushProjects();
     return true;
