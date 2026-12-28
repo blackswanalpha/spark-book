@@ -47,6 +47,29 @@ The product turns.
 > Get it today.
 `;
 
+/* The way people and agents write one by hand: everything is a field, and
+   the headings carry their own numbers. */
+const BY_HAND = `# Launch teaser
+
+## 1. Hook
+- duration: 3s
+- voice: Stop scrolling. This took one evening.
+- visual: Hands on a keyboard, close up
+- lens: 35mm
+
+## 2. The problem
+- Length: 6 sec
+- VO: Three apps open,
+  and none of them talk to each other.
+
+## 3. Demo
+
+- time: 0:08
+- mood: calm
+- narration: One window.
+- description: Screen recording
+`;
+
 const crlf = (s: string) => s.replace(/\n/g, "\r\n");
 const names = (raw: string) => parseShots(raw).shots.map((s) => s.name);
 
@@ -203,6 +226,143 @@ describe("patchShot", () => {
   });
 });
 
+describe("a file where the voiceover and the action are fields", () => {
+  const read = (fields: string) => parseShots(`## A\n${fields}\n`).shots[0];
+
+  it("reads them, with the lengths however they are written", () => {
+    const { shots } = parseShots(BY_HAND);
+    expect(shots.map((s) => [s.duration, s.voice, s.action])).toEqual([
+      [3, "Stop scrolling. This took one evening.", "Hands on a keyboard, close up"],
+      [6, "Three apps open,\nand none of them talk to each other.", ""],
+      [8, "One window.", "Screen recording"],
+    ]);
+    expect(shots.map((s) => s.extra)).toEqual([
+      [{ key: "lens", value: "35mm" }], [], [{ key: "mood", value: "calm" }],
+    ]);
+    expect(parseShots(crlf(BY_HAND)).shots).toEqual(shots);
+  });
+
+  it.each(["voice", "vo", "voiceover", "narration", "audio", "VO", "Voiceover"])("reads %s as the voiceover", (key) => {
+    expect(read(`- ${key}: Hey: you.`)).toMatchObject({ voice: "Hey: you.", seconds: 0.8, extra: [] });
+  });
+  it.each(["action", "visual", "description", "Visual"])("reads %s as what happens", (key) => {
+    expect(read(`- ${key}: She waves.`)).toMatchObject({ action: "She waves.", extra: [] });
+  });
+  it.each([["length", "3s"], ["time", "0:03"], ["Length", "3 sec"], ["duration", "3 seconds"]])("reads %s: %s as three seconds", (key, value) => {
+    expect(read(`- ${key}: ${value}`)).toMatchObject({ duration: 3, extra: [] });
+  });
+
+  it("takes only a length for a length", () => {
+    expect(read("- time: night")).toMatchObject({ duration: null, extra: [{ key: "time", value: "night" }] });
+    expect(patchShot("## A\n- time: night\n", 0, { duration: 2 })).toBe("## A\n- duration: 2\n- time: night\n");
+  });
+
+  it("goes by the paragraph when a shot has both", () => {
+    const both = "## A\n- voice: field\n- visual: field\n\nParagraph.\n\n> Quote.\n";
+    expect(parseShots(both).shots[0]).toMatchObject({
+      action: "Paragraph.", voice: "Quote.",
+      extra: [{ key: "voice", value: "field" }, { key: "visual", value: "field" }],
+    });
+    expect(patchShot(both, 0, { voice: "New." })).toBe(both.replace("Quote.", "New."));
+  });
+
+  it("takes the first name it knows when a shot has two", () => {
+    const two = "## A\n- audio: whoosh\n- voice: Hey.\n";
+    expect(parseShots(two).shots[0]).toMatchObject({ voice: "Hey.", extra: [{ key: "audio", value: "whoosh" }] });
+    expect(patchShot(two, 0, { voice: "You." })).toBe(two.replace("Hey.", "You."));
+  });
+
+  const edits: Array<[number, ShotPatch, string, string]> = [
+    [0, { voice: "Wait." }, "Stop scrolling. This took one evening.", "Wait."],
+    [0, { action: "Hands on a phone, close up" }, "keyboard", "phone"],
+    [0, { duration: 2.5 }, "3s", "2.5s"],
+    [1, { duration: 4 }, "6 sec", "4 sec"],
+    [2, { duration: 65 }, "0:08", "1:05"],
+    [1, { voice: "Three apps open,\nand none of them listen." }, "talk to each other.", "listen."],
+    [1, { voice: "Three apps." }, "Three apps open,\n  and none of them talk to each other.", "Three apps."],
+    [2, { voice: "One window.\n- And one > key." }, "One window.", "One window.\n  \\- And one > key."],
+    [0, { voice: "" }, "- voice: Stop scrolling. This took one evening.\n", ""],
+    [1, { voice: "" }, "- VO: Three apps open,\n  and none of them talk to each other.\n", ""],
+  ];
+  it.each(edits)("rewrites the line of shot %i in place: %o", (index, patch, was, now) => {
+    const next = patchShot(BY_HAND, index, patch);
+    expect(next).toBe(BY_HAND.replace(was, now));
+    expect(parseShots(next).shots[index]).toMatchObject(patch);
+    expect(patchShot(crlf(BY_HAND), index, patch)).toBe(crlf(next));
+  });
+
+  it("goes on in the form of the file for a shot that has none yet", () => {
+    expect(patchShot(BY_HAND, 1, { action: "A messy desk." })).toBe(
+      BY_HAND.replace("  and none of them talk to each other.\n", "$&- visual: A messy desk.\n"),
+    );
+    expect(patchShot(`${BY_HAND}\n## 4. End\n`, 3, { voice: "Bye.", duration: 2 })).toMatch(/\n## 4\. End\n- duration: 2\n- voice: Bye\.\n$/);
+  });
+
+  it("keeps an indented action apart from the field above it", () => {
+    const next = patchShot("## A\n- size: CU\ntext\n", 0, { action: "  lead" });
+    expect(next).toBe("## A\n- size: CU\n\n  lead\n");
+    expect(parseShots(next).shots[0]).toMatchObject({ size: "CU", action: "  lead" });
+  });
+
+  it("writes what does not fit on a line as paragraphs", () => {
+    const next = patchShot(BY_HAND, 0, { voice: "Stop.\n\nThis took one evening." });
+    expect(next).toBe(BY_HAND
+      .replace("- voice: Stop scrolling. This took one evening.\n", "")
+      .replace("- lens: 35mm\n", "$&\n> Stop.\n>\n> This took one evening.\n"));
+    expect(parseShots(next).shots[0].voice).toBe("Stop.\n\nThis took one evening.");
+  });
+});
+
+describe("headings with their own number", () => {
+  it.each([
+    ["1. Hook", "Hook"], ["1) Hook", "Hook"], ["01. Hook", "Hook"], ["2 - Hook", "Hook"], ["3 — Hook", "Hook"], ["1: Hook", "Hook"],
+    ["Shot 2: Demo", "Demo"], ["Scene 3 - Demo", "Demo"], ["SHOT 4. Demo", "Demo"], ["Shot 5", ""], ["1.", ""],
+    ["3 ways to win", "3 ways to win"], ["1.5x zoom", "1.5x zoom"], ["3-point lighting", "3-point lighting"], ["10:30 train", "10:30 train"],
+    ["2026: a year", "2026: a year"], ["Shot of the day", "Shot of the day"], ["7", "7"], ["Take 2: again", "Take 2: again"],
+  ])("%s is called %j", (heading, name) => {
+    expect(names(`## ${heading}\n`)).toEqual([name]);
+    expect(names(`## ${heading} ##\n`)).toEqual([name]);
+  });
+
+  it.each([
+    ["1. Hook", "Open", "1. Open"], ["Shot 2: Demo", "Open", "Shot 2: Open"], ["Scene 3 - Demo", "", "Scene 3 -"],
+    ["Scene 3 -", "Open", "Scene 3 - Open"], ["Shot 5", "Open", "Shot 5: Open"], ["1.  Hook", "Hook", "1.  Hook"],
+    ["1. Hook", "2. Open", "1. Open"], ["Hook", "2. Open", "2. Open"],
+  ])("%s renamed to %j is %s", (heading, name, next) => {
+    expect(patchShot(`## ${heading}\n- size: CU\n`, 0, { name })).toBe(`## ${next}\n- size: CU\n`);
+    expect(patchShot(`## ${next}\n`, 0, { name })).toBe(`## ${next}\n`);
+  });
+
+  it("do not come from a name that is still being typed", () => {
+    for (const typed of [["1.", "1.5x zoom"], ["10:", "10:30 train"], ["2", "2.", "2. Open"]]) {
+      const raw = typed.reduce((text, name) => patchShot(text, 0, { name }), "##\n");
+      expect(raw).toBe(`## ${typed[typed.length - 1]}\n`);
+    }
+  });
+
+  const heads = (raw: string) => raw.match(/^##.*$/gm);
+
+  it("stay in order when they were", () => {
+    const moved = moveShot(BY_HAND, 0, 2);
+    expect(heads(moved)).toEqual(["## 1. The problem", "## 2. Demo", "## 3. Hook"]);
+    expect(moveShot(moved, 2, 0)).toBe(BY_HAND);
+    expect(heads(removeShot(BY_HAND, 0))).toEqual(["## 1. The problem", "## 2. Demo"]);
+    expect(heads(duplicateShot(BY_HAND, 0))).toEqual(["## 1. Hook", "## 2. Hook", "## 3. The problem", "## 4. Demo"]);
+    const added = insertShot(BY_HAND, 1);
+    expect(heads(added)).toEqual(["## 1. Hook", "## 2.", "## 3. The problem", "## 4. Demo"]);
+    expect(removeShot(added, 1)).toBe(BY_HAND);
+    expect(patchShot(added, 1, { name: "Desk" })).toBe(added.replace("## 2.", "## 2. Desk"));
+    expect(heads(insertShot("## Shot 01: A\n\n## Shot 02\n", 2, { name: "B" }))).toEqual(["## Shot 01: A", "## Shot 02", "## Shot 03: B"]);
+  });
+
+  it("are left alone when they were in no order", () => {
+    for (const raw of ["## 2. A\n\n## 5. B\n", "## 1. A\n\n## B\n", "## Scene 1 - A\n\n## Scene 1 - B\n", "## 1. A\n\n## 02. B\n"]) {
+      expect(heads(moveShot(raw, 0, 1))).toEqual([...heads(raw)!].reverse());
+      expect(heads(insertShot(raw, 0))).toEqual(["##", ...heads(raw)!]);
+    }
+  });
+});
+
 /* Anything a person can type or paste has to come back as it was, and may
    not turn into another shot, another field or a comment. */
 describe("text that looks like the format", () => {
@@ -214,6 +374,7 @@ describe("text that looks like the format", () => {
   ];
   const files: Array<[string, string]> = [
     ["LF", FILE], ["CRLF", crlf(FILE)], ["no final newline", FILE.trimEnd()], ["bare", "## A\n## B\n## C"],
+    ["by hand", BY_HAND], ["by hand, CRLF", crlf(BY_HAND)], ["by hand, no final newline", BY_HAND.trimEnd()],
   ];
   for (const [label, raw] of files) {
     const before = parseShots(raw);

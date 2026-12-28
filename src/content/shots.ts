@@ -102,10 +102,31 @@ const splice = (raw: string, from: number, to: number, text: string) => raw.slic
 
 /* ---------- Paragraphs ---------- */
 
-/** The fields with a meaning, in the order they are written. */
-const FIELDS = ["size", "move", "duration", "frame", "sound"] as const;
-type FieldKey = (typeof FIELDS)[number];
-const isField = (key: string): key is FieldKey => (FIELDS as readonly string[]).includes(key);
+/** The fields with a meaning, in the order they are written, under the
+    names people give them. The first name is ours, and wins from the rest. */
+const NAMES = {
+  size: ["size"],
+  move: ["move"],
+  duration: ["duration", "length", "time"],
+  frame: ["frame"],
+  sound: ["sound"],
+  voice: ["voice", "vo", "voiceover", "narration", "audio"],
+  action: ["action", "visual", "description"],
+};
+type FieldKey = keyof typeof NAMES;
+/** What is a paragraph or a quote as well as a field. */
+type Part = "action" | "voice";
+const FIELDS = Object.keys(NAMES) as FieldKey[];
+const LINE_FIELDS = ["size", "move", "duration", "frame", "sound"] as const;
+const isPart = (key: FieldKey | null): key is Part => key === "action" || key === "voice";
+
+/** What a field is, or null for one this app has no use for. "time: night"
+    says something else than how long a shot is. */
+function fieldKey({ key, value }: ShotField): FieldKey | null {
+  const name = key.toLowerCase();
+  const found = FIELDS.find((k) => NAMES[k].includes(name)) ?? null;
+  return found === "duration" && name !== "duration" && value && parseSeconds(value) === null ? null : found;
+}
 
 const DASH = /^( {0,3}[-*+][ \t]+)(.*?)[ \t]*$/;
 const KEYED = /^([^:]+?)[ \t]*:(?:[ \t]+(.*))?$/;
@@ -118,7 +139,10 @@ function readDash(text: string): { key: string; value: string; lead: string } | 
     ? { key: keyed[1], value: keyed[2] ?? "", lead: dash[1] }
     : { key: "", value: dash[2], lead: dash[1] };
 }
-const namesField = (text: string) => isField(readDash(text)?.key.toLowerCase() ?? "");
+const namesField = (text: string) => {
+  const dash = readDash(text);
+  return dash !== null && fieldKey(dash) !== null;
+};
 
 const ESCAPED = /^(\s*)\\(?=[\\#>\-*+_<`~])/;
 const unescapeLine = (text: string) => text.replace(ESCAPED, "$1");
@@ -135,11 +159,25 @@ function escapeLines(lines: string[], allowed: Kind[]): string[] {
   });
 }
 
+/** A line below a field that still belongs to it. */
+const CONTINUES = /^(?: {2,}|\t)/;
+/** Text a field can hold: one paragraph, without an indent of its own. */
+const fitsField = (text: string) => text.split("\n").every((l) => l && l === l.trim() && !/^(```|~~~)/.test(l));
+
+/** The first line of `value` stands behind the name, the rest below it. */
+function fieldText(value: string, lead: string, eol: string): string {
+  const [first, ...rest] = value.split("\n");
+  return [first, ...rest.map((l) => {
+    const plain = classify([l])[0] === "text" && !DASH.test(l) && !ESCAPED.test(l) && !l.startsWith("<!--");
+    return " ".repeat(lead.length) + (plain ? l : `\\${l}`);
+  })].join(eol);
+}
+
 interface Paragraph { text: string; source: string[] }
 
 /** Typed text as paragraphs. In the action a code block is one, blank
     lines and all. Behind the ">" of a voiceover nothing needs escaping. */
-function paragraphs(text: string, part: "action" | "voice"): Paragraph[] {
+function paragraphs(text: string, part: Part): Paragraph[] {
   const lines = toLines(text);
   const kinds = part === "action" ? classify(lines) : lines.map((l): Kind => (l ? "text" : "blank"));
   const sources = part === "action" ? escapeLines(lines, []) : lines;
@@ -190,7 +228,12 @@ function scan(raw: string, eol = breakOf(raw)): Scan {
   return { raw, eol, lines, kinds, front: close > 0 ? { from: 1, to: close } : null, body, heads };
 }
 
-interface Field extends ShotField { line: number; lead: string }
+interface Field extends ShotField {
+  line: number;
+  /** Line after the last one of its value. */
+  to: number;
+  lead: string;
+}
 /** Consecutive lines of action or of voiceover. */
 interface Block { from: number; to: number; text: string }
 
@@ -215,20 +258,29 @@ function sectionOf(s: Scan, index: number): Section {
   let from = head + 1;
   while (from < tail && s.kinds[from] === "blank") from++;
   const fields: Field[] = [];
-  for (let i = from; i < tail && s.kinds[i] === "text"; i++) {
+  for (let i = from; i < tail && s.kinds[i] === "text"; ) {
     const dash = readDash(s.lines[i].text);
     if (!dash) break;
-    fields.push({ ...dash, line: i });
+    const value = [dash.value];
+    let to = i + 1;
+    for (; to < tail && s.kinds[to] === "text"; to++) {
+      const { text } = s.lines[to];
+      if (!CONTINUES.test(text) || DASH.test(text)) break;
+      value.push(unescapeLine(text.trim()));
+    }
+    const breaks = isPart(fieldKey(dash)) ? "\n" : " ";
+    fields.push({ ...dash, value: value.filter(Boolean).join(breaks), line: i, to });
+    i = to;
   }
   // Below an empty line a list is as likely to be part of the action.
-  const ours = from === head + 1 || fields.some((f) => isField(f.key.toLowerCase()));
+  const ours = from === head + 1 || fields.some((f) => fieldKey(f) !== null);
   if (!ours) fields.length = 0;
-  return { head, body: (fields[fields.length - 1]?.line ?? head) + 1, tail, end, fields };
+  return { head, body: fields[fields.length - 1]?.to ?? head + 1, tail, end, fields };
 }
 
 const quoted = (text: string) => text.replace(/^ {0,3}> ?/, "").trimEnd();
 
-function blocksOf(s: Scan, section: Section, part: "action" | "voice"): Block[] {
+function blocksOf(s: Scan, section: Section, part: Part): Block[] {
   const lineText = (i: number): string | null => {
     const { text } = s.lines[i];
     const kind = s.kinds[i];
@@ -253,8 +305,61 @@ function blocksOf(s: Scan, section: Section, part: "action" | "voice"): Block[] 
 /** Marks, space, name. A run of "#" at the end is decoration. */
 const HEADING = /^( {0,3}##)([ \t]*)(?:#+|(.*?)(?:[ \t]+#+)?)[ \t]*$/;
 
+const headingOf = (s: Scan, index: number) => HEADING.exec(s.lines[s.heads[index]].text)![3] ?? "";
+
 function fieldNamed(section: Section, key: FieldKey): Field | undefined {
-  return section.fields.find((f) => f.key.toLowerCase() === key);
+  const rank = (f: Field) => NAMES[key].indexOf(f.key.toLowerCase());
+  return section.fields.filter((f) => fieldKey(f) === key).sort((a, b) => rank(a) - rank(b))[0];
+}
+
+/* ---------- Numbers in headings ---------- */
+
+interface OwnNumber {
+  /** "Shot " in "Shot 2: Demo". */
+  label: string;
+  digits: string;
+  /** ":" in "Shot 2: Demo". */
+  mark: string;
+  /** Characters before the name. */
+  length: number;
+}
+
+/** The number a heading brings along, as in "1. Hook" and "Scene 3 - Demo".
+    "3 ways to win" and "1.5x zoom" are names. */
+function ownNumber(heading: string): OwnNumber | null {
+  const m = /^((?:(?:shot|scene)[ \t]+)?)(\d{1,3})(?:([ \t]*[.):\-–—])(?=[ \t]|$)|$)[ \t]*/i.exec(heading);
+  if (!m || (!m[1] && !m[3])) return null;
+  return { label: m[1], digits: m[2], mark: m[3] ?? "", length: m[0].length };
+}
+
+/** `name` behind the number of its heading. */
+const numbered = (number: string, mark: string, name: string) => (
+  name ? `${number}${mark || ":"} ${name}` : number + mark
+);
+
+/** `next`, the shots of `raw` in another order or number, with the numbers
+    of its headings in order if those of `raw` were. */
+function keepNumbers(raw: string, next: string): string {
+  const s = scan(raw);
+  const digits = s.heads.map((_, i) => ownNumber(headingOf(s, i))?.digits ?? "");
+  if (!digits[0]) return next;
+  const first = Number(digits[0]);
+  const width = digits[0].startsWith("0") ? digits[0].length : 0;
+  const numberAt = (i: number) => String(first + i).padStart(width, "0");
+  // One heading alone is in order when it starts from the beginning.
+  if (digits.some((d, i) => d !== numberAt(i)) || (digits.length === 1 && first > 1)) return next;
+
+  const like = ownNumber(headingOf(s, 0))!;
+  const out = scan(next);
+  return out.heads.reduceRight((text, head, i) => {
+    const line = out.lines[head];
+    const [, marks, space, heading = ""] = HEADING.exec(line.text)!;
+    const from = line.start + marks.length + space.length;
+    const own = ownNumber(heading);
+    if (own) return splice(text, from + own.label.length, from + own.label.length + own.digits.length, numberAt(i));
+    const named = numbered(like.label + numberAt(i), like.mark, heading);
+    return splice(text, from, from + heading.length, (space ? "" : " ") + named);
+  }, next);
 }
 
 /* ---------- Lengths ---------- */
@@ -305,22 +410,31 @@ export function parseShots(raw: string): Storyboard {
 
 function readShot(s: Scan, index: number): Shot {
   const section = sectionOf(s, index);
-  const value = (key: FieldKey) => fieldNamed(section, key)?.value ?? "";
-  const text = (part: "action" | "voice") => blocksOf(s, section, part).map((b) => b.text).join("\n\n");
+  const written = {
+    action: blocksOf(s, section, "action").map((b) => b.text).join("\n\n"),
+    voice: blocksOf(s, section, "voice").map((b) => b.text).join("\n\n"),
+  };
+  // A paragraph of the shot itself goes before a field that says the same.
+  const field = (key: FieldKey) => (isPart(key) && written[key] ? undefined : fieldNamed(section, key));
+  const value = (key: FieldKey) => field(key)?.value ?? "";
   const duration = parseSeconds(value("duration"));
-  const voice = text("voice");
+  const voice = written.voice || value("voice");
+  const heading = headingOf(s, index);
   return {
-    name: (HEADING.exec(s.lines[section.head].text)![3] ?? "").replace(/(^|\s)\\(#+)$/, "$1$2"),
+    name: heading.slice(ownNumber(heading)?.length ?? 0).replace(/(^|\s)\\(#+)$/, "$1$2"),
     size: value("size"),
     move: value("move"),
     duration,
     seconds: duration ?? spokenSeconds(voice),
     frame: value("frame"),
     sound: value("sound"),
-    action: text("action"),
+    action: written.action || value("action"),
     voice,
     extra: section.fields
-      .filter((f) => !isField(f.key.toLowerCase()) || fieldNamed(section, f.key.toLowerCase() as FieldKey) !== f)
+      .filter((f) => {
+        const key = fieldKey(f);
+        return !key || (field(key) !== f && !(isPart(key) && !f.value));
+      })
       .map(({ key, value }) => ({ key, value })),
   };
 }
@@ -335,7 +449,7 @@ function patchShotAs(raw: string, index: number, patch: ShotPatch, eol: string):
   if (scan(raw).heads[index] === undefined) return raw;
   let out = raw;
   if (patch.name !== undefined) out = patchName(scan(out, eol), index, oneLine(patch.name));
-  for (const key of FIELDS) {
+  for (const key of LINE_FIELDS) {
     const value = patch[key];
     if (value === undefined) continue;
     const s = scan(out, eol);
@@ -345,25 +459,64 @@ function patchShotAs(raw: string, index: number, patch: ShotPatch, eol: string):
   }
   for (const part of ["action", "voice"] as const) {
     const text = patch[part];
-    if (text !== undefined) out = patchBlocks(scan(out, eol), index, part, paragraphs(text, part));
+    if (text !== undefined) out = patchPart(scan(out, eol), index, part, text);
   }
   return out;
 }
 
-function patchName(s: Scan, index: number, name: string): string {
-  if (readShot(s, index).name === name) return s.raw;
+function patchName(s: Scan, index: number, typed: string): string {
   const line = s.lines[s.heads[index]];
-  const [, marks, space, old] = HEADING.exec(line.text)!;
-  const text = (space ? "" : " ") + name.replace(/(^|\s)(#+)$/, "$1\\$2");
+  const [, marks, space, old = ""] = HEADING.exec(line.text)!;
+  const own = ownNumber(old);
+  const before = old.slice(0, own?.length ?? 0);
+  const name = own ? typed.slice(ownNumber(typed)?.length ?? 0) : typed;
+  if (readShot(s, index).name === name) return s.raw;
   const from = line.start + marks.length + space.length;
-  return splice(s.raw, from, old ? from + old.length : line.end, text);
+  const written = name.replace(/(^|\s)(#+)$/, "$1\\$2");
+  let text = written;
+  // "1." can be a number, or as much as there is yet of "1.5x zoom".
+  if (own && !typed.startsWith(before)) {
+    text = written && /\s$/.test(before)
+      ? before + written
+      : numbered(own.label + own.digits, own.mark, written);
+  } else if (own) {
+    text = typed.slice(0, typed.length - name.length) + written;
+  }
+  return splice(s.raw, from, old ? from + old.length : line.end, (space ? "" : " ") + text);
 }
 
 function patchDuration(s: Scan, index: number, seconds: number | null): string {
-  const field = fieldNamed(sectionOf(s, index), "duration");
+  const old = fieldNamed(sectionOf(s, index), "duration")?.value ?? "";
   const next = seconds !== null && seconds > 0 ? round(seconds, 3) : null;
-  if (next === parseSeconds(field?.value ?? "")) return s.raw;
-  return patchField(s, index, "duration", next === null ? "" : field?.value.includes(":") ? clock(next) : String(next));
+  const was = parseSeconds(old);
+  if (next === was) return s.raw;
+  const unit = was === null ? "" : /\s*[a-z]*$/i.exec(old)![0];
+  return patchField(s, index, "duration", next === null ? "" : old.includes(":") ? clock(next) : next + unit);
+}
+
+/** Change the action or the voiceover in the form it has. Without one, a
+    shot goes along with the others in the file. */
+function patchPart(s: Scan, index: number, part: Part, text: string): string {
+  const next = paragraphs(text, part);
+  const section = sectionOf(s, index);
+  const field = fieldNamed(section, part);
+  if (blocksOf(s, section, part).length || (!field && !(next.length && mostlyFields(s, part)))) {
+    return patchBlocks(s, index, part, next);
+  }
+  const value = next.map((p) => p.text).join("\n\n");
+  if (!value || fitsField(value)) return patchField(s, index, part, value);
+  const without = field ? patchField(s, index, part, "") : s.raw;
+  return patchBlocks(scan(without, s.eol), index, part, next);
+}
+
+function mostlyFields(s: Scan, part: Part): boolean {
+  let more = 0;
+  s.heads.forEach((_, i) => {
+    const section = sectionOf(s, i);
+    if (blocksOf(s, section, part).length) more--;
+    else if (fieldNamed(section, part)?.value) more++;
+  });
+  return more > 0;
 }
 
 function patchField(s: Scan, index: number, key: FieldKey, value: string): string {
@@ -371,35 +524,48 @@ function patchField(s: Scan, index: number, key: FieldKey, value: string): strin
   const { fields, head } = section;
   const field = fieldNamed(section, key);
   if ((field?.value ?? "") === value) return s.raw;
-  const rank = (f: Field) => FIELDS.indexOf(f.key.toLowerCase() as FieldKey);
+  const rank = (f: Field) => { const k = fieldKey(f); return k ? FIELDS.indexOf(k) : -1; };
 
   if (field) {
     const line = s.lines[field.line];
-    const from = field.value
-      ? line.start + line.text.indexOf(field.value, line.text.indexOf(":") + 1)
-      : line.start + line.text.indexOf(":") + 1;
+    const last = s.lines[field.to - 1];
     // A list below an empty line counts as fields for as long as one of
     // them is ours, so the last of ours stays, empty.
     const anchor = fields[0].line > head + 1 && fields.length > 1 && fields.every((f) => f === field || rank(f) < 0);
     if (!value && !anchor) {
-      return line.next > line.end
-        ? splice(s.raw, line.start, line.next, "")
-        : splice(s.raw, s.lines[field.line - 1].end, line.end, "");
+      return last.next > last.end
+        ? splice(s.raw, line.start, last.next, "")
+        : splice(s.raw, s.lines[field.line - 1].end, last.end, "");
     }
-    return splice(s.raw, from, from + field.value.length, field.value ? value : ` ${value}`);
+    const [name, space] = /^[^:]*:([ \t]*)/.exec(line.text)!;
+    const inline = name.length < line.text.length;
+    const from = line.start + name.length - (inline ? 0 : space.length);
+    const to = last.start + last.text.replace(/[ \t]+$/, "").length;
+    const text = fieldText(value, field.lead, s.eol);
+    return splice(s.raw, from, to, inline || !value ? text : ` ${text}`);
   }
 
   const known = fields.filter((f) => rank(f) >= 0);
   const before = known.filter((f) => rank(f) < FIELDS.indexOf(key)).pop();
   const after = known[0] ?? fields[0];
-  const text = `${(before ?? after)?.lead ?? "- "}${key}: ${value}`;
+  const lead = (before ?? after)?.lead ?? "- ";
+  const text = `${lead}${nameIn(s, key)}: ${fieldText(value, lead, s.eol)}`;
   if (!before && after) {
     const { start } = s.lines[after.line];
     return splice(s.raw, start, start, text + s.eol);
   }
-  const at = before?.line ?? head;
+  const at = before ? before.to - 1 : head;
   const crowded = !fields.length && s.kinds[at + 1] !== undefined && s.kinds[at + 1] !== "blank";
   return splice(s.raw, s.lines[at].end, s.lines[at].end, s.eol + text + (crowded ? s.eol : ""));
+}
+
+/** The name the file gives a field, from the first shot that has it. */
+function nameIn(s: Scan, key: FieldKey): string {
+  for (let i = 0; i < s.heads.length; i++) {
+    const field = fieldNamed(sectionOf(s, i), key);
+    if (field) return field.key;
+  }
+  return key;
 }
 
 /**
@@ -407,7 +573,7 @@ function patchField(s: Scan, index: number, key: FieldKey, value: string): strin
  * can alternate in the file, so only the paragraphs that differ are
  * replaced, each where it stands.
  */
-function patchBlocks(s: Scan, index: number, part: "action" | "voice", next: Paragraph[]): string {
+function patchBlocks(s: Scan, index: number, part: Part, next: Paragraph[]): string {
   const section = sectionOf(s, index);
   const old = blocksOf(s, section, part);
   let same = 0;
@@ -429,12 +595,17 @@ function patchBlocks(s: Scan, index: number, part: "action" | "voice", next: Par
   const isEmpty = (i: number) => kinds[i] === "blank" || (kinds[i] === "quote" && !quoted(lines[i].text));
   const contentBefore = (i: number) => { let j = i - 1; while (j > section.head && isEmpty(j)) j--; return j; };
 
+  // Right below the fields, text with an indent would go on with the last one.
+  const placed = (line: number, text: string) => (
+    section.fields.length && line === section.body && CONTINUES.test(text) ? eol + text : text
+  );
+
   const edits: Array<{ from: number; to: number; text: string }> = [];
   const kept = Math.min(stale.length, fresh.length);
   const added = fresh.slice(kept).map(write);
   for (let i = 0; i < kept; i++) {
     const text = [write(fresh[i]), ...(i === kept - 1 ? added : [])].join(joint);
-    edits.push({ from: lines[stale[i].from].start, to: lines[stale[i].to - 1].end, text });
+    edits.push({ from: lines[stale[i].from].start, to: lines[stale[i].to - 1].end, text: placed(stale[i].from, text) });
   }
   const gone: Array<{ from: number; to: number }> = [];
   for (const { from, to } of stale.slice(kept)) {
@@ -464,7 +635,7 @@ function patchBlocks(s: Scan, index: number, part: "action" | "voice", next: Par
       edits.push({ from: at, to: at, text: joint + added.join(joint) });
     } else if (below) {
       const at = lines[below.from].start;
-      edits.push({ from: at, to: at, text: added.join(joint) + joint });
+      edits.push({ from: at, to: at, text: placed(below.from, added.join(joint)) + joint });
     } else {
       const line = part === "action" ? section.body - 1 : section.tail - 1;
       const crowded = kinds[line + 1] !== undefined && kinds[line + 1] !== "blank";
@@ -518,16 +689,16 @@ export function insertShot(raw: string, at: number, shot: ShotPatch = {}): strin
 }
 
 export function insertShots(raw: string, at: number, shots: ShotPatch[]): string {
-  return shots.reduce((text, shot, i) => {
+  return keepNumbers(raw, shots.reduce((text, shot, i) => {
     const split = splitShots(text);
     return insertText(split, at + i, patchShotAs("##", 0, shot, split.eol));
-  }, raw);
+  }, raw));
 }
 
 export function duplicateShot(raw: string, index: number): string {
   const split = splitShots(raw);
   const item = split.items[index];
-  return item ? insertText(split, index + 1, item.text) : raw;
+  return item ? keepNumbers(raw, insertText(split, index + 1, item.text)) : raw;
 }
 
 export function moveShot(raw: string, from: number, to: number): string {
@@ -536,7 +707,7 @@ export function moveShot(raw: string, from: number, to: number): string {
   if (from === to || !items[from] || !items[to]) return raw;
   const texts = items.map((i) => i.text);
   texts.splice(to, 0, ...texts.splice(from, 1));
-  return joinShots({ ...split, items: items.map(({ gap }, i) => ({ text: texts[i], gap })) });
+  return keepNumbers(raw, joinShots({ ...split, items: items.map(({ gap }, i) => ({ text: texts[i], gap })) }));
 }
 
 export function removeShot(raw: string, index: number): string {
@@ -545,7 +716,7 @@ export function removeShot(raw: string, index: number): string {
   if (!items[index]) return raw;
   if (index === items.length - 1 && index > 0) items[index - 1].gap = items[index].gap;
   items.splice(index, 1);
-  return joinShots(split);
+  return keepNumbers(raw, joinShots(split));
 }
 
 /* ---------- The board itself ---------- */

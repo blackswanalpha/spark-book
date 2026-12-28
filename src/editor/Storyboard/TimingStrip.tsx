@@ -128,9 +128,9 @@ export function TimingStrip({ shots, target, selected, onGo, onPreview, onResize
       </div>
       <p className="shots-strip__total">
         <strong>{estimated && "about "}{formatLength(total)}</strong>
-        {target !== null && ` of ${formatLength(target)}`}
+        {target !== null && <span className="shots-strip__of"> of {formatLength(target)}</span>}
         {target !== null && total > 0 && Math.abs(total - target) >= 0.05 && (
-          <span data-over={over > 0 || undefined}>
+          <span className="shots-strip__left" data-over={over > 0 || undefined}>
             {over > 0 ? `${formatLength(tenth(over))} over` : `${formatLength(tenth(target - total))} left`}
           </span>
         )}

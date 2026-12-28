@@ -229,7 +229,7 @@
 }
 .shots-strip__total { flex: none; color: var(--text-muted); font-size: var(--size-sm); font-variant-numeric: tabular-nums; }
 .shots-strip__total strong { color: var(--text); font-weight: 600; }
-.shots-strip__total span { margin-left: var(--sp-2); }
+.shots-strip__left { margin-left: var(--sp-2); }
 .shots-strip__total [data-over] { color: var(--danger); font-weight: 600; }
 
 /* ---------- Shots ---------- */
@@ -313,7 +313,8 @@
 .shots__board[data-tall] .shot-card { grid-template-columns: 128px minmax(0, 1fr); }
 .shot-card[aria-current] { border-color: var(--border-strong); }
 .shots:focus-within .shot-card[aria-current] { border-color: var(--accent); }
-.shots .shot-card:focus-visible { border-radius: var(--radius-md); }
+/* The border grows instead of a ring around it, which would read as two. */
+.shots .shot-card:focus-visible { border-radius: var(--radius-md); box-shadow: 0 0 0 1px var(--accent); }
 .shot-card[data-over], .shot-row[data-over] { border-color: var(--accent); background: var(--accent-soft); }
 
 .shot-card__text { display: flex; flex-direction: column; min-width: 0; }
@@ -509,12 +510,15 @@
   .shots__about { flex-basis: 100%; }
   .shots__actions { flex: 1; padding-left: 6px; }
   .shots__actions .btn--primary { margin-left: auto; }
-  .shots-strip { flex-wrap: wrap; gap: var(--sp-1); }
-  .shots-strip__track { flex-basis: 100%; }
+  .shots-strip { gap: var(--sp-2); }
   .shots-bar { gap: var(--sp-1); }
   .shots-bar__time { min-width: 7ch; }
   .shots-bar__shot { display: none; }
   .shots-stepper__value { min-width: 6ch; }
+}
+@container shots (max-width: 520px) {
+  /* The target stands in the head, right above. */
+  .shots-strip__of { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
