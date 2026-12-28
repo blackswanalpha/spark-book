@@ -8,7 +8,9 @@
    persists and broadcasts. There is no Save button and no draft
    copy: a preference you can see the effect of is easier to judge
    than one you have to commit to first, and the pop-out terminal
-   window picks the change up over the same broadcast.
+   window picks the change up over the same broadcast. The two
+   typed sizes are the exception, saved when you leave the field:
+   half a number is not a size.
 
    Position and size live here rather than in CSS. Centring a fixed
    box with `transform: translate(-50%, -50%)` cannot survive this
@@ -23,6 +25,7 @@ import * as RD from "@radix-ui/react-dialog";
 import { motion, AnimatePresence } from "@motion/index";
 import { overlayBackdropVariants, modalVariants } from "@motion/index";
 import { Icon } from "@ui/Icon";
+import { useFocusReturn } from "@ui/useFocusReturn";
 import { useTheme, type ThemeId } from "@theme/ThemeProvider";
 import {
   useSettings,
@@ -90,6 +93,7 @@ export function SettingsDialog({
   onOpenChange: (o: boolean) => void;
 }) {
   const [section, setSection] = useState<SectionId>("appearance");
+  const returnFocus = useFocusReturn(open);
 
   /* Survives close/reopen: a dialog you moved should be where you left
      it next time, not back in the middle. */
@@ -147,7 +151,7 @@ export function SettingsDialog({
                 exit="exit"
               />
             </RD.Overlay>
-            <RD.Content asChild>
+            <RD.Content asChild onCloseAutoFocus={returnFocus}>
               <motion.div
                 className="settings"
                 variants={modalVariants}
@@ -550,20 +554,29 @@ function NumberField({
   max: number;
   onChange: (v: number) => void;
 }) {
+  /** What has been typed and not saved yet; null shows the saved value. */
+  const [draft, setDraft] = useState<string | null>(null);
+
+  const save = () => {
+    setDraft(null);
+    // The store holds the number to its limits. An empty field is no
+    // number at all: without this it would read as 0 and save the minimum.
+    if (draft) onChange(Number(draft));
+  };
+
   return (
     <label className="settings__num">
       <span className="settings__numLabel">{label}</span>
       <input
         type="number"
-        value={value}
+        value={draft ?? value}
         min={min}
         max={max}
         step={1}
-        onChange={(e) => {
-          const n = Number(e.target.value);
-          // The store clamps too; guarding here stops an empty field from
-          // being read as 0 and snapping the control to the minimum.
-          if (Number.isFinite(n) && e.target.value !== "") onChange(n);
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") save();
         }}
       />
     </label>

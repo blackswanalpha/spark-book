@@ -24,7 +24,7 @@ const SHIFTED: Record<string, string> = {
 const PLAIN: Record<string, string> = {
   b: "view.toggleSidebar",
   j: "view.toggleTerminal",
-  k: "view.commandPalette",
+  k: "view.search",
   n: "file.new",
   o: "file.open",
   p: "project.quickOpen",

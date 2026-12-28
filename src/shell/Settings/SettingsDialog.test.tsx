@@ -1,20 +1,23 @@
 /* ============================================================
    sparkBook · src/shell/Settings/SettingsDialog.test.tsx
 
-   Regression cover for two bugs in the settings sheet:
+   Regression cover for bugs in the settings sheet:
 
      1. It could not be moved.
      2. Title and description were separate grid children, so the
         description absorbed the 1fr row and the section list was
         pushed to the bottom of an otherwise empty sheet.
+     3. A mobile width or height could not be typed: every keystroke
+        was held to the limits, so "4" was already 280.
 
    jsdom does no layout, so (2) is asserted structurally — the two
    rows the grid is declared for are the header and the section
    layout, and nothing else is an in-flow child.
    ============================================================ */
 import { describe, it, expect, beforeAll, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { act, render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { ThemeProvider } from "@theme/ThemeProvider";
+import { MOBILE_PRESETS, useSettings } from "@store/settings";
 import { SettingsDialog } from "./SettingsDialog";
 
 beforeAll(() => {
@@ -126,5 +129,87 @@ describe("SettingsDialog", () => {
     expect(inFlow.map((c) => c.className)).toEqual(["settings__head", "settings__layout"]);
     // The description must be inside the header, not a third row of its own.
     expect(header().querySelector(".settings__desc")).not.toBeNull();
+  });
+});
+
+describe("the mobile view size", () => {
+  const [W, H] = [0, 1];
+
+  function field(i: number): HTMLInputElement {
+    return document.querySelectorAll<HTMLInputElement>(".settings__num input")[i];
+  }
+
+  function openTerminalPane() {
+    useSettings.getState().resetSection("terminal");
+    open();
+    fireEvent.click(screen.getByText("Terminal"));
+  }
+
+  /** Select all, then type: the first key replaces what was there and each
+      later one lands after whatever the field shows by then. */
+  function type(i: number, text: string) {
+    act(() => field(i).focus());
+    [...text].forEach((ch, n) => {
+      fireEvent.change(field(i), { target: { value: n === 0 ? ch : field(i).value + ch } });
+    });
+  }
+
+  const stored = () => useSettings.getState().settings.terminal;
+
+  it("takes a width as typed, and saves it when the field is left", () => {
+    openTerminalPane();
+    type(W, "412");
+    expect(field(W).value).toBe("412");
+    act(() => field(W).blur());
+    expect(field(W).value).toBe("412");
+    expect(stored().mobileWidth).toBe(412);
+  });
+
+  it("saves on Enter and shows the limit a size was held to", () => {
+    openTerminalPane();
+    for (const typed of ["5000", "9999"]) {
+      type(H, typed);
+      fireEvent.keyDown(field(H), { key: "Enter" });
+      expect(stored().mobileHeight).toBe(1200);
+      expect(field(H).value).toBe("1200");
+    }
+  });
+
+  it("puts the size back when the field is left empty", () => {
+    openTerminalPane();
+    const before = stored().mobileWidth;
+    act(() => field(W).focus());
+    fireEvent.change(field(W), { target: { value: "" } });
+    expect(field(W).value).toBe("");
+    act(() => field(W).blur());
+    expect(field(W).value).toBe(String(before));
+    expect(stored().mobileWidth).toBe(before);
+  });
+
+  it("shows a preset chosen after typing", () => {
+    openTerminalPane();
+    type(W, "412");
+    act(() => field(W).blur());
+    const preset = MOBILE_PRESETS[0];
+    fireEvent.click(screen.getByText(preset.label));
+    expect([field(W).value, field(H).value]).toEqual([String(preset.w), String(preset.h)]);
+  });
+});
+
+describe("closing the sheet", () => {
+  it("returns the keyboard to where it was", async () => {
+    const sheetFor = (isOpen: boolean) => (
+      <ThemeProvider>
+        <textarea aria-label="editor" />
+        <SettingsDialog open={isOpen} onOpenChange={() => {}} />
+      </ThemeProvider>
+    );
+    const { rerender } = render(sheetFor(false));
+    act(() => screen.getByLabelText("editor").focus());
+    rerender(sheetFor(true));
+    await waitFor(() => expect(sheet().contains(document.activeElement)).toBe(true));
+    rerender(sheetFor(false));
+    await waitFor(() => expect(document.querySelector(".settings")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("editor")));
   });
 });

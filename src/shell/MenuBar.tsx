@@ -39,7 +39,7 @@ const TOP_LEVEL_ORDER: { id: string; label: string; mnemonic: string }[] = [
 ];
 
 /* Commands that should be disabled when no document is open. */
-const DOC_GATED = new Set<string>([
+export const NEEDS_FILE: ReadonlySet<string> = new Set([
   "file.save",
   "file.saveAs",
   "file.revert",
@@ -100,7 +100,7 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
   }, [commands]);
 
   const isDisabled = useCallback(
-    (cmd: CommandSpec) => DOC_GATED.has(cmd.id) && !hasActiveDoc,
+    (cmd: CommandSpec) => NEEDS_FILE.has(cmd.id) && !hasActiveDoc,
     [hasActiveDoc],
   );
 

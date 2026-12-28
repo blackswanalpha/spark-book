@@ -9,12 +9,12 @@ import { openFileDialog, openFolderDialog } from "@bridge/commands";
 import { openPath, reopenClosedTab } from "@shell/openDocument";
 import { hostErrorMessage } from "@bridge/checkpoint";
 import { AGENTS, startAgent } from "@shell/agents";
+import { CREATE, create } from "@shell/create";
 import { save, saveAs } from "@shell/save";
 import { useProjects } from "@store/projects";
 import { mirrorProject } from "@shell/checkpointManager";
 import { projectRoot } from "@shell/project/ProjectPicker";
 import { lastTaskFor, runTask } from "@shell/project/tasks";
-import { emptyScene, serializeScene } from "@editor/AnimationBuilder/model";
 
 export interface CommandSpec {
   id: string;
@@ -25,10 +25,6 @@ export interface CommandSpec {
   keywords?: string[];
   run: () => unknown;
 }
-
-let palette: { open: () => void; close: () => void } | null = null;
-export function bindPalette(p: { open: () => void; close: () => void }) { palette = p; }
-export const openPalette = () => palette?.open();
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 const send = (event: string, detail?: unknown) => { window.dispatchEvent(new CustomEvent(event, { detail })); };
@@ -60,10 +56,14 @@ export function buildCommands(): CommandSpec[] {
 
   return [
     {
+      id: "view.search", title: "Search or Create…", category: "View",
+      icon: "search", shortcut: mod("K"),
+      run: () => send("spark:omnibox:open"),
+    },
+    {
       id: "view.commandPalette", title: "Command Palette", category: "View",
       icon: "command", shortcut: mod("Shift+P"),
-      keywords: ["palette", "search", "commands"],
-      run: () => { openPalette(); },
+      run: () => send("spark:omnibox:open", { query: ">" }),
     },
     {
       id: "view.toggleSidebar", title: "Toggle Sidebar", category: "View",
@@ -204,30 +204,15 @@ export function buildCommands(): CommandSpec[] {
       run: runIfActive((a) => { useDocs.getState().setMode(a.id, "imageedit"); }) },
 
     {
-      id: "file.new", title: "New Document", category: "File",
+      id: "file.new", title: "New Untitled File", category: "File",
       icon: "plus", shortcut: mod("N"),
       run: () => { useDocs.getState().open({ name: "Untitled.md", mode: "markdown", raw: "" }); },
     },
-    {
-      id: "file.newImage", title: "New Image", category: "File",
-      icon: "mode-imageedit",
-      keywords: ["canvas", "paint", "draw", "png", "blank"],
-      run: () => {
-        useDocs.getState().open({ name: "Untitled.png", mode: "imageedit", raw: "", binary: true });
-      },
-    },
-    {
-      id: "file.newAnimation", title: "New Animation", category: "File",
-      icon: "mode-animation",
-      keywords: ["timeline", "keyframe", "motion", "sparkanim"],
-      run: () => {
-        useDocs.getState().open({
-          name: "Untitled.sparkanim",
-          mode: "animation",
-          raw: serializeScene(emptyScene()),
-        });
-      },
-    },
+    ...CREATE.map((c): CommandSpec => ({
+      id: `new.${c.id}`, title: `New ${c.label[0].toUpperCase()}${c.label.slice(1)}`, category: "File",
+      icon: c.icon, keywords: c.keywords,
+      run: () => create(c.id),
+    })),
     {
       id: "file.open", title: "Open File…", category: "File",
       icon: "open", shortcut: mod("O"),
@@ -312,7 +297,7 @@ export function buildCommands(): CommandSpec[] {
       id: "file.recent", title: "Open Recent File", category: "File",
       icon: "refresh",
       keywords: ["recent", "history"],
-      run: () => send("spark:project:picker", { mode: "recent" }),
+      run: () => send("spark:omnibox:open"),
     },
     {
       id: "file.save", title: "Save", category: "File",

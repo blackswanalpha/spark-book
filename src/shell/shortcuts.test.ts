@@ -14,7 +14,7 @@ describe("shortcutFor", () => {
     expect(press("s")).toBe("file.save");
     expect(press("S", { shiftKey: true })).toBe("file.saveAs");
     expect(press("s", { shiftKey: true })).toBe("file.saveAs");
-    expect(press("k")).toBe("view.commandPalette");
+    expect(press("k")).toBe("view.search");
     expect(press("j")).toBe("view.toggleTerminal");
   });
 
@@ -49,6 +49,6 @@ describe("shortcutFor", () => {
     area.setSelectionRange(0, 5);
     expect(press("k", {}, area)).toBeNull();
     area.setSelectionRange(3, 3);
-    expect(press("k", {}, area)).toBe("view.commandPalette");
+    expect(press("k", {}, area)).toBe("view.search");
   });
 });

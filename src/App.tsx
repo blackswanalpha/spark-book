@@ -12,7 +12,7 @@ import { TerminalDrawer } from "@shell/TerminalPanel";
 import { SettingsDialog } from "@shell/Settings/SettingsDialog";
 import { Tabs } from "@ui/Tabs";
 import { StatusBar } from "@ui/StatusBar";
-import { CommandPalette } from "@shell/CommandPalette";
+import { Omnibox } from "@shell/omnibox/Omnibox";
 import { ConflictBanner } from "@shell/ConflictBanner";
 import { CodeEditor } from "@editor/CodeEditor";
 import { MarkdownEditor } from "@editor/MarkdownEditor";
@@ -21,7 +21,7 @@ import { HtmlPreview } from "@editor/HtmlPreview";
 import { SvgEditor } from "@editor/SvgEditor";
 import { SplashScreen } from "@shell/SplashScreen";
 import { WelcomeWizard } from "@shell/WelcomeWizard";
-import { OnboardingScreen } from "@shell/Onboarding";
+import { Home } from "@shell/home/Home";
 import { shouldShowWelcome } from "@shell/firstRun";
 import { openPath } from "@shell/openDocument";
 import { activateProject, bootProjects, closeProject, flushProjects, removeProject } from "@shell/projectSession";
@@ -43,7 +43,7 @@ import { checkForUpdates, checkForUpdatesOnBoot, getRuntimeVersion, restartToUpd
 import { APP_VERSION } from "@version";
 import { restoreZoom, zoomIn, zoomOut, zoomReset } from "@shell/zoom";
 import { useSidebarLayout, SIDEBAR_MAX } from "@shell/useSidebarLayout";
-import { buildCommands, bindPalette, type CommandSpec } from "@commands/registry";
+import { buildCommands, type CommandSpec } from "@commands/registry";
 import OpenDialog from "@ui/OpenDialog";
 import ProjectSwitcher from "@shell/ProjectSwitcher";
 import { ProjectDialogs } from "@shell/ProjectDialogs";
@@ -112,14 +112,12 @@ function Shell() {
   const active = useDocs((s) => s.active);
   const sidebar = useSidebarLayout();
   const [showStatus, setShowStatus] = useState(true);
-  const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [bootReady, setBootReady] = useState(false);
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   const { mayDrop, modal: unsavedModal } = useUnsavedGuard();
   const commands = useMemo<CommandSpec[]>(() => buildCommands(), []);
 
-  const recents = useRecents((s) => s.paths);
   const projectList = useProjects((s) => s.projects);
   const activeProjectId = useProjects((s) => s.activeId);
   const activeProject = projectList.find((p) => p.id === activeProjectId) ?? null;
@@ -129,7 +127,6 @@ function Shell() {
     commands.find((c) => c.id === id)?.run();
   }, [commands]);
 
-  useEffect(() => { bindPalette({ open: () => setPaletteOpen(true), close: () => setPaletteOpen(false) }); }, []);
   useEffect(() => hydrateSettings(), []);
 
   /* Layout bridge: sidebar geometry lives in a hook and the status bar
@@ -313,6 +310,25 @@ function Shell() {
     if (looseFile && !isRestoring(LOOSE_ID)) void useExplorer.getState().setRoot(dirName(looseFile));
   }, [looseFile]);
 
+  /* A file that comes to the front takes the keyboard, unless something
+     else has it: the shell being typed in, a dialog, the file tree. */
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const activeId = activeDoc?.id;
+  useEffect(() => {
+    if (!activeId) return;
+    // Surfaces are split into chunks, so the first of a kind mounts late.
+    let tries = 30;
+    let timer: ReturnType<typeof setTimeout>;
+    const take = () => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const field = surfaceRef.current?.querySelector<HTMLElement>(".cm-content, .ProseMirror, textarea");
+      if (field) field.focus({ preventScroll: true });
+      else if (--tries > 0) timer = setTimeout(take, 50);
+    };
+    timer = setTimeout(take);
+    return () => clearTimeout(timer);
+  }, [activeId]);
+
   /* ---------- View ---------- */
 
   const tabList = useMemo(() => {
@@ -396,31 +412,14 @@ function Shell() {
             {activeDoc && Surface ? (
               <>
                 {activeDoc.conflict && <ConflictBanner doc={activeDoc} />}
-                <div key={activeDoc.id + activeDoc.mode} className="app__surface">
+                <div key={activeDoc.id + activeDoc.mode} className="app__surface" ref={surfaceRef}>
                   <Suspense fallback={<div className="app__surface-loading">Opening {activeDoc.name}…</div>}>
                     <Surface docId={activeDoc.id} />
                   </Suspense>
                 </div>
               </>
             ) : (
-              bootReady && (
-                <OnboardingScreen
-                  recents={recents.map((path) => ({ path, name: basename(path) }))}
-                  projects={projectList.map((p) => ({
-                    id: p.id, name: p.name, rootPath: p.rootPath, tabCount: p.workspace.tabs.length,
-                  }))}
-                  projectName={activeProject?.name}
-                  onOpenProject={(id) => {
-                    const p = useProjects.getState().get(id);
-                    if (p) void activateProject(p.rootPath);
-                  }}
-                  onSwitchProject={() => runCommand("project.switch")}
-                  onOpenFolder={() => runCommand("file.openFolder")}
-                  onOpenFile={() => runCommand("file.open")}
-                  onOpenRecent={openFile}
-                  onPalette={() => runCommand("view.commandPalette")}
-                />
-              )
+              bootReady && <Home project={activeProject} />
             )}
           </div>
           {/* Never inside a condition: unmounting it ends every shell. */}
@@ -439,7 +438,7 @@ function Shell() {
       </main>
 
       <SplashScreen ready={bootReady} />
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} commands={commands} />
+      <Omnibox commands={commands} />
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
       <WelcomeWizard open={welcomeOpen} onOpenChange={setWelcomeOpen} />
       <OpenDialog />

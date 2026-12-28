@@ -1,0 +1,122 @@
+/* sparkBook — the search box as a user drives it */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { CommandSpec } from "@commands/registry";
+import { useDocs } from "@store/documents";
+import { Omnibox, OPEN_EVENT } from "./Omnibox";
+
+const ran = vi.fn((_id: string) => {});
+const scrolledTo = vi.fn((_el: Element) => {});
+
+const COMMANDS: CommandSpec[] = [
+  { id: "edit.find", title: "Find", run: () => screen.getByLabelText("find").focus() },
+  { id: "file.save", title: "Save", run: () => ran("file.save") },
+  ...Array.from({ length: 72 }, (_, i) => ({ id: `cmd.${i}`, title: `Command ${i}`, run: () => ran(`cmd.${i}`) })),
+];
+
+beforeEach(() => {
+  ran.mockClear();
+  scrolledTo.mockClear();
+  useDocs.getState().open({ name: "a.md", raw: "" });
+  // jsdom lays nothing out and has no scrollIntoView.
+  Element.prototype.scrollIntoView = function (this: Element) { scrolledTo(this); };
+});
+afterEach(cleanup);
+
+function Shell() {
+  return (
+    <>
+      <textarea aria-label="editor" />
+      <input aria-label="find" />
+      <Omnibox commands={COMMANDS} />
+    </>
+  );
+}
+
+const editor = () => screen.getByLabelText("editor");
+const search = () => screen.getByRole<HTMLInputElement>("combobox", { hidden: true });
+const rows = () => screen.getAllByRole("option", { hidden: true });
+const active = () => screen.getByRole("option", { hidden: true, selected: true });
+const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+
+async function open(query?: string) {
+  act(() => editor().focus());
+  act(() => void window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: { query } })));
+  await waitFor(() => expect(document.activeElement).toBe(search()));
+}
+async function closed() {
+  await waitFor(() => expect(document.querySelector(".omni")).toBeNull());
+  // Radix settles focus a tick after the content unmounts.
+  await act(() => new Promise<void>((r) => setTimeout(r, 20)));
+}
+
+describe("Omnibox", () => {
+  it("returns the keyboard to the editor on Escape", async () => {
+    render(<Shell />);
+    await open();
+    press("Escape");
+    await closed();
+    expect(document.activeElement).toBe(editor());
+  });
+
+  it("leaves the keyboard where the command put it", async () => {
+    render(<Shell />);
+    await open(">find");
+    // Coming back to the window focuses the field again, and from then on
+    // Radix pulls focus back to it for as long as the box is open.
+    act(() => { search().blur(); search().focus(); });
+    press("Enter");
+    expect(document.activeElement).toBe(screen.getByLabelText("find"));
+    await closed();
+    expect(document.activeElement).toBe(screen.getByLabelText("find"));
+  });
+
+  it("starts from what it was opened with each time", async () => {
+    render(<Shell />);
+    await open();
+    fireEvent.change(search(), { target: { value: "command 7" } });
+    press("Escape");
+    await closed();
+    await open();
+    expect(search().value).toBe("");
+  });
+
+  it("lists every command after >", async () => {
+    render(<Shell />);
+    await open(">");
+    expect(rows()).toHaveLength(COMMANDS.length);
+  });
+
+  it("leaves out what needs an open file when there is none", async () => {
+    useDocs.setState({ docs: {}, order: [], active: null });
+    render(<Shell />);
+    await open(">save");
+    expect(screen.queryAllByRole("option", { hidden: true })).toHaveLength(0);
+  });
+
+  it("keeps the highlighted row in view, runs it, and goes around the ends", async () => {
+    render(<Shell />);
+    await open(">");
+    press("ArrowUp");
+    expect(active().textContent).toBe("Command 71");
+    for (let i = 0; i < 32; i++) press("ArrowDown");
+    expect(active().textContent).toBe("Command 29");
+    expect(scrolledTo).toHaveBeenLastCalledWith(active());
+    press("Enter");
+    expect(ran.mock.calls).toEqual([["cmd.29"]]);
+  });
+
+  it("follows the pointer when it moves, not when the list moves under it", async () => {
+    render(<Shell />);
+    await open(">");
+    const at = (i: number, x: number, y: number) => fireEvent.mouseMove(rows()[i], { clientX: x, clientY: y });
+    // The box opened under a resting pointer.
+    at(9, 50, 90);
+    expect(active()).toBe(rows()[0]);
+    at(9, 50, 92);
+    expect(active()).toBe(rows()[9]);
+    press("ArrowDown");
+    at(12, 50, 92);
+    expect(active()).toBe(rows()[10]);
+  });
+});

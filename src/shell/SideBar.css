@@ -68,6 +68,9 @@
   border-top: 1px solid var(--border);
 }
 
+.sidebar__files[hidden] { display: none; }
+.sidebar__gap { flex: 1; }
+
 .sidebar__foot {
   flex: none;
   display: flex;

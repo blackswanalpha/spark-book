@@ -69,6 +69,7 @@ export interface SideBarProps {
 const run = (id: string) => window.dispatchEvent(new CustomEvent("spark:command", { detail: { id } }));
 
 export function SideBar({ onOpen, activePath, onRequestOpenFolder, onInfo, onError, onCollapse }: SideBarProps) {
+  const hasTree = useExplorer((s) => s.root !== null);
   return (
     <div className="sidebar">
       <header className="sidebar__head" data-tauri-drag-region>
@@ -78,13 +79,13 @@ export function SideBar({ onOpen, activePath, onRequestOpenFolder, onInfo, onErr
           <Icon name="sidebar-toggle" size={15} />
         </button>
       </header>
-      <button type="button" className="sidebar__search" onClick={() => run("view.commandPalette")}>
+      <button type="button" className="sidebar__search" onClick={() => run("view.search")}>
         <Icon name="search" size={14} />
         <span>Search or create</span>
         <kbd>{isMac ? "⌘K" : "Ctrl K"}</kbd>
       </button>
       <ProjectNav />
-      <div className="sidebar__files">
+      <div className="sidebar__files" hidden={!hasTree}>
         <ExplorerPane
           onOpen={onOpen}
           activePath={activePath}
@@ -93,6 +94,7 @@ export function SideBar({ onOpen, activePath, onRequestOpenFolder, onInfo, onErr
           onError={onError}
         />
       </div>
+      {!hasTree && <div className="sidebar__gap" />}
       <SideBarFooter />
     </div>
   );
