@@ -25,7 +25,7 @@ import {
   unwatchPath as bridgeUnwatchPath,
 } from "@bridge/commands";
 import { on, type FileChangeEvent } from "@bridge/events";
-import { useDocs } from "@store/documents";
+import { moveFiles, useDocs } from "@store/documents";
 import { LOOSE_ID } from "@store/projectKey";
 
 enableMapSet();
@@ -334,17 +334,6 @@ export function validateName(name: string, siblings: string[], opts: { nested?: 
     : false;
   if (collides) return `“${first}” already exists here.`;
   return null;
-}
-
-/** Point every open tab at or under `from` to its new location. */
-function retargetOpenDocs(from: string, to: string) {
-  const docs = useDocs.getState();
-  for (const d of Object.values(docs.docs)) {
-    if (!d.path || !isUnder(d.path, from)) continue;
-    const next = to + d.path.slice(from.length);
-    docs.setPath(d.id, next);
-    docs.setName(d.id, baseName(next));
-  }
 }
 
 /* Folders a filter never descends into: they are rarely what the user is
@@ -877,7 +866,7 @@ export const useExplorer = create<State & Actions>((set, get) => ({
     const to = joinPath(parent, newName);
     if (to === path) return { ok: true };
     try {
-      await bridgeRename(path, to);
+      await moveFiles(path, to, () => bridgeRename(path, to));
     } catch (err) {
       return { ok: false, error: describeError(err) };
     }
@@ -895,14 +884,13 @@ export const useExplorer = create<State & Actions>((set, get) => ({
     }
     // 2) everything under the entry, if it was a folder
     set(remap(get(), children, path, to));
-    retargetOpenDocs(path, to);
     return { ok: true, path: to };
   },
 
   moveTo: async (from, to) => {
     if (from === to) return { ok: true };
     try {
-      await bridgeRename(from, to);
+      await moveFiles(from, to, () => bridgeRename(from, to));
     } catch (err) {
       return { ok: false, error: describeError(err) };
     }
@@ -930,7 +918,6 @@ export const useExplorer = create<State & Actions>((set, get) => ({
     // 3) everything under it, and its new folder opened to show it
     const next = remap(get(), children, from, to);
     set({ ...next, expanded: new Set(next.expanded).add(dstParent) });
-    retargetOpenDocs(from, to);
     return { ok: true, path: to };
   },
 

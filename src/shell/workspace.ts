@@ -23,6 +23,7 @@ import { currentCwd } from "@shell/Terminal/sessions";
 import {
   useProjects,
   EMPTY_WORKSPACE,
+  MAX_RESTORE_SHELLS,
   MAX_RESTORE_TABS,
   MAX_EXPANDED,
   type Workspace,
@@ -52,6 +53,10 @@ export function registerLayoutBridge(bridge: LayoutBridge | null) {
 /* ---------- Guards ---------- */
 
 let hydrated = false;
+
+/** Projects whose stores have been filled since launch. What the others
+    hold is nothing yet, and says nothing about what they had. */
+export const filled = new Set<string>();
 
 /** The projects whose saved tabs are being read, each with the restore
     that is reading them. */
@@ -110,7 +115,7 @@ export function captureWorkspace(project = useDocs.getState().project): Workspac
       selectedPath: e?.selectedPath ?? null,
     },
     terminal: {
-      tabs: t.sessions.slice(0, MAX_RESTORE_TABS).map((s) => ({
+      tabs: t.sessions.slice(0, MAX_RESTORE_SHELLS).map((s) => ({
         cwd: currentCwd(s),
         privilege: s.privilege,
         label: s.label,
@@ -175,21 +180,25 @@ export async function restoreWorkspace(
     // hold bytes, and video and audio tabs stream from the path.
     // An old snapshot can name a file twice.
     const wanted = [...new Map(ws.tabs.map((t) => [t.path, t])).values()].slice(0, MAX_RESTORE_TABS);
-    const reads = await Promise.allSettled(
-      wanted.map((t) => (findOpenDoc(t.path) ? "" : readForMode(t.path, t.mode))),
-    );
+    const reads: PromiseSettledResult<string>[] = [];
+    const unread = () => wanted.map((_, i) => i).filter((i) => !reads[i] && !findOpenDoc(wanted[i].path));
+    // Again if a file that was open in another project has been closed there.
+    for (let next = unread(); next.length > 0; next = unread()) {
+      const results = await Promise.allSettled(next.map((i) => readForMode(wanted[i].path, wanted[i].mode)));
+      next.forEach((i, n) => { reads[i] = results[n]; });
+    }
     if (useRestoring.getState()[project] !== token) return { opened: 0, missing: [] };
 
     const found: DocInit[] = [];
     const missing: string[] = [];
-    reads.forEach((read, i) => {
-      const { path, mode, cursor, scrollTop } = wanted[i];
-      if (read.status === "rejected") missing.push(path);
+    wanted.forEach(({ path, mode, cursor, scrollTop }, i) => {
+      const read = reads[i];
+      if (read?.status === "rejected") missing.push(path);
       else found.push({
         name: path.split(/[\\/]/).pop() || path,
         path,
         mode,
-        raw: read.value,
+        raw: read?.value,
         binary: isBinaryMode(mode),
         cursor,
         scrollTop,
@@ -222,11 +231,9 @@ let timer: ReturnType<typeof setTimeout> | null = null;
  * launch, or whose tabs are still being read, keeps the snapshot it has.
  */
 export function openWorkspaces(): Record<string, Workspace> {
-  const { project, parked } = useDocs.getState();
   const { openIds } = useProjects.getState();
-  const live = [project, ...Object.keys(parked)];
   return Object.fromEntries(
-    live.filter((id) => openIds.includes(id) && !isRestoring(id)).map((id) => [id, captureWorkspace(id)]),
+    openIds.filter((id) => filled.has(id) && !isRestoring(id)).map((id) => [id, captureWorkspace(id)]),
   );
 }
 
@@ -272,6 +279,7 @@ export function startWorkspaceAutosave(): () => void {
 /** Test seam: clear the module guards between cases. */
 export function __resetWorkspaceGuards() {
   useRestoring.setState({}, true);
+  filled.clear();
   hydrated = false;
   if (timer) {
     clearTimeout(timer);

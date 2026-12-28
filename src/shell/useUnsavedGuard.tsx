@@ -33,6 +33,7 @@ export function useUnsavedGuard() {
     answer.current?.(false);
     return new Promise((resolve) => {
       answer.current = resolve;
+      setBusy(false);
       setError(null);
       setAsk({ ids: dirty.map((d) => d.id), names: dirty.map((d) => d.name), context });
     });
@@ -41,9 +42,12 @@ export function useUnsavedGuard() {
   const onChoose = async (choice: UnsavedChoice) => {
     if (choice !== "save") return settle(choice === "discard");
     if (!ask) return;
+    const asked = answer.current;
     setBusy(true);
     setError(null);
     const res = await useDocs.getState().saveAllDirty(ask.ids);
+    // Another question took this one's place. It has its own answer to give.
+    if (answer.current !== asked) return;
     setBusy(false);
     if (res.errors.length > 0) setError(hostErrorMessage(res.errors[0].error));
     // The save dialog was dismissed: back to the question.

@@ -106,7 +106,9 @@ const STORE_KEY = "spark.projects";
 
 export const SCHEMA_VERSION = 1;
 export const MAX_PROJECTS = 20;
-export const MAX_RESTORE_TABS = 20;
+export const MAX_RESTORE_TABS = 100;
+/** Every one of these starts a shell. */
+export const MAX_RESTORE_SHELLS = 20;
 export const MAX_EXPANDED = 200;
 
 const DOC_MODES: DocMode[] = [
@@ -212,7 +214,7 @@ function coerceTerminal(raw: unknown): TerminalSnapshot {
         label: str(t.label) ?? `Terminal ${tabs.length + 1}`,
         ...(name ? { name } : {}),
       });
-      if (tabs.length >= MAX_RESTORE_TABS) break;
+      if (tabs.length >= MAX_RESTORE_SHELLS) break;
     }
   }
   const panelRaw = (r.panel ?? {}) as Record<string, unknown>;

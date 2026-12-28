@@ -13,6 +13,7 @@ import {
   isRestoring,
   flushWorkspace,
   startWorkspaceAutosave,
+  filled,
   __resetWorkspaceGuards,
 } from "./workspace";
 import { useDocs } from "@store/documents";
@@ -58,6 +59,7 @@ function resetStores() {
 /** Open a project and put it in front of every store. */
 function front(root: string) {
   const { id } = useProjects.getState().openProject(root);
+  filled.add(id);
   useDocs.getState().enterProject(id);
   useExplorer.getState().enterProject(id);
   useTerminal.getState().enterProject(id);
@@ -311,7 +313,8 @@ describe("restoreWorkspace", () => {
   });
 
   it("clears the restoring flag when a step throws", async () => {
-    const inFlight = restoreWorkspace({ ...EMPTY_WORKSPACE, explorer: { ...EMPTY_WORKSPACE.explorer, root: "/nope" } });
+    const tabs = [{ path: "/nope/a.md", mode: "code" as const, cursor: { line: 1, col: 1 }, scrollTop: 0 }];
+    const inFlight = restoreWorkspace({ ...EMPTY_WORKSPACE, tabs, explorer: { ...EMPTY_WORKSPACE.explorer, root: "/nope" } });
     expect(isRestoring(LOOSE_ID)).toBe(true);
     await inFlight;
     expect(isRestoring(LOOSE_ID)).toBe(false);

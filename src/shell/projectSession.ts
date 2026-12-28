@@ -18,12 +18,10 @@ import {
   useProjects, hydrateProjects, projectId, LOOSE_ID, EMPTY_WORKSPACE, type Project,
 } from "@store/projects";
 import {
-  cancelRestore, flushWorkspace, markHydrated, restoreLayout, restoreWorkspace, startWorkspaceAutosave,
+  cancelRestore, filled, flushWorkspace, isRestoring, markHydrated, restoreLayout, restoreWorkspace, startWorkspaceAutosave,
 } from "@shell/workspace";
 import { bootCheckpoint, dropProject as dropRow, flushCheckpoint, seedProjects, startCheckpointMirror } from "@shell/checkpointManager";
 
-/** Projects whose stores have been filled since launch. */
-const live = new Set<string>();
 /** Bumped by every switch: a slower, older one must not land on top. */
 let request = 0;
 
@@ -35,6 +33,9 @@ function toast(kind: "error" | "info", title: string, body?: string) {
 function frontIsEmpty(): boolean {
   return useDocs.getState().order.length === 0 && useTerminal.getState().sessions.length === 0;
 }
+
+/** Whether the "No folder" project has been filled, so that empty means unused. */
+const looseIsFilled = () => filled.has(LOOSE_ID) && !isRestoring(LOOSE_ID);
 
 function frontId(): string {
   return useDocs.getState().project;
@@ -48,7 +49,7 @@ function enter(id: string) {
 }
 
 async function restore(project: Project) {
-  live.add(project.id);
+  filled.add(project.id);
   const { workspace: ws, rootPath } = project;
   // A project opened for the first time has no tree yet: root it at its folder.
   const explorer = ws.explorer.root ? ws.explorer : { ...ws.explorer, root: rootPath };
@@ -65,7 +66,7 @@ async function restore(project: Project) {
 /** Save the project being left. A "No folder" project nobody uses closes itself. */
 function leaveFront() {
   const id = frontId();
-  if (id === LOOSE_ID && frontIsEmpty()) useProjects.getState().closeProject(LOOSE_ID);
+  if (id === LOOSE_ID && looseIsFilled() && frontIsEmpty()) useProjects.getState().closeProject(LOOSE_ID);
   else flushWorkspace();
 }
 
@@ -78,7 +79,7 @@ export async function activateProject(rootPath: string | null): Promise<boolean>
   const mine = ++request;
   const id = projectId(rootPath);
   if (id === frontId() && id === useProjects.getState().activeId) return true;
-  if (rootPath && !live.has(id)) {
+  if (rootPath && !filled.has(id)) {
     // Switching to a folder that was deleted or unmounted would leave the
     // tree spinning on a directory that is not there.
     const there = await stat(rootPath).then((s) => s.isDir, () => false);
@@ -90,7 +91,7 @@ export async function activateProject(rootPath: string | null): Promise<boolean>
   }
   leaveFront();
   const project = useProjects.getState().openProject(rootPath);
-  if (live.has(id)) enter(id);
+  if (filled.has(id)) enter(id);
   else await restore(project);
   return true;
 }
@@ -105,22 +106,29 @@ export async function closeProject(id: string): Promise<void> {
   if (!openIds.includes(id)) return;
   flushWorkspace();
   cancelRestore(id);
+  const others = openIds.filter((x) => x !== id);
+  const next = id === frontId() ? others[Math.min(openIds.indexOf(id), others.length - 1)] : undefined;
+  // It goes at once. While the neighbour is being read, what is typed in a
+  // project on its way out would go with it.
+  let landing: Promise<void> | null = null;
   if (id === frontId()) {
-    const others = openIds.filter((x) => x !== id);
-    const next = others[Math.min(openIds.indexOf(id), others.length - 1)];
-    const project = next ? useProjects.getState().get(next) : null;
-    if (project) await activateProject(project.rootPath);
-    // Nothing beside it, or a neighbour whose folder is gone.
-    if (id === frontId()) {
-      request++;
-      enter(LOOSE_ID);
-    }
+    request++;
+    // The empty front is "No folder" too. If that has tabs which were never
+    // read, they come now: left empty, it would be saved as empty.
+    if (openIds.includes(LOOSE_ID) && !filled.has(LOOSE_ID)) landing = restore(useProjects.getState().openProject(null));
+    else enter(LOOSE_ID);
   }
   useDocs.getState().dropProject(id);
   useTerminal.getState().dropProject(id);
   useExplorer.getState().dropProject(id);
   useProjects.getState().closeProject(id);
-  live.delete(id);
+  filled.delete(id);
+  if (landing) return landing;
+  const project = next ? useProjects.getState().get(next) : null;
+  if (project) await activateProject(project.rootPath);
+  // Its folder is gone, so the window stays where it is.
+  const { openIds: left, activeId } = useProjects.getState();
+  if (!activeId && left.includes(LOOSE_ID)) useProjects.getState().openProject(null);
 }
 
 /** Close a project if it is open and forget it, on disk too. */
@@ -136,7 +144,7 @@ export async function removeProject(id: string): Promise<void> {
  */
 function adoptLooseWork() {
   if (useProjects.getState().activeId || frontId() !== LOOSE_ID || frontIsEmpty()) return;
-  live.add(LOOSE_ID);
+  filled.add(LOOSE_ID);
   // Whatever a loose project of an earlier run had open stays closed.
   useProjects.getState().saveWorkspaces({ [LOOSE_ID]: { ...EMPTY_WORKSPACE, tabs: [] } });
   useProjects.getState().openProject(null);
@@ -169,8 +177,8 @@ export async function flushProjects(): Promise<void> {
   await flushCheckpoint();
 }
 
-/** Test seam: forget which projects are live. */
+/** Test seam: forget which projects are filled. */
 export function __resetProjectSession() {
-  live.clear();
+  filled.clear();
   request++;
 }

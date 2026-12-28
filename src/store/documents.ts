@@ -276,6 +276,55 @@ const readDisk = (doc: OpenDoc) => (doc.binary ? readFileBase64 : readFile)(doc.
 const writes = new Map<string, number>();
 const countWrite = (id: string) => writes.set(id, (writes.get(id) ?? 0) + 1);
 
+/** The last save of each document that has one under way. */
+const saving = new Map<string, Promise<unknown>>();
+/** The last rename or move of files. */
+let moving: Promise<unknown> = Promise.resolve();
+
+/** Run `write`, which saves `id`, after whatever began before it: a save of
+    the same document would look like another program's change, and a file
+    on the move would be written where it no longer is. */
+async function inTurn<T>(id: string, write: () => Promise<T>): Promise<T> {
+  const before = [saving.get(id), moving];
+  const run = Promise.all(before).then(write);
+  const over = run.catch(() => {});
+  saving.set(id, over);
+  try {
+    return await run;
+  } finally {
+    if (saving.get(id) === over) saving.delete(id);
+  }
+}
+
+/** `path` after what is at `from` went to `to`, or null if it is not under it. */
+function movedPath(path: string | null, from: string, to: string): string | null {
+  if (path === from) return to;
+  return path?.startsWith(from) && /[\\/]/.test(path[from.length]) ? to + path.slice(from.length) : null;
+}
+
+/** Move files with `move`, once no save is under way, and point every open
+    and closed tab at or under `from` to its new place. */
+export function moveFiles(from: string, to: string, move: () => Promise<unknown>): Promise<void> {
+  const run = Promise.all([...saving.values(), moving]).then(move).then(() => useDocs.setState((s) => {
+    const docs = { ...s.docs };
+    for (const doc of Object.values(s.docs)) {
+      const path = movedPath(doc.path, from, to);
+      if (path) docs[doc.id] = { ...doc, path, name: basename(path) };
+    }
+    return { docs, closed: s.closed.map((t) => ({ ...t, path: movedPath(t.path, from, to) ?? t.path })) };
+  }));
+  moving = run.catch(() => {});
+  return run;
+}
+
+/** Why the file of a document could not be read: there is none, what it
+    holds is no longer text we can show, or something else. */
+function whyUnread(error: unknown): "gone" | "unreadable" | "other" {
+  const kind = (error as { kind?: string } | null)?.kind;
+  if (kind === "NotFound") return "gone";
+  return kind === "NotUtf8" || kind === "InvalidPath" ? "unreadable" : "other";
+}
+
 function createDoc(init: DocInit): OpenDoc {
   const raw = init.raw ?? "";
   return {
@@ -301,10 +350,34 @@ function findByPath(docs: Record<string, OpenDoc>, path: string | null | undefin
 
 export const useDocs = create<State & Actions>((set, get) => {
 /** The file now holds `text`. The document is clean if it still says that. */
-const settle = (id: string, text: string, patch: Partial<OpenDoc> = {}) => set((s) => {
+const settle = (id: string, text: string) => set((s) => {
   const doc = s.docs[id];
   if (!doc) return s;
-  return { docs: { ...s.docs, [id]: { ...doc, ...patch, savedRaw: text, dirty: doc.raw !== text, conflict: false } } };
+  return { docs: { ...s.docs, [id]: { ...doc, savedRaw: text, dirty: doc.raw !== text, conflict: false } } };
+});
+
+const flagConflict = (id: string) => set((s) => (
+  s.docs[id] ? { docs: { ...s.docs, [id]: { ...s.docs[id], conflict: true } } } : s
+));
+
+/** The document goes on at `path`, after Save As in `project`. Another
+    project that shows it keeps the file it was, as last saved. */
+const relocate = (id: string, path: string, project: string) => set((s) => {
+  const doc = s.docs[id];
+  if (!doc) return s;
+  const docs = { ...s.docs, [id]: { ...doc, path, name: basename(path) } };
+  if (!doc.path || doc.path === path || !shownElsewhere(s, project).has(id)) return { docs };
+  const rest = { ...doc, id: newId("doc"), raw: doc.savedRaw, dirty: false, conflict: false };
+  const swap = (from: string, g: TabGroup): TabGroup => (from === project ? g : {
+    order: g.order.map((x) => (x === id ? rest.id : x)),
+    active: g.active === id ? rest.id : g.active,
+  });
+  return {
+    docs: { ...docs, [rest.id]: rest },
+    history: { ...s.history, [rest.id]: { past: [], future: [] } },
+    ...swap(s.project, { order: s.order, active: s.active }),
+    parked: Object.fromEntries(Object.entries(s.parked).map(([key, g]) => [key, swap(key, g)])),
+  };
 });
 
 /** Take the file's text into the document. The text it replaces can be undone to. */
@@ -503,7 +576,7 @@ return {
     s.docs[id] ? { docs: { ...s.docs, [id]: { ...s.docs[id], path } } } : s
   )),
 
-  saveDocument: async (id, opts) => {
+  saveDocument: (id, opts) => inTurn(id, async () => {
     const complete = flushSurfaces(id);
     const doc = get().docs[id];
     if (!doc) return { ok: false, reason: "no-active-doc" };
@@ -519,15 +592,18 @@ return {
     countWrite(id);
     try {
       if (!opts?.overwrite) {
-        // A file that cannot be read has nothing in it to lose.
-        const onDisk = await readDisk(doc).catch(() => written);
+        const onDisk = await readDisk(doc).catch((e) => {
+          const why = whyUnread(e);
+          if (why === "other") throw e;
+          return why === "gone" ? written : null;
+        });
         if (onDisk !== written && onDisk !== doc.savedRaw) {
-          set((s) => (s.docs[id] ? { docs: { ...s.docs, [id]: { ...s.docs[id], conflict: true } } } : s));
+          flagConflict(id);
           return { ok: false, reason: "conflict" };
         }
       }
       await (doc.binary ? writeFileBase64(path, written) : writeFile(path, written));
-      settle(id, written, { name: basename(path) });
+      settle(id, written);
       await noteRecent(path);
       return { ok: true, path };
     } catch (error) {
@@ -535,7 +611,7 @@ return {
     } finally {
       countWrite(id);
     }
-  },
+  }),
 
   revert: async (id) => {
     const doc = get().docs[id];
@@ -551,8 +627,10 @@ return {
       let onDisk: string;
       try {
         onDisk = await readDisk(doc);
-      } catch {
-        return; // deleted: the text stays here, and saving puts the file back
+      } catch (e) {
+        // Deleted: the text stays here, and saving puts the file back.
+        if (whyUnread(e) === "unreadable" && get().docs[id]?.path === doc.path) flagConflict(id);
+        return;
       }
       const complete = flushSurfaces(id);
       const now = get().docs[id];
@@ -589,8 +667,7 @@ return {
       if (doc.path == null) return { ok: false, reason: "no-path" };
       try {
         if (path !== doc.path) await copyPath(doc.path, path);
-        get().setPath(id, path);
-        get().setName(id, basename(path));
+        relocate(id, path, project);
         await noteRecent(path);
         return { ok: true, path };
       } catch (error) {
@@ -604,18 +681,21 @@ return {
     }
     // Read the buffer *after* the dialog resolves: the user may have kept
     // typing while it was open, and `doc` above is a pre-dialog snapshot.
-    const written = get().docs[id]?.raw ?? doc.raw;
-    countWrite(id);
-    try {
-      await (doc.binary ? writeFileBase64(path, written) : writeFile(path, written));
-      settle(id, written, { path, name: basename(path) });
-      await noteRecent(path);
-      return { ok: true, path };
-    } catch (error) {
-      return { ok: false, reason: "error", error };
-    } finally {
+    return inTurn(id, async () => {
+      const written = get().docs[id]?.raw ?? doc.raw;
       countWrite(id);
-    }
+      try {
+        await (doc.binary ? writeFileBase64(path, written) : writeFile(path, written));
+        relocate(id, path, project);
+        settle(id, written);
+        await noteRecent(path);
+        return { ok: true, path };
+      } catch (error) {
+        return { ok: false, reason: "error", error };
+      } finally {
+        countWrite(id);
+      }
+    });
   },
 
   saveAllDirty: async (ids) => {
