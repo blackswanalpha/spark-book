@@ -238,8 +238,8 @@ function without<T>(map: Record<string, T>, ids: Iterable<string>): Record<strin
 
 /** Editors hand over text a moment after it is typed. Make them do it now,
     before anything asks what is unsaved. They answer synchronously. */
-export function flushSurfaces(id?: string) {
-  window.dispatchEvent(new CustomEvent("spark:surface:flush", { detail: { id } }));
+export function flushSurfaces(id?: string): boolean {
+  return window.dispatchEvent(new CustomEvent("spark:surface:flush", { cancelable: true, detail: { id } }));
 }
 
 const readDisk = (doc: OpenDoc) => (doc.binary ? readFileBase64 : readFile)(doc.path as string);
@@ -475,11 +475,14 @@ return {
   )),
 
   saveDocument: async (id, opts) => {
-    flushSurfaces(id);
+    const complete = flushSurfaces(id);
     const doc = get().docs[id];
     if (!doc) return { ok: false, reason: "no-active-doc" };
     if (doc.path == null) return { ok: false, reason: "no-path" };
     const path = doc.path;
+    if (!complete) {
+      return { ok: false, reason: "error", error: new Error(`${basename(path)} is a type that cannot hold these edits. Use Save As to keep them in another type.`) };
+    }
     // The file on disk is the whole document and `raw` is usually empty:
     // writing it would truncate the media file to zero bytes.
     if (isStreamMode(doc.mode)) return { ok: true, path };
@@ -522,11 +525,12 @@ return {
       } catch {
         return; // deleted: the text stays here, and saving puts the file back
       }
-      flushSurfaces(id);
+      const complete = flushSurfaces(id);
       const now = get().docs[id];
       if (!now || now.path !== doc.path || (writes.get(id) ?? 0) !== saves) return;
       if (onDisk === now.savedRaw || onDisk === now.raw) {
         if (now.conflict || onDisk !== now.savedRaw) settle(id, onDisk);
+        if (!complete) set((s) => ({ docs: { ...s.docs, [id]: { ...s.docs[id], dirty: true } } }));
       } else if (now.dirty) {
         set((s) => ({ docs: { ...s.docs, [id]: { ...now, conflict: true } } }));
       } else {

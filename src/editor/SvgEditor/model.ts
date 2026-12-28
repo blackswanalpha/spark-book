@@ -1,115 +1,341 @@
 /* ============================================================
    sparkBook · src/editor/SvgEditor/model.ts
-   Minimal SVG model used by the interactive surface.  The
-   model is lossless with respect to `raw` only for the
-   subset we manage (rect, circle, ellipse, line, path,
-   text, g).  Everything else is preserved via `foreign`
-   node pass-through when we parse/serialize.
+   The shapes of an SVG file, and edits to them.
+
+   The file's text is the only state. `parseSvg` reads the subset the
+   surface can edit (rect, circle, ellipse, line, path, text, g) and
+   remembers where each element sits in the text. Every edit splices
+   that text and returns the new one, so whatever is not modelled here
+   (prolog, comments, titles, animations, loose text, the author's own
+   spacing) is never read back out and cannot be lost.
    ============================================================ */
 export type SvgShapeKind = "rect" | "circle" | "ellipse" | "line" | "path" | "text" | "g";
+
+/** Where an element sits in the text. All offsets are absolute. */
+interface Span {
+  name: string;
+  start: number;
+  /** After the last attribute, or the tag name when there is none. */
+  attrsEnd: number;
+  /** After the start tag. */
+  openEnd: number;
+  /** Before the end tag. Equal to `openEnd` when self-closed. */
+  closeStart: number;
+  end: number;
+  selfClosed: boolean;
+  /** Each attribute's value, quotes included. */
+  attrs: Map<string, { from: number; to: number }>;
+}
+
 export interface SvgNode {
-  id: string;
+  /** Its place among its parents' elements, such as "2" or "2.0". Ids
+      are the author's: they can be missing or repeated. */
+  key: string;
   kind: SvgShapeKind | "foreign";
   attrs: Record<string, string>;
-  children?: SvgNode[];
-  /** raw markup for foreign nodes */
-  raw?: string;
+  /** What a `text` says, or null when it holds more than characters. */
+  text: string | null;
+  children: SvgNode[];
+  element: Element;
+  at: Span;
 }
 
 export interface SvgDoc {
-  attrs: Record<string, string>; // on <svg>
+  attrs: Record<string, string>;
   nodes: SvgNode[];
+  at: Span;
 }
 
-function genId(prefix = "n"): string {
-  return `${prefix}_${Math.random().toString(36).slice(2, 8)}`;
+export type ParsedSvg =
+  | { ok: true; doc: SvgDoc }
+  /** `not-svg`: no <svg> root. `malformed`: one that does not parse. */
+  | { ok: false; reason: "not-svg" | "malformed" };
+
+/** What an empty file is edited as. Written only with the first shape. */
+export const BLANK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600">\n</svg>\n';
+
+const KINDS: ReadonlySet<string> = new Set(["rect", "circle", "ellipse", "line", "path", "text", "g"]);
+
+/* ------------------------------------------------------------------
+   Reading
+   ------------------------------------------------------------------ */
+
+export function parseSvg(source: string): ParsedSvg {
+  const parsed = new DOMParser().parseFromString(source, "image/svg+xml");
+  // Browsers report an error as an element. Chrome puts it inside the tree
+  // it had built so far, which looks like a shorter but valid drawing.
+  if (parsed.getElementsByTagName("parsererror").length > 0) {
+    return { ok: false, reason: /<svg[\s/>]/.test(source) ? "malformed" : "not-svg" };
+  }
+  const root = parsed.documentElement;
+  if (root?.tagName !== "svg") return { ok: false, reason: "not-svg" };
+
+  // The parser knows the values, the scan knows the places, and both list
+  // elements in document order. An entity that expands to markup would put
+  // them out of step, and then no offset can be trusted.
+  const elements = [root, ...Array.from(root.querySelectorAll("*"))];
+  const spans = scan(source);
+  if (elements.length !== spans.length || elements.some((el, i) => el.tagName !== spans[i].name)) {
+    return { ok: false, reason: "malformed" };
+  }
+  const spanOf = new Map(elements.map((el, i) => [el, spans[i]]));
+
+  const read = (el: Element, key: string): SvgNode => {
+    const kind = KINDS.has(el.tagName) ? (el.tagName as SvgShapeKind) : "foreign";
+    const plain = kind === "text" && Array.from(el.childNodes).every((c) => c.nodeType === Node.TEXT_NODE);
+    return {
+      key,
+      kind,
+      attrs: attrsOf(el),
+      text: plain ? el.textContent ?? "" : null,
+      children: kind === "g" ? Array.from(el.children).map((c, i) => read(c, `${key}.${i}`)) : [],
+      element: el,
+      at: spanOf.get(el)!,
+    };
+  };
+  return {
+    ok: true,
+    doc: {
+      attrs: attrsOf(root),
+      nodes: Array.from(root.children).map((c, i) => read(c, String(i))),
+      at: spans[0],
+    },
+  };
 }
 
-export function parseSvg(raw: string): SvgDoc {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(raw, "image/svg+xml");
-  const el = doc.documentElement;
-  if (!el || el.tagName.toLowerCase() !== "svg") {
-    // Not an svg - return empty wrapper
-    return { attrs: { viewBox: "0 0 800 600", xmlns: "http://www.w3.org/2000/svg" }, nodes: [] };
-  }
-  const attrs: Record<string, string> = {};
-  for (const a of Array.from(el.attributes)) attrs[a.name] = a.value;
-  if (!attrs.viewBox) attrs.viewBox = "0 0 800 600";
-  if (!attrs.xmlns) attrs.xmlns = "http://www.w3.org/2000/svg";
-
-  const nodes: SvgNode[] = [];
-  for (const ch of Array.from(el.children)) {
-    nodes.push(parseEl(ch as Element));
-  }
-  return { attrs, nodes };
+function attrsOf(el: Element): Record<string, string> {
+  return Object.fromEntries(Array.from(el.attributes).map((a) => [a.name, a.value]));
 }
 
-function parseEl(el: Element): SvgNode {
-  const tag = el.tagName.toLowerCase();
-  const kindSet = new Set(["rect","circle","ellipse","line","path","text","g"]);
-  const kind: SvgNode["kind"] = kindSet.has(tag) ? (tag as SvgShapeKind) : "foreign";
-  const attrs: Record<string, string> = {};
-  for (const a of Array.from(el.attributes)) attrs[a.name] = a.value;
-  if (!attrs.id) attrs.id = genId(tag);
-  if (kind === "foreign") {
-    return { id: attrs.id, kind, attrs, raw: el.outerHTML };
+const TAG_NAME = /[^\s/>]+/y;
+const ATTRIBUTE = /\s*([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*')/y;
+
+/** The span of every element in document order. `source` is well formed:
+    the parser has already accepted it. */
+function scan(source: string): Span[] {
+  const spans: Span[] = [];
+  const open: Span[] = [];
+  const after = (mark: string, from: number) => source.indexOf(mark, from) + mark.length;
+  let i = source.indexOf("<");
+  while (i !== -1) {
+    if (source.startsWith("<!--", i)) i = after("-->", i + 4);
+    else if (source.startsWith("<![CDATA[", i)) i = after("]]>", i);
+    else if (source.startsWith("<?", i)) i = after("?>", i);
+    else if (source.startsWith("<!", i)) i = afterDoctype(source, i);
+    else if (source.startsWith("</", i)) {
+      const span = open.pop()!;
+      span.closeStart = i;
+      span.end = i = after(">", i);
+    } else {
+      const span = readStartTag(source, i);
+      spans.push(span);
+      if (!span.selfClosed) open.push(span);
+      i = span.openEnd;
+    }
+    i = source.indexOf("<", i);
   }
-  const children: SvgNode[] | undefined = kind === "g" || kind === "text"
-    ? Array.from(el.children).map(c => parseEl(c as Element))
-    : undefined;
-  // preserve textContent for <text>
-  if (kind === "text" && !children?.length && el.textContent) {
-    attrs["_text"] = el.textContent;
-  }
-  return { id: attrs.id, kind, attrs, children };
+  return spans;
 }
 
-export function serializeSvg(doc: SvgDoc): string {
-  const attrStr = Object.entries(doc.attrs).map(([k,v]) => `${k}="${esc(v)}"`).join(" ");
-  const inner = doc.nodes.map(serNode).join("\n  ");
-  return `<svg ${attrStr}>\n  ${inner}\n</svg>\n`;
+function readStartTag(source: string, start: number): Span {
+  TAG_NAME.lastIndex = start + 1;
+  const name = TAG_NAME.exec(source)![0];
+  let attrsEnd = TAG_NAME.lastIndex;
+  const attrs: Span["attrs"] = new Map();
+  ATTRIBUTE.lastIndex = attrsEnd;
+  for (let m = ATTRIBUTE.exec(source); m; m = ATTRIBUTE.exec(source)) {
+    attrsEnd = ATTRIBUTE.lastIndex;
+    attrs.set(m[1], { from: attrsEnd - m[2].length, to: attrsEnd });
+  }
+  const openEnd = source.indexOf(">", attrsEnd) + 1;
+  return {
+    name, start, attrsEnd, openEnd, closeStart: openEnd, end: openEnd,
+    selfClosed: source[openEnd - 2] === "/", attrs,
+  };
 }
 
-function serNode(n: SvgNode): string {
-  if (n.kind === "foreign" && n.raw) return n.raw;
-  const filtered = { ...n.attrs };
-  let textContent: string | null = null;
-  if (n.kind === "text" && filtered["_text"] !== undefined) {
-    textContent = filtered["_text"];
-    delete filtered["_text"];
+/** Past `<!DOCTYPE …>`, whose bracketed part may hold quotes, comments
+    and declarations of its own. */
+function afterDoctype(source: string, from: number): number {
+  let depth = 0;
+  for (let i = from; i < source.length; i++) {
+    const c = source[i];
+    if (source.startsWith("<!--", i)) i = source.indexOf("-->", i + 4) + 2;
+    else if (c === '"' || c === "'") i = source.indexOf(c, i + 1);
+    else if (c === "[") depth++;
+    else if (c === "]") depth--;
+    else if (c === ">" && depth === 0) return i + 1;
   }
-  const attrStr = Object.entries(filtered).map(([k,v]) => `${k}="${esc(v)}"`).join(" ");
-  if (n.kind === "g") {
-    const ch = (n.children ?? []).map(serNode).join("\n    ");
-    return `<g ${attrStr}>${ch ? "\n    " + ch + "\n  " : ""}</g>`;
-  }
-  if (n.kind === "text") {
-    const body = textContent != null ? escText(textContent) : (n.children ?? []).map(serNode).join("");
-    return `<text ${attrStr}>${body}</text>`;
-  }
-  // void-ish shapes self-close
-  return `<${n.kind} ${attrStr} />`;
+  return source.length;
 }
 
-function esc(s: string): string {
-  return s.replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
-}
-function escText(s: string): string {
-  return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+export function findNode(nodes: SvgNode[], key: string): SvgNode | null {
+  for (const n of nodes) {
+    if (n.key === key) return n;
+    if (key.startsWith(`${n.key}.`)) return findNode(n.children, key);
+  }
+  return null;
 }
 
-export function createNode(kind: SvgShapeKind, overrides: Record<string,string> = {}): SvgNode {
-  const id = genId(kind);
-  const base: Record<string,string> = { id, fill: "#6c5ce7", stroke: "#2d3436", "stroke-width": "2" };
-  switch (kind) {
-    case "rect": return { id, kind, attrs: { ...base, x: "100", y: "100", width: "160", height: "100", rx: "8", ...overrides } };
-    case "circle": return { id, kind, attrs: { ...base, cx: "200", cy: "200", r: "60", ...overrides } };
-    case "ellipse": return { id, kind, attrs: { ...base, cx: "200", cy: "200", rx: "80", ry: "50", ...overrides } };
-    case "line": return { id, kind, attrs: { id, stroke: "#2d3436", "stroke-width": "2", x1: "100", y1: "100", x2: "300", y2: "200", ...overrides } };
-    case "path": return { id, kind, attrs: { ...base, d: "M 100 180 C 150 80, 250 80, 300 180", fill: "none", ...overrides } };
-    case "text": return { id, kind, attrs: { id, x: "120", y: "200", fill: "#2d3436", "font-size": "24", "font-family": "Inter, sans-serif", _text: "Hello SVG", ...overrides } };
-    case "g": return { id, kind, attrs: { id, ...overrides }, children: [] };
-    default: return { id, kind, attrs: { id, ...overrides } };
+/** The nodes `key` is one of. */
+export function siblingsOf(doc: SvgDoc, key: string): SvgNode[] {
+  const dot = key.lastIndexOf(".");
+  return dot === -1 ? doc.nodes : findNode(doc.nodes, key.slice(0, dot))?.children ?? [];
+}
+
+/* ------------------------------------------------------------------
+   Writing. Each takes the text and returns the new text.
+   ------------------------------------------------------------------ */
+
+function splice(source: string, from: number, to: number, text: string): string {
+  return source.slice(0, from) + text + source.slice(to);
+}
+
+export function setAttrs(source: string, at: Span, patch: Record<string, string>): string {
+  let next = source;
+  const added = Object.entries(patch).filter(([name]) => !at.attrs.has(name));
+  next = splice(next, at.attrsEnd, at.attrsEnd, added.map(([k, v]) => ` ${k}="${escapeAttr(v)}"`).join(""));
+  // Back to front, so that earlier offsets still hold.
+  const changed = Object.entries(patch)
+    .flatMap(([name, value]) => { const v = at.attrs.get(name); return v ? [{ ...v, value }] : []; })
+    .sort((a, b) => b.from - a.from);
+  for (const { from, to, value } of changed) {
+    const quote = source[from];
+    next = splice(next, from, to, quote + escapeAttr(value, quote) + quote);
   }
+  return next;
+}
+
+export function setText(source: string, at: Span, text: string): string {
+  if (at.selfClosed) return splice(source, at.attrsEnd, at.end, `>${escapeText(text)}</${at.name}>`);
+  return splice(source, at.openEnd, at.closeStart, escapeText(text));
+}
+
+/** The line break and indent in front of an element that starts its line. */
+function lineLead(source: string, start: number): string {
+  let from = start;
+  while (source[from - 1] === " " || source[from - 1] === "\t") from--;
+  if (source[from - 1] !== "\n") return "";
+  from -= source[from - 2] === "\r" ? 2 : 1;
+  return source.slice(from, start);
+}
+
+/** `markup` after `at`, on a line of its own if `at` has one. */
+function insertAfter(source: string, at: Span, markup: string): string {
+  return splice(source, at.end, at.end, lineLead(source, at.start) + markup);
+}
+
+/** `markup` as the last, topmost element of the drawing. */
+export function appendShape(source: string, doc: SvgDoc, markup: string): string {
+  const last = doc.nodes[doc.nodes.length - 1];
+  if (last) return insertAfter(source, last.at, markup);
+  const nl = source.includes("\r\n") ? "\r\n" : "\n";
+  if (doc.at.selfClosed) {
+    return splice(source, doc.at.attrsEnd, doc.at.end, `>${nl}  ${markup}${nl}</${doc.at.name}>`);
+  }
+  return splice(source, doc.at.openEnd, doc.at.openEnd, `${nl}  ${markup}`);
+}
+
+/** The text without an element, nor the line it alone was on. */
+export function removeNode(source: string, at: Span): string {
+  const alone = /^[ \t]*(\r?\n|$)/.test(source.slice(at.end, at.end + 200));
+  return splice(source, at.start - (alone ? lineLead(source, at.start).length : 0), at.end, "");
+}
+
+/** Paint an element last among its siblings. */
+export function bringToFront(source: string, doc: SvgDoc, node: SvgNode): string {
+  const siblings = siblingsOf(doc, node.key);
+  const last = siblings[siblings.length - 1];
+  if (last === node) return source;
+  // The last sibling comes later in the text, so placing the copy first
+  // leaves the offsets of the original as they are.
+  const markup = source.slice(node.at.start, node.at.end);
+  return removeNode(insertAfter(source, last.at, markup), node.at);
+}
+
+const escapeText = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+function escapeAttr(s: string, quote = '"'): string {
+  const safe = s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  return quote === "'" ? safe.replace(/'/g, "&apos;") : safe.replace(/"/g, "&quot;");
+}
+
+/* ------------------------------------------------------------------
+   Moving
+   ------------------------------------------------------------------ */
+
+/** The attributes that place a shape, per axis. A path has none. */
+const PLACED_BY: Partial<Record<SvgNode["kind"], [string[], string[]]>> = {
+  rect: [["x"], ["y"]],
+  text: [["x"], ["y"]],
+  circle: [["cx"], ["cy"]],
+  ellipse: [["cx"], ["cy"]],
+  line: [["x1", "x2"], ["y1", "y2"]],
+};
+
+const NUMBER = String.raw`[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?`;
+const LENGTH = new RegExp(`^\\s*(${NUMBER})(px)?\\s*$`, "i");
+const LEADING_TRANSLATE = new RegExp(`^\\s*translate\\(\\s*(${NUMBER})(?:[\\s,]+(${NUMBER}))?\\s*\\)\\s*`, "i");
+
+const tidy = (n: number) => String(+n.toFixed(3));
+
+/** A coordinate in user units, or NaN for one in a unit or percentage
+    whose size depends on where it is drawn. */
+export function userUnits(value: string | undefined): number {
+  const m = LENGTH.exec(value?.trim() || "0");
+  return m ? +m[1] : NaN;
+}
+
+function shifted(value: string | undefined, by: number): string {
+  return tidy(userUnits(value) + by) + (LENGTH.exec(value ?? "")?.[2] ?? "");
+}
+
+/**
+ * The attributes that move `node` by (dx, dy) in its parent's space, or
+ * null when it stays put. Coordinates in user units are moved themselves.
+ * A path has none, other units would have to be guessed at, and a shape
+ * with a transform reads its coordinates along turned or scaled axes, so
+ * those are moved by a translation in front of the transform they have.
+ */
+export function moveBy(node: SvgNode, dx: number, dy: number): Record<string, string> | null {
+  if (node.kind === "g" || node.kind === "foreign" || (!dx && !dy)) return null;
+  const axes = PLACED_BY[node.kind];
+  const transform = node.attrs.transform?.trim() ?? "";
+  if (axes && !transform && axes.flat().every((a) => !Number.isNaN(userUnits(node.attrs[a])))) {
+    const move = (names: string[], by: number) =>
+      (by ? names.map((a) => [a, shifted(node.attrs[a], by)] as const) : []);
+    return Object.fromEntries([...move(axes[0], dx), ...move(axes[1], dy)]);
+  }
+  const lead = LEADING_TRANSLATE.exec(transform);
+  const rest = lead ? transform.slice(lead[0].length) : transform;
+  const to = `translate(${tidy(+(lead?.[1] ?? 0) + dx)} ${tidy(+(lead?.[2] ?? 0) + dy)})`;
+  return { transform: rest ? `${to} ${rest}` : to };
+}
+
+/* ------------------------------------------------------------------
+   New shapes
+   ------------------------------------------------------------------ */
+
+const PAINT = { fill: "#6c5ce7", stroke: "#2d3436", "stroke-width": "2" };
+
+const NEW_SHAPE: Record<SvgShapeKind, { attrs: Record<string, string>; text?: string }> = {
+  rect: { attrs: { ...PAINT, x: "100", y: "100", width: "160", height: "100", rx: "8" } },
+  circle: { attrs: { ...PAINT, cx: "200", cy: "200", r: "60" } },
+  ellipse: { attrs: { ...PAINT, cx: "200", cy: "200", rx: "80", ry: "50" } },
+  line: { attrs: { stroke: "#2d3436", "stroke-width": "2", x1: "100", y1: "100", x2: "300", y2: "200" } },
+  path: { attrs: { ...PAINT, d: "M 100 180 C 150 80, 250 80, 300 180", fill: "none" } },
+  text: {
+    attrs: { x: "120", y: "200", fill: "#2d3436", "font-size": "24", "font-family": "Inter, sans-serif" },
+    text: "Hello SVG",
+  },
+  g: { attrs: {} },
+};
+
+/** Markup for a new shape, with `overrides` such as where it goes. */
+export function shapeMarkup(kind: SvgShapeKind, overrides: Record<string, string> = {}): string {
+  const { attrs, text } = NEW_SHAPE[kind];
+  const id = `${kind}_${Math.random().toString(36).slice(2, 8)}`;
+  const written = Object.entries({ id, ...attrs, ...overrides })
+    .map(([k, v]) => ` ${k}="${escapeAttr(v)}"`).join("");
+  return text === undefined ? `<${kind}${written}/>` : `<${kind}${written}>${escapeText(text)}</${kind}>`;
 }

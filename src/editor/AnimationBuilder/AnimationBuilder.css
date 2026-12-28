@@ -78,6 +78,15 @@
 }
 .anim__check input { accent-color: var(--accent); }
 
+.anim--error {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--sp-3);
+  color: var(--text-muted);
+  font-size: var(--size-sm);
+}
+.anim--error p { margin: 0; max-width: 44ch; text-align: center; }
 .anim__notice {
   display: flex;
   align-items: center;

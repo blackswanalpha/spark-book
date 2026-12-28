@@ -13,21 +13,31 @@
      text store's raw-string history: layers cannot be expressed
      as a string diff.
    • The file only changes when the flattened result is written
-     back into `doc.raw` (debounced) and the user saves.
+     back into `doc.raw` (debounced) and the user saves. A save, an
+     unsaved-changes check and leaving the surface do not wait for
+     the debounce.
+   • `doc.raw` always holds the type its file name says. Edits to a
+     type the canvas cannot write stay in the layers (session.ts)
+     until they are saved under another name.
    ============================================================ */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDocs } from "@store/documents";
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
 import { imageMime, extname } from "@bridge/commands";
-import { base64ToObjectUrl, canvasToBase64, loadImage, formatBytes, base64ByteLength } from "@lib/binary";
+import { base64ToObjectUrl, loadImage, formatBytes, base64ByteLength } from "@lib/binary";
 import {
   BLEND_MODES, NEUTRAL_ADJUSTMENTS, HISTORY_LIMIT,
   compose, cloneLayer, createLayer, cropDoc, ctx2d, filterString, flipDoc,
   floodFill, isNeutral, layerFromImage, makeCanvas, mergeDown, parseColor,
   pickColor, resizeDoc, restoreSnapshot, rotateDoc, snapshot, bakeFilter,
-  type Adjustments, type BlendMode, type DocSnapshot, type ImageDoc, type Layer, type Rect,
+  type Adjustments, type BlendMode, type ImageDoc, type Layer, type Rect,
 } from "./model";
+import { FORMATS, canEncode, renamedFor, typeLabel, writableMime } from "./output";
+import {
+  commitEdits, flushEdits, markEdited, queueCommit, sessionFor, startSession, type ImageSession,
+} from "./session";
+import { takesText } from "../SvgEditor/undoKeys";
 import "./ImageEditor.css";
 import "../editor.css";
 
@@ -47,12 +57,6 @@ const TOOLS: Array<{ id: Tool; label: string; icon: string; key: string }> = [
   { id: "text",       label: "Text",        icon: "tool-text",       key: "T" },
   { id: "eyedropper", label: "Eyedropper",  icon: "tool-eyedropper", key: "I" },
   { id: "crop",       label: "Crop",        icon: "tool-crop",       key: "C" },
-];
-
-const FORMATS = [
-  { mime: "image/png",  label: "PNG",  lossy: false },
-  { mime: "image/jpeg", label: "JPEG", lossy: true },
-  { mime: "image/webp", label: "WebP", lossy: true },
 ];
 
 const FONTS = [
@@ -86,7 +90,6 @@ interface Stroke {
 
 export function ImageEditor({ docId }: { docId: string }) {
   const doc = useDocs((s) => s.docs[docId]);
-  const setRaw = useDocs((s) => s.setRaw);
   const setMode = useDocs((s) => s.setMode);
 
   /* ---------- Document ---------- */
@@ -125,8 +128,13 @@ export function ImageEditor({ docId }: { docId: string }) {
   const [adjust, setAdjust] = useState<Adjustments>(NEUTRAL_ADJUSTMENTS);
 
   /* ---------- Output ---------- */
-  const sourceMime = useMemo(() => imageMime(doc?.path ?? doc?.name ?? ""), [doc?.path, doc?.name]);
-  const [format, setFormat] = useState(sourceMime === "image/svg+xml" ? "image/png" : sourceMime);
+  const fileName = doc?.path ?? doc?.name ?? "";
+  /** The type this document is saved as, or null when it cannot be. */
+  const fileMime = useMemo(() => writableMime(fileName), [fileName]);
+  /** The type picked in the bar. Only a Save As can act on another one. */
+  const [format, setFormat] = useState(fileMime ?? "image/png");
+  useEffect(() => { setFormat(fileMime ?? "image/png"); }, [fileName, fileMime]);
+  const formats = useMemo(() => FORMATS.filter((f) => canEncode(f.mime)), []);
   const [quality, setQuality] = useState(92);
 
   /* ---------- Resize dialog state ---------- */
@@ -136,8 +144,7 @@ export function ImageEditor({ docId }: { docId: string }) {
   const [showResize, setShowResize] = useState(false);
 
   /* ---------- History ---------- */
-  const pastRef = useRef<DocSnapshot[]>([]);
-  const futureRef = useRef<DocSnapshot[]>([]);
+  const sessionRef = useRef<ImageSession | null>(null);
   const [historyDepth, setHistoryDepth] = useState({ past: 0, future: 0 });
 
   /* ---------- Refs ---------- */
@@ -146,7 +153,6 @@ export function ImageEditor({ docId }: { docId: string }) {
   const scratchRef = useRef<HTMLCanvasElement | null>(null);
   const stageWrapRef = useRef<HTMLDivElement>(null);
   const strokeRef = useRef<Stroke | null>(null);
-  const syncTimer = useRef<number | null>(null);
   const imageRef = useRef<ImageDoc | null>(null);
   imageRef.current = image;
 
@@ -158,15 +164,39 @@ export function ImageEditor({ docId }: { docId: string }) {
     [image, activeId, rev],
   );
 
+  /* Hand the layers to the document (session.ts). */
+  const scheduleSync = useCallback(() => queueCommit(docId), [docId]);
+  useEffect(() => () => flushEdits(docId), [docId]);
+
   /* ==============================================================
      Load
      ============================================================== */
+  /* Before the load below, which may replace the session. */
   useEffect(() => {
-    let cancelled = false;
-    let url: string | null = null;
+    if (sessionRef.current && image) Object.assign(sessionRef.current, { image, activeId, selection });
+  }, [image, activeId, selection]);
+
+  const raw = doc?.raw;
+  const dirty = doc?.dirty;
+  useEffect(() => {
+    const now = useDocs.getState().docs[docId]?.raw;
+    if (now === undefined) return;
+    const show = (session: ImageSession) => {
+      sessionRef.current = session;
+      imageRef.current = session.image;
+      setImage(session.image);
+      setActiveId(session.activeId);
+      setSelection(session.selection);
+      setQuality(session.quality);
+      setHistoryDepth({ past: session.past.length, future: session.future.length });
+    };
+    const kept = sessionFor(docId, now);
+    if (kept) {
+      if (kept !== sessionRef.current || kept.image !== imageRef.current) show(kept);
+      return;
+    }
     setLoadError(null);
-    const raw = useDocs.getState().docs[docId]?.raw ?? "";
-    if (!raw) {
+    if (!now) {
       // A brand-new image buffer: start on a blank 1280×800 canvas.
       const blank: ImageDoc = { width: 1280, height: 800, layers: [] };
       const bg = createLayer(blank.width, blank.height, "Background");
@@ -174,29 +204,22 @@ export function ImageEditor({ docId }: { docId: string }) {
       c.fillStyle = "#ffffff";
       c.fillRect(0, 0, blank.width, blank.height);
       blank.layers.push(bg);
-      setImage(blank);
-      setActiveId(bg.id);
-      imageRef.current = blank;
+      show(startSession(docId, blank, now, fileName));
       // A blank buffer has no bytes yet. Encode it now, or an immediate
       // Ctrl+S before the first brush stroke would write a zero-byte file.
-      syncNow();
+      commitEdits(docId);
       return;
     }
+    let cancelled = false;
+    let url: string | null = null;
     (async () => {
       try {
-        url = base64ToObjectUrl(raw, sourceMime);
+        url = base64ToObjectUrl(now, imageMime(fileName));
         const img = await loadImage(url);
         if (cancelled) return;
         const w = img.naturalWidth || 1;
         const h = img.naturalHeight || 1;
-        const bg = layerFromImage(img, w, h, "Background");
-        setImage({ width: w, height: h, layers: [bg] });
-        setActiveId(bg.id);
-        setResizeW(w);
-        setResizeH(h);
-        pastRef.current = [];
-        futureRef.current = [];
-        setHistoryDepth({ past: 0, future: 0 });
+        show(startSession(docId, { width: w, height: h, layers: [layerFromImage(img, w, h, "Background")] }, now, fileName));
       } catch {
         if (!cancelled) setLoadError("These bytes could not be decoded as an image.");
       } finally {
@@ -204,9 +227,11 @@ export function ImageEditor({ docId }: { docId: string }) {
       }
     })();
     return () => { cancelled = true; if (url) URL.revokeObjectURL(url); };
-    // Re-run only on document switch: this surface owns `raw` afterwards.
+    // `raw` changes with every commit too, which `sessionFor` tells apart.
+    // A revert of edits that `raw` never held only shows in `dirty`.
+    // The name only labels the bytes; a rename is no reason to read them again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docId]);
+  }, [docId, raw, dirty]);
 
   /* Keep the resize fields in step with the canvas. Only the dimensions
      matter here; depending on `image` itself would re-run on every stroke. */
@@ -221,47 +246,48 @@ export function ImageEditor({ docId }: { docId: string }) {
      History
      ============================================================== */
   const pushHistory = useCallback(() => {
-    const cur = imageRef.current;
-    if (!cur) return;
-    pastRef.current = [...pastRef.current, snapshot(cur, activeId)].slice(-HISTORY_LIMIT);
-    futureRef.current = [];
-    setHistoryDepth({ past: pastRef.current.length, future: 0 });
+    const session = sessionRef.current;
+    if (!session) return;
+    session.past = [...session.past, snapshot(session.image, activeId)].slice(-HISTORY_LIMIT);
+    session.future = [];
+    setHistoryDepth({ past: session.past.length, future: 0 });
   }, [activeId]);
 
-  const undo = useCallback(async () => {
-    const cur = imageRef.current;
-    const prev = pastRef.current.at(-1);
-    if (!cur || !prev) return;
-    futureRef.current = [...futureRef.current, snapshot(cur, activeId)].slice(-HISTORY_LIMIT);
-    pastRef.current = pastRef.current.slice(0, -1);
-    const restored = await restoreSnapshot(prev);
-    setImage(restored);
-    setActiveId(prev.activeId ?? restored.layers.at(-1)?.id ?? null);
-    setHistoryDepth({ past: pastRef.current.length, future: futureRef.current.length });
-    bump();
-  }, [activeId, bump]);
-
-  const redo = useCallback(async () => {
-    const cur = imageRef.current;
-    const next = futureRef.current.at(-1);
-    if (!cur || !next) return;
-    pastRef.current = [...pastRef.current, snapshot(cur, activeId)].slice(-HISTORY_LIMIT);
-    futureRef.current = futureRef.current.slice(0, -1);
-    const restored = await restoreSnapshot(next);
-    setImage(restored);
-    setActiveId(next.activeId ?? restored.layers.at(-1)?.id ?? null);
-    setHistoryDepth({ past: pastRef.current.length, future: futureRef.current.length });
-    bump();
-  }, [activeId, bump]);
+  /* Snapshots decode asynchronously. Steps wait for each other, or a second
+     Ctrl+Z would record the picture the first one is about to replace. */
+  const stepsRef = useRef<Promise<void>>(Promise.resolve());
+  const step = useCallback((from: "past" | "future", to: "past" | "future") => {
+    stepsRef.current = stepsRef.current.then(async () => {
+      const session = sessionRef.current;
+      const target = session?.[from].at(-1);
+      if (!session || !target) return;
+      const here = snapshot(session.image, session.activeId);
+      const restored = await restoreSnapshot(target);
+      // Other bytes, or a new stroke, came in meanwhile.
+      if (session !== sessionRef.current || session[from].at(-1) !== target) return;
+      session[from] = session[from].slice(0, -1);
+      session[to] = [...session[to], here].slice(-HISTORY_LIMIT);
+      session.image = restored;
+      session.activeId = target.activeId ?? restored.layers.at(-1)?.id ?? null;
+      imageRef.current = restored;
+      setImage(restored);
+      setActiveId(session.activeId);
+      setHistoryDepth({ past: session.past.length, future: session.future.length });
+      bump();
+      scheduleSync();
+    });
+  }, [bump, scheduleSync]);
+  const undo = useCallback(() => step("past", "future"), [step]);
+  const redo = useCallback(() => step("future", "past"), [step]);
 
   /* The menu and palette route Undo/Redo here rather than to the text
      store, whose raw-string history cannot express a layer stack. */
   useEffect(() => {
     const onUndo = (e: Event) => {
-      if ((e as CustomEvent<{ docId?: string }>).detail?.docId === docId) void undo();
+      if ((e as CustomEvent<{ docId?: string }>).detail?.docId === docId) undo();
     };
     const onRedo = (e: Event) => {
-      if ((e as CustomEvent<{ docId?: string }>).detail?.docId === docId) void redo();
+      if ((e as CustomEvent<{ docId?: string }>).detail?.docId === docId) redo();
     };
     window.addEventListener("spark:surface:undo", onUndo);
     window.addEventListener("spark:surface:redo", onRedo);
@@ -270,50 +296,6 @@ export function ImageEditor({ docId }: { docId: string }) {
       window.removeEventListener("spark:surface:redo", onRedo);
     };
   }, [docId, undo, redo]);
-
-  /* ==============================================================
-     Write the flattened result back into the document
-     ============================================================== */
-  const flattenForExport = useCallback((src: ImageDoc): HTMLCanvasElement => {
-    const out = makeCanvas(src.width, src.height);
-    // JPEG has no alpha: without a matte, transparency renders black.
-    if (format === "image/jpeg") {
-      const c = ctx2d(out);
-      c.fillStyle = "#ffffff";
-      c.fillRect(0, 0, src.width, src.height);
-    }
-    compose(src, out);
-    return out;
-  }, [format]);
-
-  const syncNow = useCallback(() => {
-    const cur = imageRef.current;
-    if (!cur) return;
-    try {
-      const flat = flattenForExport(cur);
-      setRaw(docId, canvasToBase64(flat, format, quality / 100));
-    } catch {
-      /* Encoding can fail on a document larger than the canvas limit;
-         the in-memory layers are still intact, so keep editing. */
-    }
-  }, [docId, format, quality, flattenForExport, setRaw]);
-
-  const scheduleSync = useCallback(() => {
-    if (syncTimer.current != null) window.clearTimeout(syncTimer.current);
-    syncTimer.current = window.setTimeout(() => {
-      syncTimer.current = null;
-      syncNow();
-    }, 450);
-  }, [syncNow]);
-
-  useEffect(() => () => { if (syncTimer.current != null) window.clearTimeout(syncTimer.current); }, []);
-
-  /* Format or quality changed — re-encode so what is on disk matches
-     what the export bar says. */
-  useEffect(() => {
-    if (!imageRef.current) return;
-    scheduleSync();
-  }, [format, quality, scheduleSync]);
 
   /* ==============================================================
      Rendering
@@ -531,12 +513,13 @@ export function ImageEditor({ docId }: { docId: string }) {
       c.arc(p.x, p.y, brushSize / 2, 0, Math.PI * 2);
       c.fill();
       c.restore();
+      markEdited(docId);
     }
     bump();
   }, [
     image, activeId, tool, toDoc, color, altColor, brushSize, tolerance, selection,
     textValue, fontSize, fontFamily, fontBold, fontItalic,
-    pushHistory, clipToSelection, ensureScratch, bump, scheduleSync,
+    pushHistory, clipToSelection, ensureScratch, bump, scheduleSync, docId,
   ]);
 
   const onPointerMove = useCallback((e: React.PointerEvent) => {
@@ -549,6 +532,7 @@ export function ImageEditor({ docId }: { docId: string }) {
     if (s.tool === "select") { setSelection({ x: s.start.x, y: s.start.y, w: p.x - s.start.x, h: p.y - s.start.y }); return; }
     if (s.tool === "crop")   { setCropRect({ x: s.start.x, y: s.start.y, w: p.x - s.start.x, h: p.y - s.start.y }); return; }
     if (!layer) return;
+    markEdited(docId);
 
     if (s.tool === "move" && s.origin) {
       const c = ctx2d(layer.canvas);
@@ -610,7 +594,7 @@ export function ImageEditor({ docId }: { docId: string }) {
       s.last = p;
       bump();
     }
-  }, [image, activeId, toDoc, color, altColor, brushSize, strokeWidth, shapeFilled, clipToSelection, bump]);
+  }, [image, activeId, toDoc, color, altColor, brushSize, strokeWidth, shapeFilled, clipToSelection, bump, docId]);
 
   const onPointerUp = useCallback(() => {
     const s = strokeRef.current;
@@ -779,13 +763,14 @@ export function ImageEditor({ docId }: { docId: string }) {
      Keyboard
      ============================================================== */
   const onKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (takesText(e.target)) return;
     const mod = e.ctrlKey || e.metaKey;
     if (mod && (e.key === "z" || e.key === "Z")) {
       e.preventDefault();
-      void (e.shiftKey ? redo() : undo());
+      if (e.shiftKey) redo(); else undo();
       return;
     }
-    if (mod && (e.key === "y" || e.key === "Y")) { e.preventDefault(); void redo(); return; }
+    if (mod && (e.key === "y" || e.key === "Y")) { e.preventDefault(); redo(); return; }
     if (mod && (e.key === "d" || e.key === "D")) { e.preventDefault(); setSelection(null); return; }
     if (mod) return;
     if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); clearSelection(); return; }
@@ -822,6 +807,8 @@ export function ImageEditor({ docId }: { docId: string }) {
 
   const bytes = base64ByteLength(doc.raw);
   const fmt = FORMATS.find((f) => f.mime === format) ?? FORMATS[0];
+  const shortName = doc.name;
+  const copyName = renamedFor(fileName, format);
 
   return (
     <div className="imged" tabIndex={0} onKeyDown={onKeyDown}>
@@ -829,9 +816,9 @@ export function ImageEditor({ docId }: { docId: string }) {
       <div className="imged__topbar">
         <div className="imged__group">
           <Button size="sm" variant="ghost" icon="undo" aria-label="Undo"
-            title="Undo (Ctrl+Z)" disabled={historyDepth.past === 0} onClick={() => void undo()} />
+            title="Undo (Ctrl+Z)" disabled={historyDepth.past === 0} onClick={undo} />
           <Button size="sm" variant="ghost" icon="redo" aria-label="Redo"
-            title="Redo (Ctrl+Shift+Z)" disabled={historyDepth.future === 0} onClick={() => void redo()} />
+            title="Redo (Ctrl+Shift+Z)" disabled={historyDepth.future === 0} onClick={redo} />
         </div>
 
         <div className="imged__sep" aria-hidden />
@@ -868,14 +855,20 @@ export function ImageEditor({ docId }: { docId: string }) {
           <label className="imged__field">
             <span>Format</span>
             <select value={format} onChange={(e) => setFormat(e.target.value)}>
-              {FORMATS.map((f) => <option key={f.mime} value={f.mime}>{f.label}</option>)}
+              {formats.map((f) => <option key={f.mime} value={f.mime}>{f.label}</option>)}
             </select>
           </label>
           {fmt.lossy && (
             <label className="imged__field">
               <span>Quality</span>
               <input type="range" min={10} max={100} value={quality}
-                onChange={(e) => setQuality(+e.target.value)} />
+                onChange={(e) => {
+                  const next = +e.target.value;
+                  setQuality(next);
+                  if (sessionRef.current) sessionRef.current.quality = next;
+                  // Re-encode so the file matches the bar.
+                  if (format === fileMime) scheduleSync();
+                }} />
               <b>{quality}</b>
             </label>
           )}
@@ -883,6 +876,20 @@ export function ImageEditor({ docId }: { docId: string }) {
             title="Back to the read-only viewer" onClick={() => setMode(docId, "image")}>View</Button>
         </div>
       </div>
+
+      {format !== fileMime && (
+        <div className="imged__notice" role="status">
+          <Icon name="alert" size={14} />
+          <span>
+            {fileMime
+              ? `${shortName} is a ${typeLabel(fileName)} file and stays one when you save. Save a copy to get a ${fmt.label}.`
+              : `This editor cannot write ${typeLabel(fileName)} files, so edits are not saved to ${shortName}. Save them under a new name to keep them.`}
+          </span>
+          <Button size="sm" variant="secondary" onClick={() => window.dispatchEvent(
+            new CustomEvent("spark:saveas:open", { detail: { docId, suggestedName: copyName } }),
+          )}>Save as {copyName}…</Button>
+        </div>
+      )}
 
       {showResize && image && (
         <div className="imged__resizebar">
@@ -1155,7 +1162,7 @@ export function ImageEditor({ docId }: { docId: string }) {
         <span className="imged__dot" aria-hidden>·</span>
         <span>{image?.layers.length ?? 0} layer{(image?.layers.length ?? 0) === 1 ? "" : "s"}</span>
         <span className="imged__dot" aria-hidden>·</span>
-        <span>{fmt.label} {formatBytes(bytes)}</span>
+        <span>{typeLabel(fileName)} {formatBytes(bytes)}</span>
         {selection && (
           <>
             <span className="imged__dot" aria-hidden>·</span>

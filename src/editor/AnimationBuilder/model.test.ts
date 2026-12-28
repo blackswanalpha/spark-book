@@ -179,10 +179,13 @@ describe("parseScene / serializeScene", () => {
     expect(parseScene(serializeScene(scene))).toEqual(scene);
   });
 
-  it("falls back to a starter scene on empty or broken input", () => {
-    expect(parseScene("").layers.length).toBeGreaterThan(0);
-    expect(parseScene("{not json").layers.length).toBeGreaterThan(0);
-    expect(parseScene("[]").layers).toHaveLength(0);
+  it("starts an empty file from the starter scene", () => {
+    expect(parseScene("")?.layers.length).toBeGreaterThan(0);
+    expect(parseScene(" \n")?.layers.length).toBeGreaterThan(0);
+  });
+
+  it("gives no scene for text that does not hold one", () => {
+    for (const raw of ["{not json", "[]", "42", "null", "\"text\""]) expect(parseScene(raw)).toBeNull();
   });
 
   it("repairs out-of-range and missing fields", () => {
@@ -191,7 +194,7 @@ describe("parseScene / serializeScene", () => {
       duration: 5,
       fps: 9999,
       layers: [{ kind: "nope", base: { opacity: 7 }, tracks: { x: "not an array" } }],
-    }));
+    }))!;
     expect(parsed.width).toBeGreaterThan(0);
     expect(parsed.duration).toBeGreaterThanOrEqual(100);
     expect(parsed.fps).toBeLessThanOrEqual(120);
@@ -203,7 +206,7 @@ describe("parseScene / serializeScene", () => {
   it("drops keyframes with no usable time", () => {
     const parsed = parseScene(JSON.stringify({
       layers: [{ tracks: { x: [{ t: "soon", value: 1 }] } }],
-    }));
+    }))!;
     expect(parsed.layers[0].tracks.x).toBeUndefined();
   });
 });

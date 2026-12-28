@@ -21,3 +21,6 @@
 .pp__title { white-space: pre; font-variant-ligatures: none; }
 .pp__hl { background: none; color: var(--accent); font-weight: 600; }
 .pp__status { margin-left: auto; font-variant-numeric: tabular-nums; }
+/* Where a hit is matters more than the end of a long line. */
+.pp .omni__title { flex: 1 1 0; }
+.pp .omni__detail { flex: 0 0 auto; max-width: 45%; }

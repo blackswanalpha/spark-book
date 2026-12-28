@@ -233,6 +233,11 @@
   caret-color: CanvasText;
   z-index: 1;
 }
+/* pdf.js lays the spans out unrotated and leaves turning the whole layer
+   to these rules. */
+.pdfv .textLayer[data-main-rotation="90"]  { transform: rotate(90deg) translateY(-100%); }
+.pdfv .textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.pdfv .textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
 .pdfv .textLayer :is(span, br) {
   color: transparent;
   position: absolute;

@@ -35,6 +35,17 @@
 .imged__optionbar { background: var(--surface-1); min-height: 34px; }
 .imged__resizebar { background: var(--accent-soft); }
 
+.imged__notice {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 4px var(--sp-3);
+  background: var(--accent-soft);
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--size-xs);
+}
+.imged__notice > span { flex: 1; min-width: 0; }
 .imged__group { display: flex; align-items: center; gap: 2px; }
 .imged__sep {
   width: 1px;

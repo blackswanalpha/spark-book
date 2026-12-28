@@ -343,13 +343,15 @@ export function layerKeyTimes(layer: AnimLayer): number[] {
 const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
 const str = (v: unknown, d: string) => (typeof v === "string" ? v : d);
 
-/** Parse a `.sparkanim` document, repairing anything malformed rather
-    than throwing — a half-edited file should still open. */
-export function parseScene(raw: string): AnimScene {
+/** Parse a `.sparkanim` document, repairing missing or out-of-range fields
+    so a half-edited file still opens. An empty file is a new scene. Text
+    that holds no scene at all gives null: standing in the starter scene
+    would let the next edit replace the file with it. */
+export function parseScene(raw: string): AnimScene | null {
   if (!raw.trim()) return emptyScene();
   let data: any;
-  try { data = JSON.parse(raw); } catch { return emptyScene(); }
-  if (!data || typeof data !== "object") return emptyScene();
+  try { data = JSON.parse(raw); } catch { return null; }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
 
   const scene: AnimScene = {
     version: 1,

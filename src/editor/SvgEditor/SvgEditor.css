@@ -8,6 +8,7 @@
   min-height: 0;
   height: 100%;
   background: var(--surface-1);
+  outline: none;
 }
 .svg-editor__toolbar {
   display: flex;
@@ -18,6 +19,16 @@
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
+.svg-editor__notice {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  justify-items: center;
+  gap: var(--sp-3);
+  color: var(--text-muted);
+  font-size: var(--size-sm);
+}
+.svg-editor__notice p { margin: 0; max-width: 44ch; text-align: center; }
 .svg-editor__body {
   display: grid;
   grid-template-columns: 200px 1fr 260px;

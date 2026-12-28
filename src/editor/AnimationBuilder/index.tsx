@@ -3,9 +3,11 @@
    Keyframe animation builder over a `.sparkanim` JSON scene.
 
    Shape of the thing:
-   • The file is the scene. Every edit re-serializes to `doc.raw`,
-     so undo/redo, dirty state and save come from the document
-     store for free — no private history stack.
+   • The file is the scene. What is shown is parsed from `doc.raw`
+     and every edit re-serializes to it, so undo/redo, dirty state
+     and save come from the document store for free.
+   • A drag previews on top of the file and is written once, on
+     release, so it is one step to undo.
    • The stage is SVG sampled at the playhead. Dragging a layer
      writes a keyframe when that property is animated and the base
      value when it is not, which is what "auto-key" means here.
@@ -24,6 +26,7 @@ import {
   setKeyframe, snapToFrame,
   type AnimLayer, type AnimProp, type AnimScene, type Easing, type LayerKind,
 } from "./model";
+import { useUndoKeys } from "../SvgEditor/undoKeys";
 import "./AnimationBuilder.css";
 import "../editor.css";
 
@@ -42,12 +45,32 @@ interface Drag {
   base: { x: number; y: number; width: number; height: number };
 }
 
-export function AnimationBuilder({ docId }: { docId: string }) {
-  const doc = useDocs((s) => s.docs[docId]);
-  const setRaw = useDocs((s) => s.setRaw);
-  const raw = doc?.raw ?? "";
+/** A change to the scene that is still being dragged. */
+type Gesture = (scene: AnimScene) => AnimScene;
 
-  const [scene, setScene] = useState<AnimScene>(() => parseScene(raw));
+export function AnimationBuilder({ docId }: { docId: string }) {
+  const raw = useDocs((s) => s.docs[docId]?.raw);
+  const file = useMemo(() => (raw === undefined ? null : parseScene(raw)), [raw]);
+  if (raw === undefined) return null;
+  return file ? <Builder docId={docId} file={file} /> : <Unreadable docId={docId} />;
+}
+
+function Unreadable({ docId }: { docId: string }) {
+  return (
+    <div className="anim anim--error" role="alert">
+      <Icon name="alert" size={24} />
+      <p>This file is not a readable animation, so there is nothing to show here. It has not been changed.</p>
+      <Button size="sm" onClick={() => useDocs.getState().setMode(docId, "code")}>Open as code</Button>
+    </div>
+  );
+}
+
+function Builder({ docId, file }: { docId: string; file: AnimScene }) {
+  const docName = useDocs((s) => s.docs[docId]?.name);
+  const setRaw = useDocs((s) => s.setRaw);
+
+  const [gesture, setGesture] = useState<Gesture | null>(null);
+  const scene = useMemo(() => (gesture ? gesture(file) : file), [file, gesture]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -58,16 +81,20 @@ export function AnimationBuilder({ docId }: { docId: string }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const stageWrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const rulerRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<Drag | null>(null);
-  const kfDragRef = useRef<{ layerId: string; prop: AnimProp; from: number } | null>(null);
-  const committingRef = useRef(false);
+  const kfDragRef = useRef<{ layerId: string; prop: AnimProp; from: number; at: number } | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastTickRef = useRef(0);
-  const sceneRef = useRef(scene);
-  sceneRef.current = scene;
+  /** The scene in the file, kept current between renders so that two
+      edits in one event build on each other. */
+  const sceneRef = useRef(file);
+  sceneRef.current = file;
+
+  useUndoKeys(rootRef, docId);
 
   const selected = useMemo(
     () => scene.layers.find((l) => l.id === selectedId) ?? null,
@@ -78,42 +105,38 @@ export function AnimationBuilder({ docId }: { docId: string }) {
      Scene ⇄ document
      ============================================================== */
   useEffect(() => {
-    // Fresh document: re-read from raw and reset the playhead.
-    const parsed = parseScene(useDocs.getState().docs[docId]?.raw ?? "");
-    setScene(parsed);
-    setSelectedId(parsed.layers[0]?.id ?? null);
+    setSelectedId(sceneRef.current.layers[0]?.id ?? null);
     setTime(0);
     setPlaying(false);
   }, [docId]);
 
-  /* Raw changed underneath us — a store undo/redo, or an external
-     reload. Re-parse, unless we are the ones who just wrote it. */
+  /* An undo, or an edit made elsewhere, can take the selected layer away. */
   useEffect(() => {
-    if (committingRef.current) return;
-    const serialized = serializeScene(sceneRef.current);
-    if (raw && raw !== serialized) {
-      const parsed = parseScene(raw);
-      setScene(parsed);
-      if (!parsed.layers.some((l) => l.id === selectedId)) {
-        setSelectedId(parsed.layers[0]?.id ?? null);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [raw]);
+    setSelectedId((id) => (
+      id && !file.layers.some((l) => l.id === id) ? file.layers[0]?.id ?? null : id
+    ));
+  }, [file]);
 
   /** Commit a scene edit to the document. */
   const commit = useCallback((next: AnimScene) => {
-    setScene(next);
-    committingRef.current = true;
+    sceneRef.current = next;
     setRaw(docId, serializeScene(next));
-    requestAnimationFrame(() => { committingRef.current = false; });
   }, [docId, setRaw]);
 
+  const gestureRef = useRef<Gesture | null>(null);
+  const previewGesture = useCallback((next: Gesture) => {
+    gestureRef.current = next;
+    setGesture(() => next);
+  }, []);
+  const endGesture = useCallback((keep: boolean) => {
+    const done = gestureRef.current;
+    gestureRef.current = null;
+    setGesture(null);
+    if (done && keep) commit(done(sceneRef.current));
+  }, [commit]);
+
   const patchLayer = useCallback((id: string, fn: (l: AnimLayer) => AnimLayer) => {
-    commit({
-      ...sceneRef.current,
-      layers: sceneRef.current.layers.map((l) => (l.id === id ? fn(l) : l)),
-    });
+    commit(withLayer(sceneRef.current, id, fn));
   }, [commit]);
 
   /* ==============================================================
@@ -163,17 +186,23 @@ export function AnimationBuilder({ docId }: { docId: string }) {
   /* ==============================================================
      Property editing
      ============================================================== */
-  /** Write `value` for `prop`: as a keyframe when the property is
-      already animated or auto-key is on, otherwise as the base value. */
-  const applyProp = useCallback((
-    layerId: string, prop: AnimProp, value: number | string, key = autoKey,
-  ) => {
-    patchLayer(layerId, (l) => {
+  /** `layer` with `values` set at the playhead: as a keyframe when the
+      property is already animated or auto-key is on, otherwise as the
+      base value. */
+  const setProps = useCallback((
+    layer: AnimLayer, values: Partial<Record<AnimProp, number | string>>,
+  ): AnimLayer => {
+    const at = snapToFrame(time, file.fps);
+    return (Object.entries(values) as Array<[AnimProp, number | string]>).reduce((l, [prop, value]) => {
       const animated = (l.tracks[prop]?.length ?? 0) > 0;
-      if (animated || key) return setKeyframe(l, prop, snapToFrame(time, sceneRef.current.fps), value);
+      if (animated || autoKey) return setKeyframe(l, prop, at, value);
       return { ...l, base: { ...l.base, [prop]: value } };
-    });
-  }, [patchLayer, autoKey, time]);
+    }, layer);
+  }, [autoKey, time, file.fps]);
+
+  const applyProp = useCallback((layerId: string, prop: AnimProp, value: number | string) => {
+    patchLayer(layerId, (l) => setProps(l, { [prop]: value }));
+  }, [patchLayer, setProps]);
 
   const toggleKeyAt = useCallback((layerId: string, prop: AnimProp) => {
     const t = snapToFrame(time, sceneRef.current.fps);
@@ -207,24 +236,30 @@ export function AnimationBuilder({ docId }: { docId: string }) {
     if (!d || !selectedId) return;
     const dx = (e.clientX - d.startX) / stageScale;
     const dy = (e.clientY - d.startY) / stageScale;
+    // A press reports a move of nothing; with auto-key on, acting on it
+    // would add keyframes to a layer that was only clicked.
+    if (!dx && !dy && !gestureRef.current) return;
 
+    const values: Partial<Record<AnimProp, number>> = {};
     if (d.kind === "move") {
-      applyProp(selectedId, "x", Math.round(d.base.x + dx));
-      applyProp(selectedId, "y", Math.round(d.base.y + dy));
-      return;
+      values.x = Math.round(d.base.x + dx);
+      values.y = Math.round(d.base.y + dy);
+    } else {
+      // Corner resize: the two anchored edges stay put.
+      const west = d.kind === "nw" || d.kind === "sw";
+      const north = d.kind === "nw" || d.kind === "ne";
+      values.width = Math.max(4, Math.round(west ? d.base.width - dx : d.base.width + dx));
+      values.height = Math.max(4, Math.round(north ? d.base.height - dy : d.base.height + dy));
+      if (west) values.x = Math.round(d.base.x + d.base.width - values.width);
+      if (north) values.y = Math.round(d.base.y + d.base.height - values.height);
     }
-    // Corner resize: the two anchored edges stay put.
-    const west = d.kind === "nw" || d.kind === "sw";
-    const north = d.kind === "nw" || d.kind === "ne";
-    const w = Math.max(4, Math.round(west ? d.base.width - dx : d.base.width + dx));
-    const h = Math.max(4, Math.round(north ? d.base.height - dy : d.base.height + dy));
-    applyProp(selectedId, "width", w);
-    applyProp(selectedId, "height", h);
-    if (west) applyProp(selectedId, "x", Math.round(d.base.x + d.base.width - w));
-    if (north) applyProp(selectedId, "y", Math.round(d.base.y + d.base.height - h));
-  }, [selectedId, stageScale, applyProp]);
+    previewGesture((sc) => withLayer(sc, selectedId, (l) => setProps(l, values)));
+  }, [selectedId, stageScale, setProps, previewGesture]);
 
-  const endDrag = useCallback(() => { dragRef.current = null; }, []);
+  const endDrag = useCallback((keep: boolean) => {
+    dragRef.current = null;
+    endGesture(keep);
+  }, [endGesture]);
 
   /* ==============================================================
      Timeline interaction
@@ -253,7 +288,7 @@ export function AnimationBuilder({ docId }: { docId: string }) {
   ) => {
     e.stopPropagation();
     (e.target as Element).setPointerCapture?.(e.pointerId);
-    kfDragRef.current = { layerId, prop, from: t };
+    kfDragRef.current = { layerId, prop, from: t, at: t };
     setTime(t);
   }, []);
 
@@ -264,13 +299,18 @@ export function AnimationBuilder({ docId }: { docId: string }) {
     const r = el.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
     const to = snapToFrame(ratio * sceneRef.current.duration, sceneRef.current.fps);
-    if (Math.abs(to - k.from) < 1) return;
-    patchLayer(k.layerId, (l) => moveKeyframe(l, k.prop, k.from, to));
-    kfDragRef.current = { ...k, from: to };
+    if (Math.abs(to - k.at) < 1) return;
+    // Always from where the key started, so passing over a neighbour on the
+    // way does not pick that key up too.
+    previewGesture((sc) => withLayer(sc, k.layerId, (l) => moveKeyframe(l, k.prop, k.from, to)));
+    kfDragRef.current = { ...k, at: to };
     setTime(to);
-  }, [patchLayer]);
+  }, [previewGesture]);
 
-  const endKfDrag = useCallback(() => { kfDragRef.current = null; }, []);
+  const endKfDrag = useCallback((keep: boolean) => {
+    kfDragRef.current = null;
+    endGesture(keep);
+  }, [endGesture]);
 
   /* ==============================================================
      Layer management
@@ -335,7 +375,7 @@ export function AnimationBuilder({ docId }: { docId: string }) {
     setBusy(true);
     setNotice(null);
     try {
-      const base = (doc?.name ?? "animation").replace(/\.[^.]+$/, "");
+      const base = (docName ?? "animation").replace(/\.[^.]+$/, "");
       const path = await saveFileDialog({
         defaultPath: `${base}.html`,
         filters: [{ name: "HTML", extensions: ["html"] }],
@@ -348,7 +388,7 @@ export function AnimationBuilder({ docId }: { docId: string }) {
     } finally {
       setBusy(false);
     }
-  }, [doc?.name]);
+  }, [docName]);
 
   /* ==============================================================
      Keyboard
@@ -370,12 +410,10 @@ export function AnimationBuilder({ docId }: { docId: string }) {
     e.preventDefault();
   }, [scene.fps, scene.duration, selectedId, deleteLayer]);
 
-  if (!doc) return null;
-
   const pct = scene.duration > 0 ? (time / scene.duration) * 100 : 0;
 
   return (
-    <div className="anim" tabIndex={0} onKeyDown={onKeyDown}>
+    <div ref={rootRef} className="anim" tabIndex={0} onKeyDown={onKeyDown}>
       {/* ---------- Transport ---------- */}
       <div className="anim__topbar">
         <div className="anim__group">
@@ -501,8 +539,9 @@ export function AnimationBuilder({ docId }: { docId: string }) {
             height={scene.height * stageScale}
             style={{ background: scene.background }}
             onPointerMove={onStagePointerMove}
-            onPointerUp={endDrag}
-            onPointerLeave={endDrag}
+            onPointerUp={() => endDrag(true)}
+            onPointerLeave={() => endDrag(true)}
+            onPointerCancel={() => endDrag(false)}
             onClick={(e) => e.stopPropagation()}
           >
             {scene.layers.map((layer) => {
@@ -718,7 +757,8 @@ export function AnimationBuilder({ docId }: { docId: string }) {
               return (
                 <div key={l.id} className="anim__tllayer">
                   <div className={`anim__tlrow ${l.id === selectedId ? "is-active" : ""}`}
-                    onPointerMove={onTrackMove} onPointerUp={endKfDrag} onPointerLeave={endKfDrag}
+                    onPointerMove={onTrackMove} onPointerUp={() => endKfDrag(true)}
+                    onPointerLeave={() => endKfDrag(true)} onPointerCancel={() => endKfDrag(false)}
                     onClick={() => setSelectedId(l.id)}>
                     {summary.map((t) => (
                       <span key={t} className="anim__kf anim__kf--summary"
@@ -731,7 +771,8 @@ export function AnimationBuilder({ docId }: { docId: string }) {
 
                   {open && ANIM_PROPS.filter((p) => (l.tracks[p.key]?.length ?? 0) > 0).map((p) => (
                     <div key={p.key} className="anim__tlrow anim__tlrow--prop"
-                      onPointerMove={onTrackMove} onPointerUp={endKfDrag} onPointerLeave={endKfDrag}>
+                      onPointerMove={onTrackMove} onPointerUp={() => endKfDrag(true)}
+                      onPointerLeave={() => endKfDrag(true)} onPointerCancel={() => endKfDrag(false)}>
                       {(l.tracks[p.key] ?? []).map((k) => (
                         <span
                           key={`${p.key}-${k.t}`}
@@ -778,6 +819,10 @@ export function AnimationBuilder({ docId }: { docId: string }) {
       </div>
     </div>
   );
+}
+
+function withLayer(scene: AnimScene, id: string, fn: (l: AnimLayer) => AnimLayer): AnimScene {
+  return { ...scene, layers: scene.layers.map((l) => (l.id === id ? fn(l) : l)) };
 }
 
 /** Ruler ticks at a readable density for the scene length. */

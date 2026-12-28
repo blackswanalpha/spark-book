@@ -456,7 +456,7 @@ function PdfPage({
     let cancelled = false;
     pdf.getPage(pageNumber).then((page: PDFPageProxy) => {
       if (cancelled) return;
-      const vp = page.getViewport({ scale, rotation });
+      const vp = turnedViewport(page, scale, rotation);
       setSize({ w: vp.width, h: vp.height });
     }).catch(() => {});
     return () => { cancelled = true; };
@@ -483,7 +483,7 @@ function PdfPage({
     (async () => {
       const page = await pdf.getPage(pageNumber);
       if (cancelled) return;
-      const viewport = page.getViewport({ scale, rotation });
+      const viewport = turnedViewport(page, scale, rotation);
       const canvas = canvasRef.current;
       const textEl = textRef.current;
       if (!canvas) return;
@@ -554,8 +554,8 @@ function Thumbnail({ pdf, pageNumber, rotation }: { pdf: PDFDocumentProxy; pageN
     (async () => {
       const page = await pdf.getPage(pageNumber);
       if (cancelled) return;
-      const base = page.getViewport({ scale: 1, rotation });
-      const viewport = page.getViewport({ scale: 118 / base.width, rotation });
+      const base = turnedViewport(page, 1, rotation);
+      const viewport = turnedViewport(page, 118 / base.width, rotation);
       const canvas = ref.current;
       if (!canvas) return;
       canvas.width = Math.floor(viewport.width);
@@ -573,6 +573,13 @@ function Thumbnail({ pdf, pageNumber, rotation }: { pdf: PDFDocumentProxy; pageN
 /* ==================================================================
    Helpers
    ================================================================== */
+
+/** The page turned `turn` degrees from the way the file shows it. pdf.js
+    reads `rotation` as absolute, so passing the reader's own angle alone
+    would drop the page's /Rotate and lay a rotated scan on its side. */
+function turnedViewport(page: PDFPageProxy, scale: number, turn: number) {
+  return page.getViewport({ scale, rotation: (page.rotate + turn) % 360 });
+}
 
 /** Mark every text span containing `needle`, so a search result is
     visible on the page and not only in the results list. */
