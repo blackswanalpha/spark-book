@@ -15,14 +15,16 @@
    ============================================================ */
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::pty_io::{self, Got, Wake};
 use crate::pty_sink::{contains_ris, TermSink, PALETTE};
 use crate::HostError;
 
@@ -196,6 +198,46 @@ pub struct RootSupport {
 
 type SessionParser = vt100::Parser<TermSink>;
 
+/// What a session tells the renderer.
+enum PtyEvent {
+    Frame(Frame),
+    Exit(PtyExit),
+    Clipboard(PtyClipboard),
+    Bell(PtyBell),
+}
+
+/// Where a session's events go. The app's version is `events_to`; tests
+/// collect them, so a session can run without a window.
+type Emit = Arc<dyn Fn(PtyEvent) + Send + Sync>;
+
+fn events_to(app: AppHandle) -> Emit {
+    Arc::new(move |event| {
+        let _ = match event {
+            // A frame with no changed rows still matters when the cursor
+            // moved, so it goes out, on the cheaper channel.
+            PtyEvent::Frame(f) if f.lines.is_empty() && !f.full => app.emit("pty://cursor", &f),
+            PtyEvent::Frame(f) => app.emit("pty://frame", &f),
+            PtyEvent::Exit(e) => {
+                /* Drop the session from the manager now that it is over.
+                   Without this a shell you exited stayed in the table for the
+                   life of the window, holding its master pty fd, its writer and
+                   a vt100 parser with 5000 lines of scrollback — a leak that
+                   grew every time someone typed `exit` and left the tab open,
+                   and that made `pty_list` report shells that no longer ran.
+                   An id is never reused, so this can only remove what ended. */
+                if let Some(manager) = app.try_state::<PtyManager>() {
+                    if let Ok(mut sessions) = manager.sessions.lock() {
+                        sessions.remove(&e.id);
+                    }
+                }
+                app.emit("pty://exit", &e)
+            }
+            PtyEvent::Clipboard(c) => app.emit("pty://clipboard", &c),
+            PtyEvent::Bell(b) => app.emit("pty://bell", &b),
+        };
+    })
+}
+
 /* ---------- Session state ---------- */
 
 struct Session {
@@ -210,26 +252,35 @@ struct Session {
     parser: Arc<Mutex<SessionParser>>,
     /// When the last bell was forwarded; bells are rate limited so a
     /// program that rings in a loop cannot flood the event channel.
-    last_bell: Mutex<Option<std::time::Instant>>,
+    last_bell: Mutex<Option<Instant>>,
     /// Input queue for the writer thread; `None` once the session is over.
     /// See `spawn_writer` for why writes do not happen on the caller.
     writer: Mutex<Option<std::sync::mpsc::Sender<Vec<u8>>>>,
-    master: Mutex<Box<dyn portable_pty::MasterPty + Send>>,
+    /// Taken when the session is hung up. The reader and the writer thread
+    /// hold the other two descriptors of the master.
+    master: Mutex<Option<Box<dyn portable_pty::MasterPty + Send>>>,
+    /// Calls the reader and the writer thread off their descriptors.
+    wake: Arc<Wake>,
     child: Mutex<Box<dyn portable_pty::Child + Send + Sync>>,
     /// The shell's process id, for reading its working directory.
     pid: Option<u32>,
-    /// Set once the reader thread has seen EOF or `kill` was called;
-    /// the reader loop and the frame pump both use it to stop.
+    /// Set once the shell is over or the session was hung up; the reader
+    /// loop and the frame pump both use it to stop.
     closed: Arc<AtomicBool>,
     /// "The parser moved, someone should paint." The reader sets it and
     /// notifies; the frame pump blocks on it. See `spawn_reader`.
     dirty: Arc<Signal>,
     /// Last grid we serialised, used to emit only changed rows.
     last_rows: Mutex<Vec<String>>,
+    /// Title and directory as last sent.
+    told: Mutex<(Option<String>, Option<String>)>,
+    /// False while no view shows this terminal, which paces its frames.
+    visible: AtomicBool,
     seq: AtomicU64,
     size: Mutex<(u16, u16)>,
     /// Held across build *and* emit of a frame — see `emit_frame`.
     emit_lock: Mutex<()>,
+    emit: Emit,
 }
 
 /// A flag with a condition variable, so the frame pump can sleep until
@@ -262,6 +313,8 @@ impl Signal {
 #[derive(Default)]
 pub struct PtyManager {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// Hung up, and not yet seen to be gone. An exit waits for these too.
+    leaving: Arc<Mutex<Vec<Arc<Session>>>>,
     next_id: AtomicU64,
 }
 
@@ -521,7 +574,17 @@ fn glyph_class(text: &str) -> GlyphClass {
     class
 }
 
-fn build_frame(session: &Session, force_full: bool) -> Result<Frame, HostError> {
+/// How much of the screen a frame carries.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Paint {
+    Full,
+    Changes,
+    /// Only what a hidden terminal is asked for: its title and directory.
+    /// The rows stay owed.
+    Status,
+}
+
+fn build_frame(session: &Session, paint: Paint) -> Result<Frame, HostError> {
     let mut parser = session.parser.lock().map_err(poisoned)?;
     // vt100 exposes the scrollback *offset* but not the buffer's length.
     // `set_scrollback` clamps to that length and has no other effect, so
@@ -540,14 +603,15 @@ fn build_frame(session: &Session, force_full: bool) -> Result<Frame, HostError> 
 
     let mut last = session.last_rows.lock().map_err(poisoned)?;
     let resized = last.len() != rows as usize;
-    let full = force_full || resized;
+    let full = paint == Paint::Full || resized;
     if resized {
         last.clear();
         last.resize(rows as usize, String::new());
     }
 
     let mut lines = Vec::new();
-    for y in 0..rows {
+    let painted = if full || paint == Paint::Changes { rows } else { 0 };
+    for y in 0..painted {
         let (spans, key) = row_spans(screen, y, cols);
         if full || last[y as usize] != key {
             last[y as usize] = key;
@@ -556,6 +620,10 @@ fn build_frame(session: &Session, force_full: bool) -> Result<Frame, HostError> 
     }
 
     let (cursor_row, cursor_col) = screen.cursor_position();
+    let (title, cwd) = status(session, &parser);
+    if let Ok(mut told) = session.told.lock() {
+        *told = (title.clone(), cwd.clone());
+    }
     Ok(Frame {
         id: session.id.clone(),
         rows,
@@ -565,7 +633,7 @@ fn build_frame(session: &Session, force_full: bool) -> Result<Frame, HostError> 
         cursor_row,
         cursor_col,
         cursor_visible: !screen.hide_cursor(),
-        title: parser.callbacks().title.clone(),
+        title,
         application_cursor: screen.application_cursor(),
         bracketed_paste: screen.bracketed_paste(),
         scrollback: screen.scrollback(),
@@ -576,8 +644,23 @@ fn build_frame(session: &Session, force_full: bool) -> Result<Frame, HostError> 
         focus_reporting: parser.callbacks().focus_reporting,
         kitty_flags: parser.callbacks().kitty_flags(screen.alternate_screen()),
         seq: session.seq.fetch_add(1, Ordering::SeqCst),
-        cwd: live_cwd(session.pid, parser.callbacks().osc7_cwd.as_deref()),
+        cwd,
     })
+}
+
+fn status(session: &Session, parser: &SessionParser) -> (Option<String>, Option<String>) {
+    let sink = parser.callbacks();
+    (
+        sink.title.clone(),
+        live_cwd(session.pid, sink.osc7_cwd.as_deref()),
+    )
+}
+
+/// Whether the title or the directory is no longer the one last sent.
+fn status_changed(session: &Session) -> bool {
+    let Ok(parser) = session.parser.lock() else { return false };
+    let now = status(session, &parser);
+    session.told.lock().is_ok_and(|told| *told != now)
 }
 
 /// The shell's current directory. The kernel's answer comes first: it
@@ -596,7 +679,7 @@ fn live_cwd(pid: Option<u32>, osc7: Option<&str>) -> Option<String> {
     osc7.map(str::to_owned)
 }
 
-fn emit_frame(app: &AppHandle, session: &Session, force_full: bool) {
+fn emit_frame(session: &Session, paint: Paint) {
     /* Frames are built from three threads: the pump, the reader's final
        flush, and the resize/scroll/refresh commands. `build_frame` takes
        its sequence number under the parser lock, but the emit happened
@@ -610,16 +693,8 @@ fn emit_frame(app: &AppHandle, session: &Session, force_full: bool) {
         .emit_lock
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match build_frame(session, force_full) {
-        Ok(frame) => {
-            // A frame with no changed rows still matters when the cursor
-            // moved, so only skip when nothing at all is pending.
-            if frame.lines.is_empty() && !frame.full {
-                let _ = app.emit("pty://cursor", &frame);
-            } else {
-                let _ = app.emit("pty://frame", &frame);
-            }
-        }
+    match build_frame(session, paint) {
+        Ok(frame) => (session.emit)(PtyEvent::Frame(frame)),
         Err(e) => {
             log_err("build_frame", &e);
         }
@@ -872,6 +947,38 @@ pub fn pty_spawn(
         home
     };
 
+    let id = format!(
+        "pty-{}",
+        manager.next_id.fetch_add(1, Ordering::SeqCst) + 1
+    );
+    let cmd = build_command(&shell, &cwd, privilege)?;
+    let info = PtySession {
+        id: id.clone(),
+        shell,
+        cwd,
+        privilege,
+        rows,
+        cols,
+    };
+    let (session, reader) = open_session(&info, window.label(), cmd, events_to(app))?;
+    // In the table before anything can end it: the exit is what removes it.
+    manager
+        .sessions
+        .lock()
+        .map_err(poisoned)?
+        .insert(id, session.clone());
+    spawn_reader(session, reader);
+    Ok(info)
+}
+
+/// Run `cmd` on a new pty. Nothing is read from it until `spawn_reader`.
+fn open_session(
+    info: &PtySession,
+    owner: &str,
+    cmd: CommandBuilder,
+    emit: Emit,
+) -> Result<(Arc<Session>, pty_io::Reader), HostError> {
+    let PtySession { shell, rows, cols, .. } = info.clone();
     let pty_system = NativePtySystem::default();
     let pair = pty_system
         .openpty(PtySize {
@@ -884,7 +991,6 @@ pub fn pty_spawn(
             message: format!("openpty: {e}"),
         })?;
 
-    let cmd = build_command(&shell, &cwd, privilege)?;
     let child = pair.slave.spawn_command(cmd).map_err(|e| {
         // Distinguish "no such shell" from a genuine internal failure so
         // the UI can say something actionable.
@@ -903,27 +1009,19 @@ pub fn pty_spawn(
     // the child exits, and the reader thread would hang forever.
     drop(pair.slave);
 
-    let reader = pair
-        .master
-        .try_clone_reader()
-        .map_err(|e| HostError::Internal {
-            message: format!("pty reader: {e}"),
-        })?;
-    let writer = pair.master.take_writer().map_err(|e| HostError::Internal {
-        message: format!("pty writer: {e}"),
-    })?;
-
-    let id = format!(
-        "pty-{}",
-        manager.next_id.fetch_add(1, Ordering::SeqCst) + 1
-    );
+    let io_error = |e: std::io::Error| HostError::Internal {
+        message: format!("pty: {e}"),
+    };
+    let wake = Arc::new(Wake::new().map_err(io_error)?);
+    let reader = pty_io::Reader::open(&*pair.master, wake.clone()).map_err(io_error)?;
+    let writer = pty_io::Writer::open(&*pair.master, wake.clone()).map_err(io_error)?;
 
     let session = Arc::new(Session {
-        id: id.clone(),
-        shell: shell.clone(),
-        cwd: cwd.clone(),
-        privilege,
-        owner: Mutex::new(window.label().to_string()),
+        id: info.id.clone(),
+        shell,
+        cwd: info.cwd.clone(),
+        privilege: info.privilege,
+        owner: Mutex::new(owner.to_string()),
         parser: Arc::new(Mutex::new(vt100::Parser::new_with_callbacks(
             rows,
             cols,
@@ -931,34 +1029,23 @@ pub fn pty_spawn(
             TermSink::default(),
         ))),
         last_bell: Mutex::new(None),
-        writer: Mutex::new(Some(spawn_writer(writer))),
-        master: Mutex::new(pair.master),
+        writer: Mutex::new(Some(spawn_writer(Box::new(writer)))),
+        master: Mutex::new(Some(pair.master)),
+        wake,
         pid: child.process_id(),
         child: Mutex::new(child),
         closed: Arc::new(AtomicBool::new(false)),
         dirty: Arc::new(Signal::default()),
         last_rows: Mutex::new(vec![String::new(); rows as usize]),
+        told: Mutex::new((None, None)),
+        visible: AtomicBool::new(true),
         seq: AtomicU64::new(0),
         size: Mutex::new((rows, cols)),
         emit_lock: Mutex::new(()),
+        emit,
     });
 
-    manager
-        .sessions
-        .lock()
-        .map_err(poisoned)?
-        .insert(id.clone(), session.clone());
-
-    spawn_reader(app, session.clone(), reader);
-
-    Ok(PtySession {
-        id,
-        shell,
-        cwd,
-        privilege,
-        rows,
-        cols,
-    })
+    Ok((session, reader))
 }
 
 /// Feed the pty from its own thread, in arrival order.
@@ -972,7 +1059,8 @@ pub fn pty_spawn(
 ///
 /// The thread ends when the sender is dropped (the session was killed or
 /// its child exited) or the pty refuses a write, and dropping the writer
-/// with it releases that side of the master.
+/// with it releases that side of the master. `Session::wake` ends a write
+/// that is waiting for a program to read.
 fn spawn_writer(mut writer: Box<dyn Write + Send>) -> std::sync::mpsc::Sender<Vec<u8>> {
     let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
     std::thread::spawn(move || {
@@ -996,18 +1084,43 @@ fn close_writer(session: &Session) {
 /// How long a burst of output is allowed to accumulate before it is
 /// painted. Long enough to coalesce a `cat` of a large file into a few
 /// frames, short enough that a keystroke echoes immediately.
-const FRAME_INTERVAL: std::time::Duration = std::time::Duration::from_millis(8);
+const FRAME_INTERVAL: Duration = Duration::from_millis(8);
+
+/// How far apart the frames of a hidden terminal are. Nobody is looking,
+/// but a view of it that opens elsewhere should not start from nothing.
+const HIDDEN_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How soon a hidden terminal passes on a new title or directory, which
+/// its tab still shows. Some programs animate their title, so not at once.
+const HIDDEN_STATUS: Duration = Duration::from_millis(250);
+
+/// How often the reader looks whether the shell has exited. The end of
+/// its output normally says so first; that never comes while a background
+/// job still has the terminal open.
+const EXIT_CHECK: Duration = Duration::from_millis(500);
+
+/// After such an exit, output is read until it pauses this long, and in
+/// any case no longer than `DRAIN_MAX`.
+const DRAIN_PAUSE: Duration = Duration::from_millis(50);
+const DRAIN_MAX: Duration = Duration::from_millis(250);
+
+/// How long hung up shells get to leave before they are killed, and how
+/// long the kill gets to show. Both are for all of them together, because
+/// the app's exit waits this out. A root shell cannot be killed, so there
+/// is no waiting until it is gone.
+const HANGUP_GRACE: Duration = Duration::from_millis(500);
+const KILL_GRACE: Duration = Duration::from_millis(200);
 
 /// Backstop for the pump's condvar wait. Nothing depends on it — the
 /// reader notifies — but a wait that can never time out would hang the
 /// thread forever if a notify were ever missed.
-const PUMP_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
+const PUMP_IDLE_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// How often a held-back frame re-checks whether its synchronized update ended.
-const SYNC_POLL: std::time::Duration = std::time::Duration::from_millis(4);
+const SYNC_POLL: Duration = Duration::from_millis(4);
 
 /// Bells closer together than this are forwarded once.
-const BELL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
+const BELL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// What a chunk of output asked of the terminal besides painting.
 struct Effects {
@@ -1035,7 +1148,7 @@ struct PtyBell {
 /// Replies go through the writer queue like keystrokes do, so they reach
 /// the program in order with whatever the user is typing and never block
 /// the reader.
-fn deliver_effects(app: &AppHandle, session: &Session, fx: Effects) {
+fn deliver_effects(session: &Session, fx: Effects) {
     if !fx.replies.is_empty() {
         if let Ok(slot) = session.writer.lock() {
             if let Some(tx) = slot.as_ref() {
@@ -1044,16 +1157,13 @@ fn deliver_effects(app: &AppHandle, session: &Session, fx: Effects) {
         }
     }
     for data in fx.clipboard {
-        let _ = app.emit(
-            "pty://clipboard",
-            PtyClipboard {
-                id: session.id.clone(),
-                data,
-            },
-        );
+        (session.emit)(PtyEvent::Clipboard(PtyClipboard {
+            id: session.id.clone(),
+            data,
+        }));
     }
     if fx.bell {
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         let due = session.last_bell.lock().is_ok_and(|mut last| {
             let due = last.is_none_or(|t| now.duration_since(t) >= BELL_INTERVAL);
             if due {
@@ -1062,12 +1172,9 @@ fn deliver_effects(app: &AppHandle, session: &Session, fx: Effects) {
             due
         });
         if due {
-            let _ = app.emit(
-                "pty://bell",
-                PtyBell {
-                    id: session.id.clone(),
-                },
-            );
+            (session.emit)(PtyEvent::Bell(PtyBell {
+                id: session.id.clone(),
+            }));
         }
     }
 }
@@ -1080,148 +1187,177 @@ fn deliver_effects(app: &AppHandle, session: &Session, fx: Effects) {
 /// would sit unpainted until the program happened to write again. That is
 /// a shell whose output stops halfway through and only completes when you
 /// press a key.
+fn spawn_reader(session: Arc<Session>, mut reader: pty_io::Reader) {
+    {
+        let session = session.clone();
+        std::thread::spawn(move || pump(&session));
+    }
+
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 8192];
+        let mut checked = Instant::now();
+        let mut exited: Option<Instant> = None;
+
+        while !session.closed.load(Ordering::SeqCst) {
+            let patience = if exited.is_some() { DRAIN_PAUSE } else { EXIT_CHECK };
+            match reader.read(&mut buf, patience) {
+                Got::Output(n) => feed(&session, &buf[..n]),
+                Got::Quiet if exited.is_some() => break,
+                Got::Quiet => {}
+                Got::Over => break,
+            }
+            // By the clock and not only when it is quiet: the job that has
+            // the terminal may be printing without a pause.
+            match exited {
+                Some(at) if at.elapsed() >= DRAIN_MAX => break,
+                None if checked.elapsed() >= EXIT_CHECK => {
+                    checked = Instant::now();
+                    exited = exit_code(&session).map(|_| checked);
+                }
+                _ => {}
+            }
+        }
+        // The kernel hangs up the tty only when every descriptor of the
+        // master is closed, and this is one.
+        drop(reader);
+
+        if !session.closed.swap(true, Ordering::SeqCst) {
+            // What the last burst produced, however long a hidden terminal
+            // would have kept it.
+            emit_frame(&session, Paint::Changes);
+        }
+        // Wake the pump so it sees `closed` and stops, rather than
+        // sitting out its timeout.
+        session.dirty.raise();
+        close_writer(&session);
+
+        let code = wait_for_exit(&session);
+        session.wake.fire();
+        (session.emit)(PtyEvent::Exit(PtyExit {
+            id: session.id.clone(),
+            code,
+            message: None,
+        }));
+    });
+}
+
+fn feed(session: &Session, output: &[u8]) {
+    let effects = session.parser.lock().ok().map(|mut parser| {
+        parser.process(output);
+        let alternate = parser.screen().alternate_screen();
+        let sink = parser.callbacks_mut();
+        if contains_ris(output) {
+            sink.hard_reset();
+        }
+        sink.after_process(alternate);
+        Effects {
+            replies: std::mem::take(&mut sink.replies),
+            clipboard: std::mem::take(&mut sink.clipboard),
+            bell: std::mem::take(&mut sink.bell),
+        }
+    });
+    if let Some(fx) = effects {
+        deliver_effects(session, fx);
+    }
+    session.dirty.raise();
+}
+
+/// Paint the session whenever the reader has moved its parser.
 ///
 /// The pump BLOCKS on a condvar rather than polling. It used to wake
 /// every 8ms for the life of the session, which is 125 wakeups a second
 /// per open tab whether or not anything had happened — four idle
 /// terminals kept the CPU out of its sleep states all day for nothing.
-fn spawn_reader(app: AppHandle, session: Arc<Session>, mut reader: Box<dyn Read + Send>) {
-    let closed = session.closed.clone();
-    let dirty = session.dirty.clone();
-
-    {
-        let app = app.clone();
-        let session = session.clone();
-        let closed = closed.clone();
-        let dirty = dirty.clone();
-        std::thread::spawn(move || {
-            loop {
-                // Sleep until the reader says the parser moved, or the
-                // session ends. The timeout is only a safety net.
-                let woke = {
-                    let Ok(mut flag) = dirty.flag.lock() else { break };
-                    while !*flag && !closed.load(Ordering::SeqCst) {
-                        let Ok((next, _)) = dirty.cv.wait_timeout(flag, PUMP_IDLE_TIMEOUT) else {
-                            return;
-                        };
-                        flag = next;
-                    }
-                    std::mem::replace(&mut *flag, false)
+fn pump(session: &Session) {
+    let mut painted = Instant::now();
+    // A hidden terminal's rows, held back until its next frame is due.
+    let mut owed = false;
+    loop {
+        // Sleep until the reader says the parser moved, a held back frame
+        // is due, or the session ends. The timeout is only a safety net.
+        let due = |owed: bool| {
+            owed && (session.visible.load(Ordering::SeqCst) || painted.elapsed() >= HIDDEN_INTERVAL)
+        };
+        {
+            let Ok(mut flag) = session.dirty.flag.lock() else { return };
+            while !*flag && !due(owed) && !session.closed.load(Ordering::SeqCst) {
+                let Ok((next, _)) = session.dirty.cv.wait_timeout(flag, PUMP_IDLE_TIMEOUT) else {
+                    return;
                 };
-
-                if !woke {
-                    // Woken by the close, with nothing pending: the
-                    // reader's final flush has already happened.
-                    break;
-                }
-
-                // Let the rest of the burst land in the parser, then take
-                // everything that arrived during the wait in one frame.
-                std::thread::sleep(FRAME_INTERVAL);
-
-                /* A program inside a synchronized update (DEC 2026) is
-                   redrawing and has asked not to be painted half-way —
-                   painting now is the flicker it is trying to avoid.
-                   Hold back until it ends the update, or until the sink
-                   gives up on it. */
-                while !closed.load(Ordering::SeqCst) {
-                    let wait = session
-                        .parser
-                        .lock()
-                        .ok()
-                        .and_then(|mut p| p.callbacks_mut().sync_remaining());
-                    match wait {
-                        Some(d) => std::thread::sleep(d.min(SYNC_POLL)),
-                        None => break,
-                    }
-                }
-
-                dirty.take();
-                emit_frame(&app, &session, false);
+                flag = next;
             }
-        });
+            *flag = false;
+        }
+        if session.closed.load(Ordering::SeqCst) {
+            // The reader paints what is left itself.
+            return;
+        }
+
+        if !session.visible.load(Ordering::SeqCst) && painted.elapsed() < HIDDEN_INTERVAL {
+            owed = true;
+            std::thread::sleep(HIDDEN_STATUS);
+            if status_changed(session) {
+                emit_frame(session, Paint::Status);
+            }
+            continue;
+        }
+
+        // Let the rest of the burst land in the parser, then take
+        // everything that arrived during the wait in one frame.
+        std::thread::sleep(FRAME_INTERVAL);
+
+        /* A program inside a synchronized update (DEC 2026) is
+           redrawing and has asked not to be painted half-way —
+           painting now is the flicker it is trying to avoid.
+           Hold back until it ends the update, or until the sink
+           gives up on it. */
+        while !session.closed.load(Ordering::SeqCst) {
+            let wait = session
+                .parser
+                .lock()
+                .ok()
+                .and_then(|mut p| p.callbacks_mut().sync_remaining());
+            match wait {
+                Some(d) => std::thread::sleep(d.min(SYNC_POLL)),
+                None => break,
+            }
+        }
+
+        session.dirty.take();
+        emit_frame(session, Paint::Changes);
+        painted = Instant::now();
+        owed = false;
     }
+}
 
-    std::thread::spawn(move || {
-        let mut buf = [0u8; 8192];
+/// The code the shell left with, or `None` while it runs.
+fn exit_code(session: &Session) -> Option<i32> {
+    let mut child = session.child.lock().ok()?;
+    match child.try_wait() {
+        Ok(None) => None,
+        Ok(Some(status)) => Some(status.exit_code() as i32),
+        Err(_) => Some(-1),
+    }
+}
 
-        loop {
-            if closed.load(Ordering::SeqCst) {
-                break;
-            }
-            match reader.read(&mut buf) {
-                Ok(0) => break, // EOF — child exited and closed the pty
-                Ok(n) => {
-                    let effects = session.parser.lock().ok().map(|mut parser| {
-                        parser.process(&buf[..n]);
-                        let alternate = parser.screen().alternate_screen();
-                        let sink = parser.callbacks_mut();
-                        if contains_ris(&buf[..n]) {
-                            sink.hard_reset();
-                        }
-                        sink.after_process(alternate);
-                        Effects {
-                            replies: std::mem::take(&mut sink.replies),
-                            clipboard: std::mem::take(&mut sink.clipboard),
-                            bell: std::mem::take(&mut sink.bell),
-                        }
-                    });
-                    if let Some(fx) = effects {
-                        deliver_effects(&app, &session, fx);
-                    }
-                    dirty.raise();
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
+/// Wait for a shell whose terminal is closed. It may live on without one
+/// for as long as it likes, but not hold up a session that was hung up.
+fn wait_for_exit(session: &Session) -> i32 {
+    let mut pause = Duration::from_millis(2);
+    let mut give_up: Option<Instant> = None;
+    loop {
+        if let Some(code) = exit_code(session) {
+            return code;
+        }
+        if session.wake.fired() {
+            let at = *give_up.get_or_insert_with(|| Instant::now() + HANGUP_GRACE + KILL_GRACE);
+            if Instant::now() >= at {
+                return -1;
             }
         }
-
-        // Flush whatever the last burst produced before announcing exit.
-        if dirty.take() {
-            emit_frame(&app, &session, false);
-        }
-        closed.store(true, Ordering::SeqCst);
-        // Wake the pump so it sees `closed` and stops, rather than
-        // sitting out its timeout.
-        dirty.raise();
-        close_writer(&session);
-
-        let code = session
-            .child
-            .lock()
-            .ok()
-            .and_then(|mut c| c.wait().ok())
-            .map(|s| s.exit_code() as i32)
-            .unwrap_or(-1);
-
-        /* Drop the session from the manager now that it is over.
-           Without this a shell you exited stayed in the table for the
-           life of the window, holding its master pty fd, its writer and
-           a vt100 parser with 5000 lines of scrollback — a leak that
-           grew every time someone typed `exit` and left the tab open,
-           and that made `pty_list` report shells that no longer ran. */
-        if let Some(manager) = app.try_state::<PtyManager>() {
-            if let Ok(mut sessions) = manager.sessions.lock() {
-                // Only if it is still the same session: an id is never
-                // reused, so this can only remove what just ended.
-                if sessions
-                    .get(&session.id)
-                    .is_some_and(|s| Arc::ptr_eq(s, &session))
-                {
-                    sessions.remove(&session.id);
-                }
-            }
-        }
-
-        let _ = app.emit(
-            "pty://exit",
-            PtyExit {
-                id: session.id.clone(),
-                code,
-                message: None,
-            },
-        );
-    });
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(100));
+    }
 }
 
 #[tauri::command]
@@ -1254,9 +1390,77 @@ pub fn pty_write(
     Ok(())
 }
 
+/// Resize the grid without losing what a shorter one has no room for.
+///
+/// vt100 cuts rows off the bottom, which on a shell's screen is the prompt
+/// and its newest output. They are scrolled into the history first, as if
+/// the program had printed that many more lines.
+///
+/// The screen is lent to a parser of its own for that. Output is read in
+/// chunks, so the session's parser may be half way through a sequence, and
+/// one of ours in the middle would break it.
+fn resize_parser(parser: &mut SessionParser, rows: u16, cols: u16) {
+    if rows < parser.screen().size().0 {
+        let mut hands = vt100::Parser::new(1, 1, 0);
+        std::mem::swap(parser.screen_mut(), hands.screen_mut());
+        make_room(&mut hands, rows);
+        std::mem::swap(parser.screen_mut(), hands.screen_mut());
+    }
+    parser.screen_mut().set_size(rows, cols);
+}
+
+/// Scroll the shell's screen so that everything down to its last line, or
+/// as much of it as leaves the cursor on screen, is in the top `rows`.
+fn make_room(p: &mut vt100::Parser, rows: u16) {
+    // The shell's screen is also cut while a full-screen program covers
+    // it. DEC 47 swaps the two and changes neither.
+    let covered = p.screen().alternate_screen();
+    if covered {
+        p.process(b"\x1b[?47l");
+    }
+    // With the view scrolled back, cells would be read from the history.
+    let view = p.screen().scrollback();
+    p.screen_mut().set_scrollback(0);
+
+    let (height, width) = p.screen().size();
+    let (row, col) = p.screen().cursor_position();
+    let last = (row..height)
+        .rev()
+        .find(|y| (0..width).any(|x| p.screen().cell(*y, x).is_some_and(vt100::Cell::has_contents)))
+        .unwrap_or(row);
+    let by = (last + 1).saturating_sub(rows).min(row);
+    if by > 0 {
+        // Rows only reach the history from a screen without a scroll
+        // region. Where the cursor stops shows whether there is one.
+        let stops = [&b"\x1b[65535B"[..], b"\x1b[65535A", b"\x1b[65535B"].map(|to_the_end| {
+            p.process(to_the_end);
+            p.screen().cursor_position().0
+        });
+        if stops == [height - 1, 0, height - 1] {
+            p.process(format!("\x1b[{by}S\x1b[{}A", height - 1 - row + by).as_bytes());
+        } else {
+            p.process(format!("\x1b[r\x1b[{by}S\x1b[{};{}H", row - by + 1, col + 1).as_bytes());
+        }
+        if covered {
+            // Leaving the program puts the cursor back where it was saved,
+            // so that place moves along. The colours in force are the
+            // program's and stay as they are.
+            let colours = p.screen().attributes_formatted();
+            p.process(format!("\x1b8\x1b[{by}A\x1b7\x1b[{};{}H", row - by + 1, col + 1).as_bytes());
+            p.process(&colours);
+        }
+    }
+
+    // Still on the same lines, which are that much further back now.
+    p.screen_mut()
+        .set_scrollback(if view == 0 { 0 } else { view + usize::from(by) });
+    if covered {
+        p.process(b"\x1b[?47h");
+    }
+}
+
 #[tauri::command]
 pub fn pty_resize(
-    app: AppHandle,
     manager: tauri::State<'_, PtyManager>,
     id: String,
     rows: u16,
@@ -1274,42 +1478,59 @@ pub fn pty_resize(
         *size = (rows, cols);
     }
 
-    session
-        .master
-        .lock()
-        .map_err(poisoned)?
-        .resize(PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .map_err(|e| HostError::Internal {
-            message: format!("resize: {e}"),
-        })?;
-
-    session
-        .parser
-        .lock()
-        .map_err(poisoned)?
-        .screen_mut()
-        .set_size(rows, cols);
+    {
+        // Held across both, so nothing the program draws for the new size
+        // is put on a grid of the old one.
+        let mut parser = session.parser.lock().map_err(poisoned)?;
+        if let Some(master) = session.master.lock().map_err(poisoned)?.as_ref() {
+            master
+                .resize(PtySize {
+                    rows,
+                    cols,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                })
+                .map_err(|e| HostError::Internal {
+                    message: format!("resize: {e}"),
+                })?;
+        }
+        resize_parser(&mut parser, rows, cols);
+    }
 
     // The grid changed shape — the renderer needs a complete repaint.
-    emit_frame(&app, &session, true);
+    emit_frame(&session, Paint::Full);
     Ok(())
+}
+
+/// Tell the host whether any view shows this terminal. A hidden one paints
+/// about once a second; its bell, title, directory and exit are reported
+/// as before. Showing it again repaints all of it.
+#[tauri::command]
+pub fn pty_set_visible(
+    manager: tauri::State<'_, PtyManager>,
+    id: String,
+    visible: bool,
+) -> Result<(), HostError> {
+    set_visible(&*manager.get(&id)?, visible);
+    Ok(())
+}
+
+fn set_visible(session: &Session, visible: bool) {
+    let was = session.visible.swap(visible, Ordering::SeqCst);
+    if visible && !was {
+        emit_frame(session, Paint::Full);
+    }
 }
 
 /// Ask for a complete repaint. Used when a terminal view mounts against
 /// an already-running session (reopening the panel, popping in/out).
 #[tauri::command]
 pub fn pty_refresh(
-    app: AppHandle,
     manager: tauri::State<'_, PtyManager>,
     id: String,
 ) -> Result<(), HostError> {
     let session = manager.get(&id)?;
-    emit_frame(&app, &session, true);
+    emit_frame(&session, Paint::Full);
     Ok(())
 }
 
@@ -1317,7 +1538,6 @@ pub fn pty_refresh(
 /// `delta` is in rows: positive scrolls towards older output.
 #[tauri::command]
 pub fn pty_scroll(
-    app: AppHandle,
     manager: tauri::State<'_, PtyManager>,
     id: String,
     delta: i32,
@@ -1344,7 +1564,7 @@ pub fn pty_scroll(
             row.clear();
         }
     }
-    emit_frame(&app, &session, true);
+    emit_frame(&session, Paint::Full);
     Ok(next)
 }
 
@@ -1499,26 +1719,100 @@ pub fn pty_kill(manager: tauri::State<'_, PtyManager>, id: String) -> Result<(),
         let mut sessions = manager.sessions.lock().map_err(poisoned)?;
         sessions.remove(&id)
     };
-    let Some(session) = session else {
-        return Ok(()); // already gone — killing twice is not an error
-    };
+    if let Some(session) = session {
+        close_sessions(&manager, vec![session]);
+    }
+    Ok(()) // already gone — killing twice is not an error
+}
+
+/// End sessions without making the caller wait. This runs on the UI
+/// thread for every tab close, restart and root toggle, and whether the
+/// shells take a moment to leave is nothing the caller can act on.
+fn close_sessions(manager: &PtyManager, sessions: Vec<Arc<Session>>) {
+    for session in &sessions {
+        hang_up(session);
+    }
+    let leaving = manager.leaving.clone();
+    if let Ok(mut all) = leaving.lock() {
+        all.extend(sessions.iter().cloned());
+    }
+    std::thread::spawn(move || {
+        see_off(&sessions);
+        if let Ok(mut all) = leaving.lock() {
+            all.retain(|s| !sessions.iter().any(|gone| Arc::ptr_eq(s, gone)));
+        }
+    });
+}
+
+/// Ask the shell to leave and close its terminal. Does not wait.
+///
+/// The signal comes first, so that a shell which can take one does not
+/// see its terminal vanish. One that belongs to root cannot, and goes by
+/// the hangup the kernel sends it once the last descriptor is closed.
+fn hang_up(session: &Session) {
     session.closed.store(true, Ordering::SeqCst);
     // Wake the frame pump so it retires now instead of waiting out its
     // timeout on a session nobody is looking at any more.
     session.dirty.raise();
-    close_writer(&session);
-    /* `kill` is SIGHUP, a grace period of up to 200ms, then SIGKILL, and
-       `wait` reaps whatever that took. This command runs on the UI
-       thread, and every tab close, restart and root toggle came through
-       here — each one a visible stall while a shell shut down. The reap
-       is not something the caller can act on, so it moves off the UI. */
-    std::thread::spawn(move || {
-        if let Ok(mut child) = session.child.lock() {
-            let _ = child.kill();
-            let _ = child.wait();
+    if let Ok(mut child) = session.child.lock() {
+        // Not once it is reaped: its pid may be someone else's by now.
+        if matches!(child.try_wait(), Ok(None)) {
+            let _ = child.clone_killer().kill();
         }
-    });
-    Ok(())
+    }
+    close_writer(session);
+    session.wake.fire();
+    // Closing a ConPTY can wait for its output to be read, so there the
+    // master goes with the session.
+    #[cfg(unix)]
+    {
+        if let Ok(mut master) = session.master.lock() {
+            master.take();
+        }
+    }
+}
+
+/// Wait for hung up shells to go, all against the same deadline, and kill
+/// the ones that did not.
+fn see_off(sessions: &[Arc<Session>]) {
+    if gone_within(sessions, HANGUP_GRACE) {
+        return;
+    }
+    for session in sessions {
+        if let Ok(mut child) = session.child.lock() {
+            if matches!(child.try_wait(), Ok(None)) {
+                force_kill(&mut **child);
+            }
+        }
+    }
+    // Reap them. A killed child that is never waited on stays a zombie
+    // for as long as this process lives.
+    gone_within(sessions, KILL_GRACE);
+}
+
+fn gone_within(sessions: &[Arc<Session>], limit: Duration) -> bool {
+    let deadline = Instant::now() + limit;
+    loop {
+        // All of them each time: asking is what reaps.
+        if sessions.iter().filter(|s| exit_code(s).is_none()).count() == 0 {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// SIGKILL, without the hangup and the grace period portable-pty's `kill`
+/// starts with: both have been, and it would serve them one by one.
+fn force_kill(child: &mut (dyn portable_pty::Child + Send + Sync)) {
+    let child: &mut dyn portable_pty::Child = child;
+    if let Some(process) = child.downcast_mut::<std::process::Child>() {
+        let _ = process.kill();
+    } else {
+        let _ = child.kill();
+    }
 }
 
 /// Hand a live session to the calling window. The pop-out adopts the
@@ -1537,6 +1831,8 @@ pub fn pty_adopt(
         });
     }
     *session.owner.lock().map_err(poisoned)? = window.label().to_string();
+    // It may have been hidden in the window it comes from.
+    set_visible(&session, true);
     let (rows, cols) = *session.size.lock().map_err(poisoned)?;
     Ok(PtySession {
         id: session.id.clone(),
@@ -1570,13 +1866,19 @@ pub fn pty_list(manager: tauri::State<'_, PtyManager>) -> Result<Vec<PtySession>
 /// Terminate every live session. Called on app exit so no orphan shells
 /// survive the window closing.
 pub fn shutdown_all(manager: &PtyManager) {
-    let sessions = {
-        match manager.sessions.lock() {
-            Ok(mut s) => s.drain().map(|(_, v)| v).collect::<Vec<_>>(),
-            Err(_) => return,
-        }
+    let mut sessions: Vec<Arc<Session>> = match manager.sessions.lock() {
+        Ok(mut s) => s.drain().map(|(_, v)| v).collect(),
+        Err(_) => return,
     };
-    end_sessions(sessions);
+    for session in &sessions {
+        hang_up(session);
+    }
+    // A tab closed a moment ago is still being seen off by a thread that
+    // ends with this process.
+    if let Ok(mut leaving) = manager.leaving.lock() {
+        sessions.append(&mut leaving);
+    }
+    see_off(&sessions);
 }
 
 /// Terminate the sessions a window held. A pop-out closed from its title
@@ -1596,21 +1898,8 @@ pub fn shutdown_window(manager: &PtyManager, label: &str) {
             .filter_map(|id| all.remove(id))
             .collect::<Vec<_>>()
     };
-    end_sessions(sessions);
-}
-
-fn end_sessions(sessions: Vec<Arc<Session>>) {
-    for session in sessions {
-        session.closed.store(true, Ordering::SeqCst);
-        session.dirty.raise();
-        close_writer(&session);
-        if let Ok(mut child) = session.child.lock() {
-            let _ = child.kill();
-            // Reap it. A killed child that is never waited on stays a
-            // zombie for as long as this process lives, and on a slow
-            // shutdown that is long enough to notice in `ps`.
-            let _ = child.wait();
-        }
+    if !sessions.is_empty() {
+        close_sessions(manager, sessions);
     }
 }
 
@@ -1967,5 +2256,411 @@ mod tests {
         let parser = vt100::Parser::new(3, 20, 0);
         let (spans, _) = row_spans(parser.screen(), 1, 20);
         assert!(spans.is_empty());
+    }
+}
+
+/// Whole sessions, driven the way the app drives them, with the events
+/// collected instead of sent to a window.
+#[cfg(all(test, target_os = "linux"))]
+mod session_tests {
+    use super::*;
+    use std::sync::mpsc::{channel, Receiver};
+    use std::time::{Duration, Instant};
+
+    struct Run {
+        session: Arc<Session>,
+        events: Receiver<PtyEvent>,
+        /// The rows as a renderer that applied every frame would have them.
+        grid: Vec<String>,
+        title: Option<String>,
+        frames: usize,
+    }
+
+    fn sh(script: &str) -> CommandBuilder {
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        cmd.arg("-c");
+        cmd.arg(script);
+        cmd
+    }
+
+    fn start(mut cmd: CommandBuilder) -> Run {
+        cmd.cwd(std::env::temp_dir());
+        cmd.env("TERM", "xterm-256color");
+        let (tx, events) = channel();
+        let tx = Mutex::new(tx);
+        let info = PtySession {
+            id: "pty-test".into(),
+            shell: "sh".into(),
+            cwd: "/tmp".into(),
+            privilege: PtyPrivilege::User,
+            rows: 24,
+            cols: 80,
+        };
+        let emit: Emit = Arc::new(move |e| {
+            let _ = tx.lock().unwrap().send(e);
+        });
+        let (session, reader) = open_session(&info, "main", cmd, emit).expect("open");
+        spawn_reader(session.clone(), reader);
+        Run {
+            session,
+            events,
+            grid: vec![String::new(); 24],
+            title: None,
+            frames: 0,
+        }
+    }
+
+    impl Run {
+        /// Apply events until `done` says so. False when `limit` passed first.
+        fn until(&mut self, limit: Duration, mut done: impl FnMut(&Run, &PtyEvent) -> bool) -> bool {
+            let deadline = Instant::now() + limit;
+            loop {
+                let left = deadline.saturating_duration_since(Instant::now());
+                let Ok(event) = self.events.recv_timeout(left) else {
+                    return false;
+                };
+                if let PtyEvent::Frame(f) = &event {
+                    self.frames += 1;
+                    self.title = f.title.clone();
+                    for row in &f.lines {
+                        let line = &mut self.grid[row.y as usize];
+                        line.clear();
+                        for span in &row.spans {
+                            while line.chars().count() < span.col as usize {
+                                line.push(' ');
+                            }
+                            line.push_str(&span.text);
+                        }
+                    }
+                }
+                if done(self, &event) {
+                    return true;
+                }
+            }
+        }
+
+        fn shows(&self, text: &str) -> bool {
+            self.grid.iter().any(|l| l.contains(text))
+        }
+
+        fn wait_for(&mut self, text: &str) {
+            assert!(
+                self.until(Duration::from_secs(10), |r, _| r.shows(text)),
+                "never saw {text:?} in {:?}",
+                self.grid
+            );
+        }
+
+        fn send(&self, text: &str) {
+            let slot = self.session.writer.lock().unwrap();
+            slot.as_ref().expect("open").send(text.as_bytes().to_vec()).expect("writer alive");
+        }
+
+        fn pid(&self) -> u32 {
+            self.session.pid.expect("pid")
+        }
+
+        /// Make the child refuse signals the way a uid-0 one does.
+        fn refuse_signals(&self) {
+            let mut slot = self.session.child.lock().unwrap();
+            let real = std::mem::replace(&mut *slot, Box::new(Unsignallable(None)));
+            *slot = Box::new(Unsignallable(Some(real)));
+        }
+    }
+
+    #[derive(Debug)]
+    struct Unsignallable(Option<Box<dyn portable_pty::Child + Send + Sync>>);
+
+    impl portable_pty::ChildKiller for Unsignallable {
+        fn kill(&mut self) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        }
+        fn clone_killer(&self) -> Box<dyn portable_pty::ChildKiller + Send + Sync> {
+            Box::new(Unsignallable(None))
+        }
+    }
+
+    impl portable_pty::Child for Unsignallable {
+        fn try_wait(&mut self) -> std::io::Result<Option<portable_pty::ExitStatus>> {
+            self.0.as_mut().expect("child").try_wait()
+        }
+        fn wait(&mut self) -> std::io::Result<portable_pty::ExitStatus> {
+            self.0.as_mut().expect("child").wait()
+        }
+        fn process_id(&self) -> Option<u32> {
+            self.0.as_ref().and_then(|c| c.process_id())
+        }
+    }
+
+    /// Running, as opposed to gone or waiting to be reaped.
+    fn alive(pid: u32) -> bool {
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|s| s.rsplit(')').next().map(|t| !t.trim_start().starts_with('Z')))
+            .unwrap_or(false)
+    }
+
+    fn dies(pid: u32, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        while alive(pid) {
+            if Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    fn force_kill(pid: u32) {
+        let _ = std::process::Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+
+    /// Whether `work` finishes in time. It keeps running if it does not.
+    fn finishes(limit: Duration, work: impl FnOnce() + Send + 'static) -> bool {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            work();
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(limit).is_ok()
+    }
+
+    /// What the app's exit does to its sessions.
+    fn end_sessions(sessions: Vec<Arc<Session>>) {
+        let manager = PtyManager::default();
+        let table = sessions.into_iter().enumerate();
+        *manager.sessions.lock().unwrap() = table.map(|(i, s)| (i.to_string(), s)).collect();
+        shutdown_all(&manager);
+    }
+
+    fn close_session(session: Arc<Session>) {
+        close_sessions(&PtyManager::default(), vec![session]);
+    }
+
+    /// A root shell belongs to uid 0, so no signal of ours reaches it.
+    /// What ends it is the hangup the kernel sends once the master closes.
+    #[test]
+    fn a_busy_shell_that_refuses_signals_does_not_hold_up_the_exit() {
+        let mut run = start(sh("echo ready; exec sleep 1000"));
+        run.wait_for("ready");
+        run.refuse_signals();
+        let pid = run.pid();
+        let session = run.session.clone();
+        let returned = finishes(Duration::from_secs(4), move || end_sessions(vec![session]));
+        let died = dies(pid, Duration::from_secs(2));
+        force_kill(pid);
+        assert!(returned, "the exit waited on a child it cannot signal");
+        assert!(died, "closing the master should have hung up its tty");
+    }
+
+    #[test]
+    fn stubborn_shells_share_one_deadline() {
+        let mut runs: Vec<Run> = (0..10)
+            .map(|_| start(sh("trap '' HUP; echo ready; while :; do sleep 0.2; done")))
+            .collect();
+        for run in &mut runs {
+            run.wait_for("ready");
+        }
+        let pids: Vec<u32> = runs.iter().map(Run::pid).collect();
+        let sessions = runs.iter().map(|r| r.session.clone()).collect();
+        let started = Instant::now();
+        end_sessions(sessions);
+        let took = started.elapsed();
+        let left: Vec<_> = pids.iter().filter(|p| alive(**p)).collect();
+        assert!(left.is_empty(), "still running: {left:?}");
+        assert!(took < Duration::from_millis(1500), "ten shells took {took:?}");
+    }
+
+    #[test]
+    fn closing_a_tab_does_not_run_a_half_typed_command() {
+        let marker = std::env::temp_dir().join(format!("spark-typed-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let mut cmd = CommandBuilder::new("/bin/bash");
+        cmd.args(["--norc", "--noprofile", "-i"]);
+        cmd.env("PS1", "ready> ");
+        let mut run = start(cmd);
+        run.wait_for("ready>");
+        run.send(&format!("touch {}", marker.display()));
+        run.wait_for("spark-typed");
+        run.refuse_signals();
+        let pid = run.pid();
+        close_session(run.session.clone());
+        let died = dies(pid, Duration::from_secs(3));
+        force_kill(pid);
+        let ran = marker.exists();
+        let _ = std::fs::remove_file(&marker);
+        assert!(!ran, "the unfinished command ran when the tab closed");
+        assert!(died, "the shell outlived its tab");
+    }
+
+    /// `sleep` keeps the slave side open, so the master never sees EOF.
+    #[test]
+    fn a_shell_that_exits_with_a_job_still_on_the_tty_is_reported() {
+        let mut run = start(sh("trap '' HUP; sleep 6 & echo bye; exit 3"));
+        let mut code = None;
+        let reported = run.until(Duration::from_secs(5), |_, e| {
+            if let PtyEvent::Exit(e) = e {
+                code = Some(e.code);
+            }
+            code.is_some()
+        });
+        assert!(reported, "the exit was never reported");
+        assert_eq!(code, Some(3));
+        assert!(run.shows("bye"), "its last output is painted first");
+    }
+
+    /// The same, while the job floods the tty: there is no quiet moment
+    /// to notice the exit in.
+    #[test]
+    fn a_job_that_keeps_printing_does_not_hide_the_exit() {
+        let mut run = start(sh("trap '' HUP; (while echo noise; do :; done) & sleep 0.2; exit 4"));
+        let reported = run.until(Duration::from_secs(5), |_, e| {
+            matches!(e, PtyEvent::Exit(e) if e.code == 4)
+        });
+        end_sessions(vec![run.session.clone()]);
+        assert!(reported, "the exit was never reported");
+    }
+
+    #[test]
+    fn a_hidden_session_paints_about_once_a_second() {
+        let mut run = start(sh(
+            "i=0; echo ready; while [ $i -lt 4000 ]; do echo line$i; i=$((i+1)); sleep 0.005; done",
+        ));
+        run.wait_for("ready");
+        set_visible(&run.session, false);
+        // Whatever was already on its way.
+        run.until(Duration::from_millis(100), |_, _| false);
+        run.frames = 0;
+        run.until(Duration::from_millis(2500), |_, _| false);
+        let hidden = run.frames;
+
+        set_visible(&run.session, true);
+        let full = run.until(Duration::from_millis(500), |_, e| {
+            matches!(e, PtyEvent::Frame(f) if f.full && f.lines.len() == 24)
+        });
+        run.frames = 0;
+        run.until(Duration::from_millis(500), |_, _| false);
+        let shown = run.frames;
+        end_sessions(vec![run.session.clone()]);
+        assert!((1..=4).contains(&hidden), "{hidden} frames in 2.5 s while hidden");
+        assert!(full, "showing it again repaints everything");
+        assert!(shown > 5, "{shown} frames in 0.5 s once visible");
+    }
+
+    #[test]
+    fn a_hidden_session_still_reports_title_bell_and_exit_at_once() {
+        let mut run = start(sh(
+            "stty -echo; echo ready; read a; echo one; read a; printf '\\033]0;busy\\007\\007two\\n'; read a; echo three; exit 7",
+        ));
+        run.wait_for("ready");
+        set_visible(&run.session, false);
+        let soon = Duration::from_millis(700);
+        // Spends this second's frame, so what follows cannot ride on it.
+        run.send("\n");
+        run.wait_for("one");
+
+        run.send("\n");
+        let mut rang = false;
+        let told = run.until(soon, |r, e| {
+            rang |= matches!(e, PtyEvent::Bell(_));
+            rang && r.title.as_deref() == Some("busy")
+        });
+        assert!(told, "title {:?}, bell {rang}", run.title);
+
+        run.send("\n");
+        let ended = run.until(soon, |_, e| matches!(e, PtyEvent::Exit(e) if e.code == 7));
+        assert!(ended, "the exit waited for the next frame");
+        // Nothing the title frame skipped may be missing from the screen.
+        for text in ["one", "two", "three"] {
+            assert!(run.shows(text), "{text} was never painted: {:?}", run.grid);
+        }
+    }
+
+    fn screen_text(parser: &SessionParser) -> String {
+        let text = parser.screen().contents();
+        text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n")
+    }
+
+    fn filled(lines: usize) -> SessionParser {
+        let mut parser = vt100::Parser::new_with_callbacks(24, 80, 5000, TermSink::default());
+        for i in 0..lines {
+            parser.process(format!("line{i}\r\n").as_bytes());
+        }
+        parser.process(b"prompt> ");
+        parser
+    }
+
+    fn history(parser: &mut SessionParser) -> String {
+        let (lines, _) = history_lines(parser);
+        lines
+            .iter()
+            .map(|l| l.iter().map(|c| c.0).collect::<String>().trim_end().to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn a_shorter_terminal_keeps_the_newest_rows() {
+        let mut parser = filled(20);
+        resize_parser(&mut parser, 8, 80);
+        let text = screen_text(&parser);
+        assert!(text.ends_with("line19\nprompt>"), "{text}");
+        assert_eq!(parser.screen().cursor_position(), (7, 8), "the cursor stays on the prompt");
+        let all = history(&mut parser);
+        for i in 0..20 {
+            assert!(all.contains(&format!("line{i}\n")), "line{i} was lost:\n{all}");
+        }
+        // Typing goes on where the prompt is.
+        parser.process(b"ls");
+        assert!(screen_text(&parser).ends_with("prompt> ls"));
+    }
+
+    #[test]
+    fn a_shorter_terminal_with_room_to_spare_scrolls_nothing() {
+        let mut parser = filled(3);
+        resize_parser(&mut parser, 8, 80);
+        assert!(screen_text(&parser).starts_with("line0\n"));
+        assert_eq!(parser.screen().cursor_position(), (3, 8));
+    }
+
+    /// Below the cursor is still content: a completion menu, a progress list.
+    #[test]
+    fn rows_below_the_cursor_survive_too() {
+        let mut parser = filled(12);
+        parser.process(b"\r\nmenu1\r\nmenu2\x1b[2A\x1b[9G");
+        assert_eq!(parser.screen().cursor_position(), (12, 8));
+        resize_parser(&mut parser, 8, 80);
+        assert!(screen_text(&parser).ends_with("prompt>\nmenu1\nmenu2"));
+        assert_eq!(parser.screen().cursor_position(), (5, 8));
+    }
+
+    /// The shell's screen is hidden behind an editor, and shrinks with it.
+    #[test]
+    fn the_shells_rows_survive_a_resize_made_inside_a_full_screen_program() {
+        let mut parser = filled(20);
+        parser.process(b"\x1b[31m\x1b[?1049h\x1b[H\x1b[32mtui");
+        resize_parser(&mut parser, 8, 80);
+        assert!(parser.screen().alternate_screen());
+        assert!(screen_text(&parser).starts_with("tui"));
+        parser.process(b"x");
+        assert_eq!(parser.screen().cell(0, 3).unwrap().fgcolor(), vt100::Color::Idx(2));
+        parser.process(b"\x1b[?1049l");
+        assert!(screen_text(&parser).ends_with("line19\nprompt>"), "{}", screen_text(&parser));
+        assert_eq!(parser.screen().cursor_position(), (7, 8));
+        parser.process(b"y");
+        assert_eq!(parser.screen().cell(7, 8).unwrap().fgcolor(), vt100::Color::Idx(1));
+        assert!(history(&mut parser).contains("line0\n"));
+    }
+
+    /// The reader stops wherever a read ended, often inside a sequence.
+    #[test]
+    fn a_resize_between_two_halves_of_a_sequence_leaves_it_whole() {
+        let mut parser = filled(20);
+        parser.process(b"\x1b[3");
+        resize_parser(&mut parser, 8, 80);
+        parser.process(b"1mred");
+        let text = screen_text(&parser);
+        assert!(text.ends_with("prompt> red"), "{text}");
+        assert_eq!(parser.screen().cell(7, 8).unwrap().fgcolor(), vt100::Color::Idx(1));
     }
 }

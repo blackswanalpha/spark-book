@@ -1,12 +1,28 @@
 /* sparkBook — tests for updater error classification */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@bridge/commands", () => ({ isTauri: false }));
+const host = vi.hoisted(() => ({
+  isTauri: false,
+  invoke: vi.fn(),
+  check: vi.fn(),
+  relaunch: vi.fn(),
+}));
+vi.mock("@bridge/commands", () => ({
+  get isTauri() {
+    return host.isTauri;
+  },
+}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: host.invoke }));
+vi.mock("@tauri-apps/plugin-updater", () => ({ check: host.check }));
+vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: host.relaunch }));
 
 import {
+  checkForUpdates,
+  checkForUpdatesOnBoot,
   classifyUpdaterError,
   compareVersions,
   describeFailedInstall,
+  restartToUpdate,
   verifyPendingUpdate,
 } from "./updater";
 
@@ -148,5 +164,95 @@ describe("verifyPendingUpdate", () => {
   it("clears a malformed receipt instead of throwing", async () => {
     localStorage.setItem("spark.update.pending", "{not json");
     expect(await verifyPendingUpdate()).toEqual({ status: "none" });
+  });
+});
+
+describe("installing an update", () => {
+  const ready: string[] = [];
+  const onReady = (e: Event) => ready.push((e as CustomEvent<{ version: string }>).detail.version);
+  const steps: string[] = [];
+
+  /** A release the updater offers, with the steps it is taken through. */
+  const release = (version: string) => ({
+    version,
+    download: vi.fn(async () => void steps.push("download")),
+    install: vi.fn(async () => void steps.push("install")),
+    downloadAndInstall: vi.fn(async () => void steps.push("download", "install")),
+  });
+  const installedAs = (installKind: string) =>
+    host.invoke.mockImplementation(async (cmd: string) => {
+      steps.push(cmd);
+      return cmd === "update_environment"
+        ? { version: "1.0.0", installKind, canSelfUpdate: true, exePath: "/x" }
+        : undefined;
+    });
+  const receipt = () => JSON.parse(localStorage.getItem("spark.update.pending") ?? "null") as { to: string } | null;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    localStorage.clear();
+    vi.clearAllMocks();
+    host.isTauri = true;
+    ready.length = 0;
+    steps.length = 0;
+    window.addEventListener("spark:update:ready", onReady);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    host.isTauri = false;
+    window.removeEventListener("spark:update:ready", onReady);
+  });
+
+  it("announces a boot-time install and leaves the restart to the user", async () => {
+    installedAs("deb");
+    host.check.mockResolvedValue(release("1.1.0"));
+    const toast = { info: vi.fn(), success: vi.fn(), error: vi.fn() };
+    checkForUpdatesOnBoot(toast);
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(steps).toEqual(["update_environment", "download", "install"]);
+    expect(host.relaunch).not.toHaveBeenCalled();
+    expect(ready).toEqual(["1.1.0"]);
+    expect(receipt()?.to).toBe("1.1.0");
+
+    await restartToUpdate();
+    expect(steps.at(-1)).toBe("restart_app");
+  });
+
+  it("announces it again on a second check instead of installing twice", async () => {
+    installedAs("appimage");
+    host.check.mockImplementation(async () => release("1.2.0"));
+    expect(await checkForUpdates()).toBe(true);
+    expect(await checkForUpdates()).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(ready).toEqual(["1.2.0", "1.2.0"]);
+    expect(steps.filter((s) => s === "install")).toHaveLength(1);
+    expect(steps).not.toContain("restart_app");
+  });
+
+  // The Windows installers end the app the moment they start.
+  it.each(["msi", "nsis"])("holds the %s installer back until the restart", async (kind) => {
+    installedAs(kind);
+    const version = kind === "msi" ? "1.3.0" : "1.4.0";
+    host.check.mockResolvedValue(release(version));
+    expect(await checkForUpdates()).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(ready).toEqual([version]);
+    expect(steps).not.toContain("install");
+    expect(receipt()).toBeNull();
+
+    await restartToUpdate();
+    expect(steps).toEqual(["update_environment", "download", "install", "restart_app"]);
+    expect(receipt()?.to).toBe(version);
+  });
+
+  it("reports an installer that did not start, and drops its receipt", async () => {
+    installedAs("msi");
+    const update = release("1.5.0");
+    update.install.mockRejectedValue(new Error("cancelled"));
+    host.check.mockResolvedValue(update);
+    await checkForUpdates();
+    await expect(restartToUpdate()).rejects.toThrow("cancelled");
+    expect(receipt()).toBeNull();
   });
 });

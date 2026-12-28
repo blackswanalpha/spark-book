@@ -26,7 +26,8 @@ async function tauriDialog() {
 
 /* ---------- Types ---------- */
 export interface FileStat { path: string; isFile: boolean; isDir: boolean; size: number; mtime: string }
-export interface DirEntry { name: string; isFile: boolean; isDir: boolean }
+/** The kind is that of what a link leads to. */
+export interface DirEntry { name: string; isFile: boolean; isDir: boolean; isSymlink?: boolean }
 export interface WriteReceipt { path: string; bytes: number; mtime: string; device: number; inode: number }
 export interface DialogFilter { name: string; extensions: string[] }
 export interface OpenDialogOptions { multiple?: boolean; directory?: boolean; filters?: DialogFilter[] }

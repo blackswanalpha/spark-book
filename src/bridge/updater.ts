@@ -7,6 +7,10 @@
    The bug it addresses: the updater reports "installed", the app
    restarts, and comes back on the same version.
 
+   Installing never restarts the app: that would drop unsaved work. It
+   announces `spark:update:ready`, and the shell calls
+   `restartToUpdate()` once the user has agreed.
+
    Three guards, cheapest first:
 
    1. The manifest is not actually newer. If latest.json advertises
@@ -211,14 +215,32 @@ export interface UpdateOptions {
   onInfo?: ToastFn;
   onSuccess?: ToastFn;
   onError?: ToastFn;
-  /** Skip the restart (used by tests and by callers that batch restarts). */
-  noRestart?: boolean;
+}
+
+/** Sent on `window` when an update only needs a restart to take effect. */
+export const UPDATE_READY_EVENT = "spark:update:ready";
+
+export interface UpdateReadyDetail {
+  version: string;
+}
+
+/** The update waiting for a restart, and what is left to do at that point. */
+let ready: { version: string; finish?: () => Promise<void> } | null = null;
+
+function announceReady(version: string): void {
+  window.dispatchEvent(
+    new CustomEvent<UpdateReadyDetail>(UPDATE_READY_EVENT, { detail: { version } }),
+  );
 }
 
 /**
- * Check for an OTA update; download, install and restart when one exists.
+ * Check for an OTA update; download and install it when one exists.
  *
- * Returns true only when an update was installed. A blocked install
+ * Never restarts. The window may hold unsaved work, so the restart is the
+ * user's to start: `spark:update:ready` announces it and
+ * `restartToUpdate()` carries it out.
+ *
+ * Returns true only when an update is ready for that. A blocked install
  * medium returns false with an explanatory toast — never a silent
  * success.
  */
@@ -268,6 +290,13 @@ export async function checkForUpdates(opts?: UpdateOptions): Promise<boolean> {
       return false;
     }
 
+    // Installed by an earlier check and still waiting for its restart.
+    if (ready?.version === update.version) {
+      if (!opts?.silent) opts?.onInfo?.("Update ready", `Restart sparkBook to finish updating to v${ready.version}`);
+      announceReady(ready.version);
+      return true;
+    }
+
     opts?.onInfo?.(
       `Update available — ${update.version}`,
       update.body ? String(update.body).slice(0, 200) : "Downloading…",
@@ -275,7 +304,7 @@ export async function checkForUpdates(opts?: UpdateOptions): Promise<boolean> {
 
     let downloaded = 0;
     let contentLength = 0;
-    await update.downloadAndInstall((e) => {
+    await update.download((e) => {
       switch (e.event) {
         case "Started":
           contentLength = e.data.contentLength ?? 0;
@@ -296,24 +325,33 @@ export async function checkForUpdates(opts?: UpdateOptions): Promise<boolean> {
       }
     });
 
-    // Write the receipt BEFORE restarting. If the restart re-runs the old
-    // binary, the next boot has the evidence to say so.
-    writePending({
-      from: currentVersion,
-      to: update.version,
-      at: new Date().toISOString(),
-      installKind: env?.installKind ?? "unknown",
-    });
-
-    opts?.onSuccess?.("Update installed", `v${update.version} — restarting…`);
-
-    if (!opts?.noRestart) {
-      // Let the toast paint, then restart through the host so the
-      // AppImage indirection is handled.
-      setTimeout(() => {
-        void restartApp();
-      }, 1200);
+    const install = async () => {
+      // The receipt goes first: the restart may re-run the old binary, and
+      // then the next boot has the evidence to say so.
+      writePending({
+        from: currentVersion,
+        to: update.version,
+        at: new Date().toISOString(),
+        installKind: env?.installKind ?? "unknown",
+      });
+      try {
+        await update.install();
+      } catch (err) {
+        writePending(null);
+        throw err;
+      }
+    };
+    // The Windows installers end the app as soon as they start, so there
+    // the install waits for the restart too.
+    if (env?.installKind === "msi" || env?.installKind === "nsis") {
+      ready = { version: update.version, finish: install };
+    } else {
+      await install();
+      ready = { version: update.version };
     }
+
+    opts?.onSuccess?.("Update ready", `Restart sparkBook to finish updating to v${update.version}`);
+    announceReady(update.version);
     return true;
   } catch (err: unknown) {
     const msg = (err as { message?: string })?.message ?? String(err);
@@ -332,24 +370,19 @@ export async function checkForUpdates(opts?: UpdateOptions): Promise<boolean> {
 }
 
 /**
- * Restart the app through the host, falling back to the process plugin.
- * Both resolve the binary the same way (`$APPIMAGE` before `current_exe`),
- * so an updated AppImage is re-executed rather than the mount it replaced.
+ * Restart into the installed update. Call it once unsaved work is dealt
+ * with: nothing is asked from here on. Rejects when the installer or the
+ * restart did not start.
+ *
+ * The host resolves the binary (`$APPIMAGE` before `current_exe`), so an
+ * updated AppImage is re-executed rather than the mount it replaced. There
+ * is no fallback to plugin-process: this has to be the restart that ends
+ * the shells and writes the checkpoint first.
  */
-export async function restartApp(): Promise<void> {
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("restart_app");
-    return;
-  } catch {
-    /* fall through to the plugin */
-  }
-  try {
-    const { relaunch } = await import("@tauri-apps/plugin-process");
-    await relaunch();
-  } catch {
-    /* nothing left to try — the user restarts manually */
-  }
+export async function restartToUpdate(): Promise<void> {
+  await ready?.finish?.();
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("restart_app");
 }
 
 /**

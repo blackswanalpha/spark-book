@@ -36,6 +36,7 @@ export interface ExplorerNode {
   path: string;        // absolute, joined from parent + name
   isDir: boolean;
   isFile: boolean;
+  isLink?: boolean;
 }
 
 /**
@@ -464,13 +465,13 @@ async function nextAvailableDest(targetDir: string, name: string): Promise<strin
  *  snake_case flags, so both spellings are accepted. */
 function toNodes(dir: string, entries: unknown): ExplorerNode[] {
   const list = (Array.isArray(entries) ? entries : []) as Array<{
-    name: string; isDir?: boolean; is_dir?: boolean; isFile?: boolean; is_file?: boolean;
+    name: string; isDir?: boolean; is_dir?: boolean; isFile?: boolean; is_file?: boolean; isSymlink?: boolean;
   }>;
   return list.map((e) => {
     const isDir = Boolean(e.isDir ?? e.is_dir);
     const isFileRaw = e.isFile ?? e.is_file;
     const isFile = isFileRaw !== undefined ? Boolean(isFileRaw) : !isDir;
-    return { name: e.name, path: joinPath(dir, e.name), isDir, isFile };
+    return { name: e.name, path: joinPath(dir, e.name), isDir, isFile, ...(e.isSymlink && { isLink: true }) };
   }).sort(compareNodes);
 }
 
@@ -547,7 +548,8 @@ async function indexTree(get: () => State & Actions, set: (p: Partial<State>) =>
       }
     }
     for (const n of nodes) {
-      if (n.isDir && !INDEX_SKIP.has(n.name) && !n.name.startsWith(".")) queue.push(n.path);
+      // A link can lead back up to a folder that holds it.
+      if (n.isDir && !n.isLink && !INDEX_SKIP.has(n.name) && !n.name.startsWith(".")) queue.push(n.path);
     }
     if (pending.size >= 40) flush();
   }
