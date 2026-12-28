@@ -47,7 +47,7 @@ function decodeEntities(s: string): string {
   return s.replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, (whole, name: string) => {
     if (name[0] === "#") {
       const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : whole;
+      return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
     }
     return ENTITIES[name.toLowerCase()] ?? whole;
   });
@@ -83,23 +83,33 @@ export function parseCueLine(line: string): CueSpan[] {
   return spans;
 }
 
-/** Parse SRT or WebVTT text into cues sorted by start time. Malformed
-    blocks are skipped rather than failing the whole file. */
+/** One line ending for all. `\r\r\n` is a CRLF file that was converted to
+    CRLF once more, not a blank line after every line. */
+const unifyLines = (text: string) => text.replace(/^\uFEFF/, "").replace(/\r\r\n|\r\n|\r/g, "\n");
+
+/**
+ * Parse SRT or WebVTT text into cues sorted by start time. Each timing
+ * line starts a cue and its text runs to the next blank line or the next
+ * timing line, so a file with the blank lines missing keeps its cues.
+ * Malformed cues are skipped rather than failing the whole file.
+ */
 export function parseSubtitles(text: string): Cue[] {
-  const src = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  const lines = unifyLines(text).split("\n");
   const cues: Cue[] = [];
-  for (const block of src.split(/\n[ \t]*\n/)) {
-    const lines = block.split("\n");
-    // SRT puts a counter above the timing line; VTT an optional id.
-    const at = lines.findIndex((l, i) => i < 3 && TIMING.test(l));
-    if (at < 0) continue;
-    const m = TIMING.exec(lines[at])!;
+  for (let i = 0; i < lines.length; i++) {
+    const m = TIMING.exec(lines[i]);
+    if (!m) continue;
+    const body: string[] = [];
+    let j = i + 1;
+    while (j < lines.length && lines[j].trim() !== "" && !TIMING.test(lines[j])) body.push(lines[j++]);
+    // Ran straight into the next cue: its counter is not text of this one.
+    if (j < lines.length && TIMING.test(lines[j]) && /^\s*\d+\s*$/.test(body[body.length - 1] ?? "")) body.pop();
+    i = j - 1;
     const start = parseTimestamp(m[1]);
     const end = parseTimestamp(m[2]);
     if (start == null || end == null || end <= start) continue;
-    const body = lines.slice(at + 1).filter((l) => l.trim() !== "");
-    if (!body.length) continue;
-    cues.push({ start, end, lines: body.map(parseCueLine).filter((l) => l.length) });
+    const spans = body.map(parseCueLine).filter((l) => l.length);
+    if (spans.length) cues.push({ start, end, lines: spans });
   }
   return cues.sort((a, b) => a.start - b.start);
 }
@@ -114,19 +124,27 @@ export function cuesAt(cues: readonly Cue[], time: number): Cue[] {
   return out;
 }
 
+/** Encodings subtitle files are found in. */
+export type SubtitleEncoding = "utf-8" | "utf-16le" | "utf-16be" | "windows-1252";
+
 /**
- * Decode subtitle bytes. Subtitle files are still often Windows-1252
- * or UTF-16, which a UTF-8 read would mangle or reject outright, so the
- * encoding is chosen from the BOM, then strict UTF-8, then 1252.
+ * Subtitle files are still often Windows-1252 or UTF-16, which a UTF-8
+ * read would mangle or reject outright, so the encoding is chosen from
+ * the BOM, then strict UTF-8, then 1252.
  */
-export function decodeSubtitleBytes(bytes: Uint8Array): string {
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes.subarray(2));
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes.subarray(2));
+export function subtitleEncoding(bytes: Uint8Array): SubtitleEncoding {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return "utf-8";
   } catch {
-    return new TextDecoder("windows-1252").decode(bytes);
+    return "windows-1252";
   }
+}
+
+export function decodeSubtitleBytes(bytes: Uint8Array): string {
+  return new TextDecoder(subtitleEncoding(bytes)).decode(bytes);
 }
 
 function stemOf(name: string): string {

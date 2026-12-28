@@ -12,17 +12,21 @@ import type { OpenDoc } from "@store/documents";
 import { Icon } from "@ui/Icon";
 import { extname, isTauri, openWithOS, readFileBase64, stat } from "@bridge/commands";
 import { base64ToBytes, base64ByteLength, formatBytes } from "@lib/binary";
-import { useMediaSource, describeMediaError, type MediaErrorInfo } from "./source";
+import { stemOf } from "@/content/clips";
+import { useMediaSource, useMediaFailure } from "./source";
 import { useMediaElement } from "./useMediaElement";
 import { useTransport } from "./useTransport";
-import { keyToAction } from "./keymap";
-import { formatRate, formatTime } from "./time";
+import { useViewState } from "./session";
+import type { ExportRequest } from "./exports";
+import { useDesk } from "./useDesk";
+import { Desk } from "./Desk";
+import { formatRate, formatRemaining, formatTime } from "./time";
 import { readTags, type AudioTags } from "./tags";
 import { decodePeaks } from "./peaks";
 import { Waveform } from "./Waveform";
 import {
   Seekbar, VolumeControl, MenuPanel, SpeedList, BezelView, ErrorPanel, ShortcutSheet,
-  belongsToControl, keepFocusOnPlayer, useRestoreFocus,
+  actionFor, keepFocusOnPlayer, useKeepFocus,
 } from "./parts";
 
 /** Largest file read for waveform and tags. */
@@ -32,11 +36,6 @@ type Analysis =
   | { state: "idle" | "reading" | "decoding" }
   | { state: "done"; peaks: Float32Array; channels: number }
   | { state: "skipped"; reason: string };
-
-function stemOf(name: string): string {
-  const dot = name.lastIndexOf(".");
-  return dot <= 0 ? name : name.slice(0, dot);
-}
 
 export function AudioPlayer({ doc }: { doc: OpenDoc }) {
   const src = useMediaSource(doc);
@@ -76,12 +75,13 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
       if (!cancelled) setAnalysis({ state: "skipped", reason: "The file could not be read for a waveform." });
     });
     return () => { cancelled = true; };
-  }, [doc.path, doc.raw]);
+    // A new version is the same path with other bytes.
+  }, [doc.path, doc.raw, src.version]);
 
   // Decode once the duration is known: it bounds the decode buffer.
   const durationKnown = Number.isFinite(snap.duration) && snap.duration > 0;
   useEffect(() => {
-    if (!bytes || !durationKnown) return;
+    if (!bytes || !snap.ready) return;
     let cancelled = false;
     setAnalysis({ state: "decoding" });
     decodePeaks(bytes, snap.duration)
@@ -92,44 +92,45 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
     return () => { cancelled = true; };
     // snap.duration is read once per byte buffer on purpose.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bytes, durationKnown]);
+  }, [bytes, snap.ready]);
 
-  const cover = useMemo(() => {
+  const [cover, setCover] = useState<string | null>(null);
+  useEffect(() => {
     const pic = tags?.picture;
-    if (!pic) return null;
-    return URL.createObjectURL(new Blob([pic.data.slice() as unknown as BlobPart], { type: pic.mime }));
+    if (!pic) return;
+    const url = URL.createObjectURL(new Blob([pic.data.slice() as unknown as BlobPart], { type: pic.mime }));
+    setCover(url);
+    return () => { URL.revokeObjectURL(url); setCover(null); };
   }, [tags]);
-  useEffect(() => () => { if (cover) URL.revokeObjectURL(cover); }, [cover]);
 
   const title = tags?.title || stemOf(doc.name);
   const meta = useMemo(
     () => ({ title, artist: tags?.artist, album: tags?.album, artwork: cover ?? undefined }),
     [title, tags?.artist, tags?.album, cover],
   );
-  const t = useTransport(audio, snap, doc.path, meta);
+  const t = useTransport(audio, snap, doc, meta);
 
   /* ---------- UI state ---------- */
   const rootRef = useRef<HTMLDivElement>(null);
   const [speedOpen, setSpeedOpen] = useState(false);
   const [help, setHelp] = useState(false);
-  const [remaining, setRemaining] = useState(false);
-  const [failure, setFailure] = useState<MediaErrorInfo | null>(null);
+  const [remaining, setRemaining] = useViewState(doc.id, "remaining", false);
+  const { failure, onError } = useMediaFailure(audio, src, doc);
+  useKeepFocus(rootRef);
 
-  useEffect(() => { setFailure(null); }, [src.url]);
-  useEffect(() => { rootRef.current?.focus({ preventScroll: true }); }, [doc.id]);
-  useRestoreFocus(rootRef, speedOpen || help);
-
-  const onAudioError = useCallback(() => {
-    const code = audio?.error?.code;
-    if ((code === 2 || code === 4) && src.fallback()) return;
-    setFailure(describeMediaError(code, doc.path ?? doc.name));
-  }, [audio, src, doc.path, doc.name]);
+  const duration = durationKnown ? snap.duration : null;
+  const request = useMemo<ExportRequest>(() => ({
+    media: "audio", name: doc.name, duration, width: null, height: null, codecs: null,
+    range: t.range, frame: 0, framing: "crop", cropAt: 0.5, subtitles: null,
+  }), [doc.name, duration, t.range]);
+  const position = useCallback(() => audio?.currentTime ?? 0, [audio]);
+  const desk = useDesk({ doc, kind: "audio", el: audio, t, frame: position, root: rootRef, fullscreen: false, request });
+  const current = desk.notes.reduce((last, n, i) => (n.time <= snap.time ? i : last), -1);
 
   const openExternal = doc.path && isTauri ? () => { void openWithOS(doc.path!); } : undefined;
 
   const onKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (belongsToControl(e)) return;
-    const a = keyToAction(e, "audio");
+    const a = actionFor(e, "audio");
     if (!a) return;
     let handled = true;
     if (a.type === "help") setHelp((v) => !v);
@@ -137,9 +138,9 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
       if (help) setHelp(false);
       else if (speedOpen) setSpeedOpen(false);
       else handled = false;
-    } else handled = t.run(a);
+    } else handled = desk.run(a) || t.run(a);
     if (handled) e.preventDefault();
-  }, [help, speedOpen, t]);
+  }, [help, speedOpen, desk, t]);
 
   const error = failure ?? (src.error ? { title: "This audio could not be opened.", detail: src.error } : null);
   const subtitle = [tags?.artist, tags?.album, tags?.year].filter(Boolean).join(" · ");
@@ -149,7 +150,7 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
     analysis.state === "done" ? (analysis.channels === 1 ? "mono" : analysis.channels === 2 ? "stereo" : `${analysis.channels} ch`) : null,
   ].filter(Boolean).join(" · ");
   const timeLabel = remaining && durationKnown
-    ? `-${formatTime(snap.duration - snap.time, snap.duration)}`
+    ? formatRemaining(snap.time, snap.duration)
     : formatTime(snap.time, snap.duration);
 
   return (
@@ -161,9 +162,11 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
       onKeyDown={onKeyDown}
     >
       {src.url && (
-        <audio ref={setAudio} src={src.url} preload="metadata" onError={onAudioError} />
+        <audio ref={setAudio} src={src.url} preload="metadata" onError={onError} />
       )}
 
+      <div className={`mp__body ${desk.open ? "has-desk" : ""}`}>
+      <div className="mp__screen">
       <div className="mp-audio">
         <div className="mp-audio__head">
           <div className="mp-audio__art">
@@ -178,58 +181,51 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
 
         <div className="mp-audio__scrub" onMouseDown={keepFocusOnPlayer}>
           {analysis.state === "done" ? (
-            <Waveform peaks={analysis.peaks} time={snap.time} duration={snap.duration} ab={t.ab} onSeek={t.seek} />
+            <Waveform peaks={analysis.peaks} time={snap.time} duration={snap.duration} range={t.range} marks={desk.marks} onSeek={t.seek} />
           ) : (
             <div className="mp-audio__plain">
-              <Seekbar time={snap.time} duration={snap.duration} buffered={snap.buffered} onSeek={t.seek} ab={t.ab} />
-              <p className="mp-audio__note">
-                {analysis.state === "skipped" ? analysis.reason : "Drawing waveform…"}
-              </p>
+              <Seekbar time={snap.time} duration={snap.duration} buffered={snap.buffered} onSeek={t.seek} range={t.range} marks={desk.marks} />
+              {!error && (
+                <p className="mp-audio__note">
+                  {analysis.state === "skipped" ? analysis.reason : "Drawing waveform…"}
+                </p>
+              )}
             </div>
           )}
           <div className="mp-audio__times">
-            <button type="button" className="mp-time" onClick={() => setRemaining((v) => !v)}
+            <button type="button" className="mp-time" onClick={() => setRemaining(!remaining)}
               title={remaining ? "Show elapsed time" : "Show remaining time"}>
               {timeLabel}
             </button>
-            {t.ab.a != null && (
-              <button type="button" className="mp-chip" onClick={t.cycleAB} title="A-B loop (B)">
-                {t.ab.b == null ? `A ${formatTime(t.ab.a, snap.duration)} →` : `A-B ${formatTime(t.ab.a, snap.duration)} – ${formatTime(t.ab.b, snap.duration)}`}
-              </button>
-            )}
             <span className="mp-time mp-time--static">{formatTime(snap.duration)}</span>
           </div>
         </div>
 
         <div className="mp-audio__transport" onMouseDown={keepFocusOnPlayer}>
-          <button type="button" className={`mp-btn ${t.ab.a != null ? "is-on" : ""}`} onClick={t.cycleAB}
-            aria-label="A-B loop" title="A-B loop: set A, set B, clear (B)">
-            <span className="mp-btn__label">A-B</span>
-          </button>
-          <button type="button" className="mp-btn" onClick={() => t.seekBy(-10)} aria-label="Back 10 seconds" title="Back 10 s (J)">
+          <button type="button" className="mp-btn" onClick={() => t.seekBy(-10)} aria-label="Back 10 seconds" title="Back 10 s">
             <Icon name="clock-counter-clockwise" size={20} />
           </button>
           <button type="button" className="mp-btn mp-btn--hero" onClick={t.toggle}
             aria-label={snap.paused ? "Play" : "Pause"} title={snap.paused ? "Play (Space)" : "Pause (Space)"}>
             <Icon name={snap.paused || snap.ended ? "play" : "pause"} size={26} weight="fill" />
           </button>
-          <button type="button" className="mp-btn" onClick={() => t.seekBy(10)} aria-label="Forward 10 seconds" title="Forward 10 s (L)">
+          <button type="button" className="mp-btn" onClick={() => t.seekBy(10)} aria-label="Forward 10 seconds" title="Forward 10 s">
             <Icon name="clock-clockwise" size={20} />
-          </button>
-          <button type="button" className={`mp-btn ${t.loop ? "is-on" : ""}`} onClick={t.toggleLoop}
-            aria-label="Loop" aria-pressed={t.loop} title="Loop (R)">
-            <Icon name="repeat" size={20} />
           </button>
         </div>
 
         <div className="mp-audio__aux" onMouseDown={keepFocusOnPlayer}>
           <VolumeControl volume={snap.volume} muted={snap.muted} onVolume={t.setVolume} onMute={t.toggleMute} />
           <span className="mp__spacer" />
+          <button type="button" className={`mp-btn ${t.loop ? "is-on" : ""}`} onClick={t.toggleLoop}
+            aria-label="Loop" aria-pressed={t.loop} title="Loop (R)">
+            <Icon name="repeat" size={19} />
+          </button>
           <div className="mp-anchor">
             <button type="button" className={`mp-btn mp-btn--text ${speedOpen ? "is-on" : ""}`}
               onClick={() => setSpeedOpen((v) => !v)} aria-label="Playback speed"
               aria-haspopup="dialog" aria-expanded={speedOpen} title="Speed (< >)">
-              {formatRate(snap.rate)}
+              {t.shuttle < 0 ? `−${formatRate(-t.shuttle)}` : formatRate(snap.rate)}
             </button>
             {speedOpen && (
               <MenuPanel title="Speed" onClose={() => setSpeedOpen(false)}>
@@ -237,19 +233,26 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
               </MenuPanel>
             )}
           </div>
+          <button type="button" className={`mp-btn ${desk.open ? "is-on" : ""}`} onClick={() => desk.setOpen(!desk.open)}
+            aria-label="Notes and export" aria-expanded={desk.open} title="Notes and export (D)">
+            <Icon name="checklist" size={19} />
+          </button>
           <button type="button" className="mp-btn" onClick={() => setHelp(true)} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
             <Icon name="keyboard" size={19} />
           </button>
         </div>
       </div>
 
-      {snap.waiting && !error && <div className="mp-spinner mp-spinner--corner" aria-label="Buffering" />}
+      {snap.waiting && !error && <div className="mp-spinner mp-spinner--corner" role="status" aria-label="Loading" />}
       <BezelView bezel={t.bezel} />
       {error && (
-        <ErrorPanel title={error.title} detail={error.detail}
-          onRetry={src.url ? () => { setFailure(null); audio?.load(); } : undefined}
-          onOpenExternal={openExternal} />
+        <ErrorPanel title={error.title} detail={error.detail} onRetry={src.reload} onOpenExternal={openExternal} />
       )}
+      </div>
+      {desk.open && (
+        <Desk desk={desk} t={t} el={audio} kind="audio" duration={snap.duration} current={current} request={request} />
+      )}
+      </div>
       {help && <ShortcutSheet kind="audio" onClose={() => setHelp(false)} />}
     </div>
   );

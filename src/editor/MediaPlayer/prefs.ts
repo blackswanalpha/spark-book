@@ -1,7 +1,7 @@
 /* ============================================================
    sparkBook · src/editor/MediaPlayer/prefs.ts
    What the player remembers between sessions: volume, mute,
-   subtitle size, and where each file was left off.
+   subtitle size, the panel, and where each file was left off.
 
    localStorage can throw (private mode, quota, disabled storage);
    every access is guarded and a failure means "use the default".
@@ -13,6 +13,8 @@ export interface PlayerPrefs {
   volume: number;
   muted: boolean;
   subtitleSize: SubtitleSize;
+  /** Whether the notes and export panel is open beside each kind of player. */
+  desk: { video: boolean; audio: boolean };
 }
 
 const PREFS_KEY = "spark.media.prefs";
@@ -22,7 +24,7 @@ export const RESUME_LIMIT = 200;
 /** Positions closer than this to either end are not worth resuming. */
 export const RESUME_MARGIN = 5;
 
-const DEFAULTS: PlayerPrefs = { volume: 1, muted: false, subtitleSize: "m" };
+const DEFAULTS: PlayerPrefs = { volume: 1, muted: false, subtitleSize: "m", desk: { video: true, audio: false } };
 
 function read<T>(key: string): T | null {
   try {
@@ -45,7 +47,11 @@ export function loadPrefs(): PlayerPrefs {
   const p = read<Partial<PlayerPrefs>>(PREFS_KEY) ?? {};
   const volume = typeof p.volume === "number" && p.volume >= 0 && p.volume <= 1 ? p.volume : DEFAULTS.volume;
   const size = p.subtitleSize === "s" || p.subtitleSize === "l" ? p.subtitleSize : DEFAULTS.subtitleSize;
-  return { volume, muted: p.muted === true, subtitleSize: size };
+  const desk = {
+    video: typeof p.desk?.video === "boolean" ? p.desk.video : DEFAULTS.desk.video,
+    audio: typeof p.desk?.audio === "boolean" ? p.desk.audio : DEFAULTS.desk.audio,
+  };
+  return { volume, muted: p.muted === true, subtitleSize: size, desk };
 }
 
 export function savePrefs(patch: Partial<PlayerPrefs>) {

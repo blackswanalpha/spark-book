@@ -84,6 +84,14 @@ export function useMediaElement(el: HTMLMediaElement | null): MediaSnapshot {
     return () => {
       cancelAnimationFrame(frame);
       for (const ev of EVENTS) el.removeEventListener(ev, refresh);
+      // An element that is only dropped keeps its decoder and its hold on
+      // the file until it is collected. Asked later, because React runs
+      // effects twice in development with the element still in place.
+      window.setTimeout(() => {
+        if (el.isConnected) return;
+        el.removeAttribute("src");
+        el.load();
+      });
     };
   }, [el]);
 

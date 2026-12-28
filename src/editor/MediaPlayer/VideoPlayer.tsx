@@ -9,20 +9,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { OpenDoc } from "@store/documents";
 import { Icon } from "@ui/Icon";
+import { Button } from "@ui/Button";
 import { isTauri, openWithOS, extname, mediaMime } from "@bridge/commands";
-import { useMediaSource, describeMediaError, type MediaErrorInfo } from "./source";
+import { fromFolderOf } from "./paths";
+import { useMediaSource, useMediaInfo, useMediaFailure } from "./source";
+import type { MediaInfo } from "./probe";
 import { useMediaElement } from "./useMediaElement";
 import { useTransport } from "./useTransport";
-import { keyToAction } from "./keymap";
-import { formatRate, formatTime } from "./time";
+import { formatRate, formatRemaining, formatTime } from "./time";
 import { cuesAt } from "./subtitles";
 import { loadPrefs, savePrefs, type SubtitleSize } from "./prefs";
+import { useViewState } from "./session";
 import {
-  useSubtitles, useThumbnailer, useFrameRate, useFullscreen, usePictureInPicture,
+  useSubtitles, useThumbnailer, useFrames, useFullscreen, usePictureInPicture,
 } from "./videoHooks";
+import type { ExportRequest } from "./exports";
+import { useDesk } from "./useDesk";
+import { Desk, type CropSettings } from "./Desk";
+import { CropGuide } from "./CropGuide";
 import {
   Seekbar, VolumeControl, MenuPanel, MenuItem, SpeedList, BezelView, ErrorPanel,
-  ShortcutSheet, belongsToControl, keepFocusOnPlayer, useRestoreFocus,
+  ShortcutSheet, actionFor, keepFocusOnPlayer, useKeepFocus,
 } from "./parts";
 
 type Menu = "speed" | "subs" | "settings";
@@ -36,11 +43,19 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
   const src = useMediaSource(doc);
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const snap = useMediaElement(video);
+  const { failure, info: unplayable, onError } = useMediaFailure(video, src, doc);
+  // ffmpeg reads much that the engine cannot play, so exports work for both.
+  const playable = useMediaInfo(snap.ready ? src.url : null);
+  const info = playable ?? unplayable;
+  const frames = useFrames(video, info?.video?.fps ?? null);
   const meta = useMemo(() => ({ title: doc.name }), [doc.name]);
-  const t = useTransport(video, snap, doc.path, meta);
-  const subs = useSubtitles(doc.path);
+  // At the very end the last frame is still up. Out goes after it.
+  const markTime = useCallback((edge: "in" | "out") => (
+    edge === "out" && video && video.currentTime >= video.duration - 0.001 ? video.duration : Math.floor(frames.now() * 1000 + 1e-3) / 1000
+  ), [video, frames]);
+  const t = useTransport(video, snap, doc, meta, markTime);
+  const subs = useSubtitles(doc.id, doc.path);
   const thumbs = useThumbnailer(src.url);
-  const fps = useFrameRate(video);
   const rootRef = useRef<HTMLDivElement>(null);
   const fs = useFullscreen(rootRef);
   const pip = usePictureInPicture(video);
@@ -48,27 +63,47 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
   const [menu, setMenu] = useState<Menu | null>(null);
   const [help, setHelp] = useState(false);
   const [stats, setStats] = useState(false);
-  const [fill, setFill] = useState(false);
-  const [remaining, setRemaining] = useState(false);
+  const [fill, setFill] = useViewState(doc.id, "fill", false);
+  const [remaining, setRemaining] = useViewState(doc.id, "remaining", false);
   const [subSize, setSubSize] = useState<SubtitleSize>(() => loadPrefs().subtitleSize);
-  const [failure, setFailure] = useState<MediaErrorInfo | null>(null);
-  const [stageH, setStageH] = useState(0);
+  const [stage, setStage] = useState({ width: 0, height: 0 });
   const stageRef = useRef<HTMLDivElement>(null);
 
-  // A new source gets a clean slate.
-  useEffect(() => { setFailure(null); }, [src.url]);
-
-  // Land keyboard focus on the player so Space works straight away.
-  useEffect(() => { rootRef.current?.focus({ preventScroll: true }); }, [doc.id]);
-  useRestoreFocus(rootRef, !!menu || help);
+  // The player has the keyboard from the start, so Space works straight away.
+  useKeepFocus(rootRef);
 
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setStageH(el.clientHeight));
+    const ro = new ResizeObserver(() => setStage({ width: el.clientWidth, height: el.clientHeight }));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  /* ---------- Desk ---------- */
+  const [framing, setFraming] = useViewState(doc.id, "framing", "crop");
+  const [cropAt, setCropAt] = useViewState(doc.id, "cropAt", 0.5);
+  const [guide, setGuide] = useViewState(doc.id, "guide", null);
+  const crop = useMemo<CropSettings>(
+    () => ({ framing, setFraming, at: cropAt, setAt: setCropAt, guide, setGuide }),
+    [framing, setFraming, cropAt, setCropAt, guide, setGuide],
+  );
+  const width = snap.width || info?.video?.width || null;
+  const height = snap.height || info?.video?.height || null;
+  const duration = Number.isFinite(snap.duration) ? snap.duration : null;
+  const request = useMemo<ExportRequest>(() => ({
+    media: "video", name: doc.name, duration, width, height,
+    codecs: info && { video: info.video?.codec ?? null, audio: info.audio?.codec ?? null, reorders: info.video?.reorders },
+    range: t.range, frame: 0, framing, cropAt,
+    subtitles: subs.active ? {
+      path: fromFolderOf(subs.active, doc.path),
+      delay: subs.delay,
+      charset: subs.encoding === "windows-1252" ? subs.encoding : undefined,
+    } : null,
+  }), [doc.name, doc.path, duration, width, height, info, t.range, framing, cropAt, subs.active, subs.delay, subs.encoding]);
+  const desk = useDesk({ doc, kind: "video", el: video, t, frame: frames.now, root: rootRef, fullscreen: fs.active, request });
+  const current = desk.notes.reduce((last, n, i) => (n.time <= snap.time ? i : last), -1);
+  const guided = desk.open && desk.tab === "export" && framing === "crop" ? guide : null;
 
   /* ---------- Idle: hide controls and cursor while watching ---------- */
   const [idle, setIdle] = useState(false);
@@ -80,32 +115,15 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
     idleTimer.current = window.setTimeout(() => setIdle(true), IDLE_MS);
   }, []);
   useEffect(() => () => window.clearTimeout(idleTimer.current), []);
-  const controlsShown = !idle || snap.paused || !!menu || help || overControls || !!failure;
 
-  /* ---------- Errors ---------- */
-  const onVideoError = useCallback(() => {
-    const code = video?.error?.code;
-    // Streaming refused (network) or rejected (format): the in-memory
-    // route is worth one try before giving up.
-    if ((code === 2 || code === 4) && src.fallback()) return;
-    setFailure(describeMediaError(code, doc.path ?? doc.name));
-  }, [video, src, doc.path, doc.name]);
-
-  const retry = useCallback(() => {
-    setFailure(null);
-    video?.load();
-  }, [video]);
+  const error = failure ?? (src.error ? { title: "This video could not be opened.", detail: src.error } : null);
+  const loading = !error && (snap.waiting || !snap.ready);
+  const pictureless = snap.ready && !snap.width && !error;
+  const controlsShown = !idle || snap.paused || !!menu || help || overControls || !!error;
 
   const openExternal = doc.path && isTauri ? () => { void openWithOS(doc.path!); } : undefined;
 
   /* ---------- Actions ---------- */
-  const stepFrame = useCallback((dir: 1 | -1) => {
-    if (!video) return;
-    video.pause();
-    const step = 1 / (fps ?? 30);
-    t.seek(video.currentTime + dir * step);
-  }, [video, fps, t]);
-
   const toggleCaptions = useCallback(() => {
     const wasOn = !!subs.active;
     if (!subs.toggle()) { t.flash("No subtitles. Load a file from the CC menu.", "closed-captioning"); return; }
@@ -125,12 +143,11 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
 
   const onKeyDown = useCallback((e: React.KeyboardEvent) => {
     poke();
-    if (belongsToControl(e)) return;
-    const a = keyToAction(e, "video");
+    const a = actionFor(e, "video");
     if (!a) return;
     let handled = true;
     switch (a.type) {
-      case "frame": stepFrame(a.dir); break;
+      case "frame": frames.step(a.dir); break;
       case "fullscreen": void fs.toggle(); break;
       case "escape":
         if (help) setHelp(false);
@@ -143,10 +160,10 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
       case "subDelay": nudgeDelay(a.ms); break;
       case "stats": setStats((v) => !v); break;
       case "help": setHelp((v) => !v); break;
-      default: handled = t.run(a);
+      default: handled = desk.run(a) || t.run(a);
     }
     if (handled) e.preventDefault();
-  }, [poke, stepFrame, fs, help, menu, pip, toggleCaptions, nudgeDelay, t]);
+  }, [poke, frames, fs, help, menu, pip, toggleCaptions, nudgeDelay, desk, t]);
 
   const onVideoClick = useCallback(() => {
     if (menu) { setMenu(null); return; }
@@ -164,11 +181,10 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
 
   /* ---------- Derived view state ---------- */
   const shownCues = subs.active ? cuesAt(subs.cues, snap.time - subs.delay) : [];
-  const subPx = Math.max(13, Math.min(56, stageH * SUB_SCALE[subSize]));
+  const subPx = Math.max(13, Math.min(56, stage.height * SUB_SCALE[subSize]));
   const timeLabel = remaining && Number.isFinite(snap.duration)
-    ? `-${formatTime(snap.duration - snap.time, snap.duration)}`
+    ? formatRemaining(snap.time, snap.duration)
     : formatTime(snap.time, snap.duration);
-  const error = failure ?? (src.error ? { title: "This video could not be opened.", detail: src.error } : null);
   const started = snap.time > 0 || !snap.paused;
 
   const cls = [
@@ -188,6 +204,8 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
       onPointerMove={poke}
       onPointerDown={poke}
     >
+      <div className={`mp__body ${desk.open ? "has-desk" : ""}`}>
+      <div className="mp__screen">
       <div ref={stageRef} className="mp__stage">
         {src.url && (
           <video
@@ -199,7 +217,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
             style={{ objectFit: fill ? "cover" : "contain" }}
             onClick={onVideoClick}
             onDoubleClick={() => void fs.toggle()}
-            onError={onVideoError}
+            onError={onError}
           />
         )}
 
@@ -225,9 +243,24 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
           </div>
         )}
 
-        {snap.waiting && !error && <div className="mp-spinner" aria-label="Buffering" />}
+        {guided && width && height && !error && (
+          <CropGuide aspect={guided} at={cropAt} width={width} height={height} stage={stage} fill={fill}
+            onAt={setCropAt} onTap={t.toggle} />
+        )}
 
-        {!started && snap.ready && !error && (
+        {pictureless && (
+          <div className="mp-pictureless">
+            <Icon name="music-notes" size={30} />
+            <p>{info?.video
+              ? `The picture is ${info.video.name}, which cannot be shown here. Only the sound plays.`
+              : "This file has sound but no picture."}</p>
+            {info?.video && openExternal && <Button size="sm" icon="arrow-square-out" onClick={openExternal}>Open with the system player</Button>}
+          </div>
+        )}
+
+        {loading && <div className="mp-spinner" role="status" aria-label="Loading" />}
+
+        {!started && snap.ready && !pictureless && !guided && !error && (
           <button type="button" className="mp-bigplay" onClick={t.toggle} aria-label="Play">
             <Icon name="play" size={34} weight="fill" />
           </button>
@@ -241,17 +274,16 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
             name={doc.name}
             via={src.via}
             mime={mediaMime(doc.path ?? doc.name)}
-            fps={fps}
+            info={info}
+            fps={frames.fps}
             snap={snap}
             onClose={() => setStats(false)}
           />
         )}
 
         {error && (
-          <ErrorPanel title={error.title} detail={error.detail} onRetry={src.url ? retry : undefined} onOpenExternal={openExternal} />
+          <ErrorPanel title={error.title} detail={error.detail} onRetry={src.reload} onOpenExternal={openExternal} />
         )}
-
-        {help && <ShortcutSheet kind="video" onClose={() => setHelp(false)} />}
       </div>
 
       <div
@@ -265,43 +297,42 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
           duration={snap.duration}
           buffered={snap.buffered}
           onSeek={t.seek}
-          ab={t.ab}
+          range={t.range}
+          marks={desk.marks}
           preview={preview}
           onHover={onHover}
         />
         <div className="mp__bar">
           <button type="button" className="mp-btn mp-btn--play" onClick={t.toggle}
-            aria-label={snap.paused ? "Play" : "Pause"} title={snap.paused ? "Play (K)" : "Pause (K)"}>
+            aria-label={snap.paused ? "Play" : "Pause"} title={snap.paused ? "Play (Space)" : "Pause (Space)"}>
             <Icon name={snap.paused || snap.ended ? "play" : "pause"} size={20} weight="fill" />
           </button>
-          <button type="button" className="mp-btn" onClick={() => t.seekBy(-10)} aria-label="Back 10 seconds" title="Back 10 s (J)">
+          <button type="button" className="mp-btn mp-btn--skip" onClick={() => t.seekBy(-10)} aria-label="Back 10 seconds" title="Back 10 s">
             <Icon name="clock-counter-clockwise" size={18} />
           </button>
-          <button type="button" className="mp-btn" onClick={() => t.seekBy(10)} aria-label="Forward 10 seconds" title="Forward 10 s (L)">
+          <button type="button" className="mp-btn mp-btn--skip" onClick={() => t.seekBy(10)} aria-label="Forward 10 seconds" title="Forward 10 s">
             <Icon name="clock-clockwise" size={18} />
           </button>
           <VolumeControl volume={snap.volume} muted={snap.muted} onVolume={t.setVolume} onMute={t.toggleMute} />
-          <button type="button" className="mp-time" onClick={() => setRemaining((v) => !v)}
+          <button type="button" className="mp-time" onClick={() => setRemaining(!remaining)}
             title={remaining ? "Show elapsed time" : "Show remaining time"}>
             <span>{timeLabel}</span>
-            <span className="mp-time__sep">/</span>
-            <span>{formatTime(snap.duration)}</span>
+            <span className="mp-time__total"><span className="mp-time__sep">/</span>{formatTime(snap.duration)}</span>
           </button>
 
           <span className="mp__spacer" />
 
-          {t.ab.a != null && (
-            <button type="button" className="mp-chip" onClick={t.cycleAB} title="A-B loop (B)">
-              {t.ab.b == null ? `A ${formatTime(t.ab.a, snap.duration)} →` : `A-B ${formatTime(t.ab.a, snap.duration)} – ${formatTime(t.ab.b, snap.duration)}`}
+          {t.loop && (
+            <button type="button" className="mp-chip" onClick={t.toggleLoop} aria-label="Stop looping" title="Looping. Click to stop (R)">
+              <Icon name="repeat" size={14} />
             </button>
           )}
-          {t.loop && <span className="mp-chip mp-chip--static" title="Loop on (R)"><Icon name="repeat" size={14} /></span>}
 
           <div className="mp-anchor">
             <button type="button" className={`mp-btn mp-btn--text ${menu === "speed" ? "is-on" : ""}`}
               onClick={() => setMenu(menu === "speed" ? null : "speed")}
               aria-label="Playback speed" aria-haspopup="dialog" aria-expanded={menu === "speed"} title="Speed (< >)">
-              {formatRate(snap.rate)}
+              {t.shuttle < 0 ? `−${formatRate(-t.shuttle)}` : formatRate(snap.rate)}
             </button>
             {menu === "speed" && (
               <MenuPanel title="Speed" onClose={() => setMenu(null)}>
@@ -313,7 +344,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
           <div className="mp-anchor">
             <button type="button" className={`mp-btn ${subs.active ? "is-on" : ""}`}
               onClick={() => setMenu(menu === "subs" ? null : "subs")}
-              aria-label="Subtitles" aria-haspopup="dialog" aria-expanded={menu === "subs"} title="Subtitles (C)">
+              aria-label="Subtitles" aria-haspopup="dialog" aria-expanded={menu === "subs"} title="Subtitles (V)">
               <Icon name="closed-captioning" size={19} weight={subs.active ? "fill" : "regular"} />
             </button>
             {menu === "subs" && (
@@ -332,7 +363,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
                   <span>Delay</span>
                   <button type="button" className="mp-btn mp-btn--sm" onClick={() => nudgeDelay(-100)} aria-label="Subtitles earlier" title="Earlier (Z)">−</button>
                   <span className="mp-menu__value">{Math.round(subs.delay * 1000)} ms</span>
-                  <button type="button" className="mp-btn mp-btn--sm" onClick={() => nudgeDelay(100)} aria-label="Subtitles later" title="Later (X)">+</button>
+                  <button type="button" className="mp-btn mp-btn--sm" onClick={() => nudgeDelay(100)} aria-label="Subtitles later" title="Later (Shift+Z)">+</button>
                   {subs.delay !== 0 && (
                     <button type="button" className="mp-btn mp-btn--sm mp-btn--text" onClick={() => subs.setDelay(0)}>Reset</button>
                   )}
@@ -360,20 +391,24 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
               <MenuPanel title="Settings" onClose={() => setMenu(null)}>
                 <div className="mp-menu__list" role="menu">
                   <MenuItem checked={t.loop} onClick={t.toggleLoop} hint="R">Loop</MenuItem>
-                  <MenuItem checked={t.ab.a != null} onClick={t.cycleAB} hint="B">
-                    {t.ab.a == null ? "A-B loop: set A here" : t.ab.b == null ? "A-B loop: set B here" : "A-B loop: clear"}
-                  </MenuItem>
-                  <MenuItem checked={fill} onClick={() => setFill((v) => !v)}>Fill the frame</MenuItem>
-                  <MenuItem checked={stats} onClick={() => setStats((v) => !v)} hint="I">Stats</MenuItem>
+                  <MenuItem checked={fill} onClick={() => setFill(!fill)}>Fill the frame</MenuItem>
+                  <MenuItem checked={stats} onClick={() => setStats((v) => !v)} hint="T">Stats</MenuItem>
+                  {pip.supported && (
+                    <MenuItem checked={pip.active} onClick={() => { setMenu(null); void pip.toggle(); }} hint="P">Picture in picture</MenuItem>
+                  )}
                   <MenuItem onClick={() => { setMenu(null); setHelp(true); }} hint="?">Keyboard shortcuts</MenuItem>
-                  {openExternal && <MenuItem onClick={() => { setMenu(null); openExternal(); }}>Open in system player</MenuItem>}
+                  {openExternal && <MenuItem onClick={() => { setMenu(null); openExternal(); }}>Open with the system player</MenuItem>}
                 </div>
               </MenuPanel>
             )}
           </div>
 
+          <button type="button" className={`mp-btn ${desk.open ? "is-on" : ""}`} onClick={() => desk.setOpen(!desk.open)}
+            aria-label="Notes and export" aria-expanded={desk.open} title="Notes and export (D)">
+            <Icon name="checklist" size={19} />
+          </button>
           {pip.supported && (
-            <button type="button" className={`mp-btn ${pip.active ? "is-on" : ""}`} onClick={() => void pip.toggle()}
+            <button type="button" className={`mp-btn mp-btn--pip ${pip.active ? "is-on" : ""}`} onClick={() => void pip.toggle()}
               aria-label="Picture in picture" title="Picture in picture (P)">
               <Icon name="picture-in-picture" size={19} />
             </button>
@@ -384,17 +419,25 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
           </button>
         </div>
       </div>
+      </div>
+      {desk.open && (
+        <Desk desk={desk} t={t} el={video} kind="video" duration={snap.duration} current={current} request={request} crop={crop} />
+      )}
+      </div>
+
+      {help && <ShortcutSheet kind="video" onClose={() => setHelp(false)} />}
     </div>
   );
 }
 
 /* ---------- Stats overlay ---------- */
 
-function Stats({ video, name, via, mime, fps, snap, onClose }: {
+function Stats({ video, name, via, mime, info, fps, snap, onClose }: {
   video: HTMLVideoElement | null;
   name: string;
   via: string | null;
   mime: string;
+  info: MediaInfo | null;
   fps: number | null;
   snap: ReturnType<typeof useMediaElement>;
   onClose: () => void;
@@ -406,7 +449,8 @@ function Stats({ video, name, via, mime, fps, snap, onClose }: {
     ["Source", via === "asset" ? "Streamed from disk" : via === "blob" ? "Loaded into memory" : "—"],
     ["Resolution", snap.width ? `${snap.width} × ${snap.height}` : "—"],
     ["Viewport", video ? `${video.clientWidth} × ${video.clientHeight}` : "—"],
-    ["Frame rate", fps ? `${fps} fps (measured)` : "measuring…"],
+    ["Codecs", info ? [info.video?.name, info.audio?.name ?? "no sound"].filter(Boolean).join(", ") : "—"],
+    ["Frame rate", fps ? `${Number(fps.toFixed(2))} fps${info?.video?.fps ? "" : " (measured)"}` : "measured while it plays"],
     ["Frames", q ? `${q.droppedVideoFrames} dropped of ${q.totalVideoFrames}` : "—"],
     ["Buffered ahead", ahead ? `${(ahead[1] - snap.time).toFixed(1)} s` : "0 s"],
     ["Position", `${snap.time.toFixed(3)} / ${Number.isFinite(snap.duration) ? snap.duration.toFixed(3) : "?"} s`],

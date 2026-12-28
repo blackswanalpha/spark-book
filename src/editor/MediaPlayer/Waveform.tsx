@@ -9,7 +9,8 @@
 import { useEffect, useRef } from "react";
 import { formatTime } from "./time";
 import { resamplePeaks } from "./peaks";
-import { useScrub } from "./parts";
+import type { MediaRange } from "./session";
+import { TimelineMarks, useScrub, type Mark } from "./parts";
 
 const BAR = 2;
 const GAP = 1;
@@ -41,16 +42,17 @@ function draw(canvas: HTMLCanvasElement, peaks: Float32Array) {
   }
 }
 
-export function Waveform({ peaks, time, duration, ab, onSeek }: {
+export function Waveform({ peaks, time, duration, range, marks, onSeek }: {
   peaks: Float32Array;
   time: number;
   duration: number;
-  ab: { a: number | null; b: number | null };
+  range: MediaRange;
+  marks: readonly Mark[];
   onSeek: (t: number) => void;
 }) {
   const baseRef = useRef<HTMLCanvasElement>(null);
   const playedRef = useRef<HTMLCanvasElement>(null);
-  const { drag, hover, handlers } = useScrub(duration, onSeek);
+  const { drag, hover, mark, handlers } = useScrub(duration, onSeek, marks);
 
   useEffect(() => {
     const redraw = () => {
@@ -84,15 +86,13 @@ export function Waveform({ peaks, time, duration, ab, onSeek }: {
       aria-valuetext={`${formatTime(shown, duration)} of ${formatTime(duration)}`}
       {...handlers}
     >
-      {ab.a != null && (
-        <div className="mp-wave__ab" style={{ left: pct(ab.a), width: ab.b != null && known ? `${((ab.b - ab.a) / duration) * 100}%` : "2px" }} />
-      )}
       <canvas ref={baseRef} className="mp-wave__base" aria-hidden />
       <canvas ref={playedRef} className="mp-wave__played" aria-hidden
         style={{ clipPath: `inset(0 ${(1 - frac) * 100}% 0 0)` }} />
+      <TimelineMarks range={range} marks={marks} duration={duration} />
       <div className="mp-wave__head" style={{ left: `${frac * 100}%` }} />
       {tip != null && known && (
-        <div className="mp-wave__tip" style={{ left: pct(tip) }}>{formatTime(tip, duration)}</div>
+        <div className="mp-wave__tip" style={{ left: pct(tip) }}>{formatTime(mark?.time ?? tip, duration)}{mark && ` ${mark.text}`}</div>
       )}
     </div>
   );

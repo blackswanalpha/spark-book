@@ -8,7 +8,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Icon } from "@ui/Icon";
 import { Button } from "@ui/Button";
 import { formatRate, formatTime, RATES } from "./time";
-import { SHORTCUTS, type MediaKind } from "./keymap";
+import { keyToAction, repeats, SHORTCUTS, type MediaAction, type MediaKind } from "./keymap";
+import type { MediaRange } from "./session";
 import type { Bezel } from "./useTransport";
 
 /* ---------- Pointer → time helper ---------- */
@@ -20,14 +21,32 @@ export function timeAt(el: HTMLElement, clientX: number, duration: number): numb
   return Math.max(0, Math.min(1, f)) * (Number.isFinite(duration) ? duration : 0);
 }
 
+/** A note's place on a timeline. */
+export interface Mark { time: number; text: string; done: boolean }
+const NO_MARKS: readonly Mark[] = [];
+
+/** How close, in pixels, the pointer has to be to a mark to mean it. */
+const MARK_REACH = 5;
+
+/** The mark under the pointer at time `t`, if there is one. */
+function markNear(el: HTMLElement, t: number, duration: number, marks: readonly Mark[]): Mark | null {
+  const reach = (MARK_REACH / Math.max(1, el.getBoundingClientRect().width)) * duration;
+  let best: Mark | null = null;
+  for (const m of marks) {
+    if (Math.abs(m.time - t) <= reach && (!best || Math.abs(m.time - t) < Math.abs(best.time - t))) best = m;
+  }
+  return best;
+}
+
 /**
  * Drag-to-seek over any horizontal timeline. Seeks are coalesced to one
  * per animation frame: a drag across a two-hour file would otherwise
  * queue hundreds of seeks the decoder has to abandon.
  */
-export function useScrub(duration: number, onSeek: (t: number) => void) {
+export function useScrub(duration: number, onSeek: (t: number) => void, marks: readonly Mark[] = NO_MARKS) {
   const [drag, setDrag] = useState<number | null>(null);
   const [hover, setHover] = useState<number | null>(null);
+  const [mark, setMark] = useState<Mark | null>(null);
   const pending = useRef<number | null>(null);
   const frame = useRef(0);
 
@@ -48,13 +67,15 @@ export function useScrub(duration: number, onSeek: (t: number) => void) {
     onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
       if (e.button !== 0 || !Number.isFinite(duration)) return;
       e.currentTarget.setPointerCapture?.(e.pointerId);
-      const t = timeAt(e.currentTarget, e.clientX, duration);
+      const at = timeAt(e.currentTarget, e.clientX, duration);
+      const t = markNear(e.currentTarget, at, duration, marks)?.time ?? at;
       setDrag(t);
       queue(t);
     },
     onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
       const t = timeAt(e.currentTarget, e.clientX, duration);
       setHover(t);
+      setMark(markNear(e.currentTarget, t, duration, marks));
       if (drag != null) { setDrag(t); queue(t); }
     },
     onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
@@ -62,13 +83,35 @@ export function useScrub(duration: number, onSeek: (t: number) => void) {
       cancelAnimationFrame(frame.current);
       frame.current = 0;
       pending.current = null;
-      onSeek(timeAt(e.currentTarget, e.clientX, duration));
+      const at = timeAt(e.currentTarget, e.clientX, duration);
+      onSeek(markNear(e.currentTarget, at, duration, marks)?.time ?? at);
       setDrag(null);
     },
     onPointerCancel: () => setDrag(null),
     onPointerLeave: () => setHover(null),
   };
-  return { drag, hover, handlers };
+  return { drag, hover, mark: hover == null ? null : mark, handlers };
+}
+
+/* ---------- What is drawn on a timeline: the range and the notes ---------- */
+
+export function TimelineMarks({ range, marks, duration }: { range: MediaRange; marks: readonly Mark[]; duration: number }) {
+  if (!Number.isFinite(duration) || duration <= 0) return null;
+  const pct = (t: number) => Math.max(0, Math.min(100, (t / duration) * 100));
+  const from = pct(range.in ?? 0);
+  return (
+    <>
+      {(range.in != null || range.out != null) && (
+        <div
+          className={`mp-range ${range.in == null ? "is-from-start" : ""} ${range.out == null ? "is-to-end" : ""}`}
+          style={{ left: `${from}%`, width: `${pct(range.out ?? duration) - from}%` }}
+        />
+      )}
+      {marks.map((m, i) => (
+        <div key={i} className={`mp-mark ${m.done ? "is-done" : ""}`} style={{ left: `${pct(m.time)}%` }} />
+      ))}
+    </>
+  );
 }
 
 /* ---------- Seekbar ---------- */
@@ -78,14 +121,15 @@ export interface SeekbarProps {
   duration: number;
   buffered: Array<[number, number]>;
   onSeek: (t: number) => void;
-  ab?: { a: number | null; b: number | null };
+  range: MediaRange;
+  marks: readonly Mark[];
   /** Extra tooltip content for the hovered time (video thumbnails). */
   preview?: (t: number) => ReactNode;
   onHover?: (t: number | null) => void;
 }
 
-export function Seekbar({ time, duration, buffered, onSeek, ab, preview, onHover }: SeekbarProps) {
-  const { drag, hover, handlers } = useScrub(duration, onSeek);
+export function Seekbar({ time, duration, buffered, onSeek, range, marks, preview, onHover }: SeekbarProps) {
+  const { drag, hover, mark, handlers } = useScrub(duration, onSeek, marks);
   const known = Number.isFinite(duration) && duration > 0;
   const pct = (t: number) => (known ? `${Math.max(0, Math.min(100, (t / duration) * 100))}%` : "0%");
   const shown = drag ?? time;
@@ -109,19 +153,15 @@ export function Seekbar({ time, duration, buffered, onSeek, ab, preview, onHover
         {buffered.map(([s, e], i) => (
           <div key={i} className="mp-seek__buffer" style={{ left: pct(s), width: known ? `${((e - s) / duration) * 100}%` : 0 }} />
         ))}
-        {ab?.a != null && (
-          <div
-            className={`mp-seek__ab ${ab.b == null ? "is-open" : ""}`}
-            style={{ left: pct(ab.a), width: ab.b != null && known ? `${((ab.b - ab.a) / duration) * 100}%` : undefined }}
-          />
-        )}
         <div className="mp-seek__fill" style={{ width: pct(shown) }} />
+        <TimelineMarks range={range} marks={marks} duration={duration} />
       </div>
       <div className="mp-seek__knob" style={{ left: pct(shown) }} />
       {tipAt != null && known && (
-        <div className="mp-seek__tip" style={{ left: pct(tipAt) }}>
+        <div className={`mp-seek__tip ${preview ? "has-preview" : ""}`} style={{ left: pct(tipAt) }}>
           {preview?.(tipAt)}
-          <span className="mp-seek__tip-time">{formatTime(tipAt, duration)}</span>
+          <span className="mp-seek__tip-time">{formatTime(mark?.time ?? tipAt, duration)}</span>
+          {mark && <span className="mp-seek__tip-note">{mark.text}</span>}
         </div>
       )}
     </div>
@@ -139,10 +179,11 @@ export function VolumeControl({ volume, muted, onVolume, onMute }: {
   volume: number; muted: boolean; onVolume: (v: number) => void; onMute: () => void;
 }) {
   const level = muted ? 0 : volume;
+  const silent = level === 0;
   return (
     <div className="mp-volume">
       <button type="button" className="mp-btn" onClick={onMute}
-        aria-label={muted ? "Unmute" : "Mute"} title={muted ? "Unmute (M)" : "Mute (M)"}>
+        aria-label={silent ? "Unmute" : "Mute"} title={silent ? "Unmute (M)" : "Mute (M)"}>
         <Icon name={volumeIcon(volume, muted)} size={18} />
       </button>
       <input
@@ -165,10 +206,28 @@ export function VolumeControl({ volume, muted, onVolume, onMute }: {
 
 export function MenuPanel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    // Focus the first choice so the menu is usable from the keyboard.
-    ref.current?.querySelector<HTMLElement>("button, input")?.focus({ preventScroll: true });
+    // Focus the choice in force so the menu is usable from the keyboard.
+    const first = ref.current?.querySelector<HTMLElement>("[aria-checked='true']") ?? ref.current?.querySelector<HTMLElement>("button, input");
+    first?.focus();
+    const onOutside = (e: PointerEvent) => {
+      const at = e.target as Element;
+      // The button that opened it closes it, and so does a click on the picture.
+      if (!ref.current?.parentElement?.contains(at) && !at.closest(".mp__video")) close.current();
+    };
+    document.addEventListener("pointerdown", onOutside, true);
+    return () => document.removeEventListener("pointerdown", onOutside, true);
   }, []);
+  const move = (e: React.KeyboardEvent) => {
+    const all = [...(ref.current?.querySelectorAll<HTMLElement>("button, input") ?? [])];
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    const to = e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : null;
+    if (to == null || !all.length) return;
+    e.preventDefault();
+    all[(to + all.length) % all.length].focus();
+  };
   return (
     <div
       ref={ref}
@@ -176,7 +235,8 @@ export function MenuPanel({ title, onClose, children }: { title: string; onClose
       role="dialog"
       aria-label={title}
       onKeyDown={(e) => {
-        if (e.key === "Escape") { e.stopPropagation(); onClose(); }
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); }
+        else move(e);
       }}
     >
       <div className="mp-menu__title">{title}</div>
@@ -233,7 +293,7 @@ export function ErrorPanel({ title, detail, onRetry, onOpenExternal }: {
       <p className="mp-error__title">{title}</p>
       <p className="mp-error__detail">{detail}</p>
       <div className="mp-error__actions">
-        {onOpenExternal && <Button size="sm" variant="primary" icon="arrow-square-out" onClick={onOpenExternal}>Open in system player</Button>}
+        {onOpenExternal && <Button size="sm" variant="primary" icon="arrow-square-out" onClick={onOpenExternal}>Open with the system player</Button>}
         {onRetry && <Button size="sm" variant="secondary" icon="arrow-clockwise" onClick={onRetry}>Try again</Button>}
       </div>
     </div>
@@ -279,24 +339,51 @@ export function ShortcutSheet({ kind, onClose }: { kind: MediaKind; onClose: () 
   );
 }
 
-/** Put focus back on the player when an overlay that held it closes.
-    Otherwise focus falls to <body> and every shortcut stops working. */
-export function useRestoreFocus(ref: React.RefObject<HTMLElement>, overlayOpen: boolean) {
+/**
+ * Keeps the keyboard on the player. When the control that has it goes
+ * away (a menu closes, the big play button has done its job, a note is
+ * finished) focus falls to <body> and every shortcut stops working.
+ */
+export function useKeepFocus(ref: React.RefObject<HTMLElement>): void {
+  const held = useRef<Element | null>(null);
   useEffect(() => {
-    if (overlayOpen) return;
-    const active = document.activeElement;
-    if (!active || active === document.body) ref.current?.focus({ preventScroll: true });
-  }, [overlayOpen, ref]);
+    const el = ref.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    const onIn = (e: FocusEvent) => { held.current = e.target as Element; };
+    el.addEventListener("focusin", onIn);
+    if (el.contains(document.activeElement)) held.current = document.activeElement;
+    return () => el.removeEventListener("focusin", onIn);
+  }, [ref]);
+  useEffect(() => {
+    if (!held.current || held.current.isConnected) return;
+    held.current = null;
+    if (!document.activeElement || document.activeElement === document.body) ref.current?.focus({ preventScroll: true });
+  });
 }
 
-/** True when a key event should be left to the focused control: Space and
-    Enter activate buttons, arrows move range inputs and menus. */
-export function belongsToControl(e: React.KeyboardEvent): boolean {
+const SLIDER_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
+
+/** True when a key press belongs to the control that has focus. Each kind
+    keeps only what it acts on, so K still plays with the volume slider
+    focused and Space does not press a button and play as well. */
+export function belongsToControl(e: Pick<KeyboardEvent, "key"> & { target: EventTarget | null }): boolean {
   const t = e.target as HTMLElement;
-  const tag = t.tagName;
-  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || t.isContentEditable) return e.key !== "Escape";
-  if (tag === "BUTTON") return e.key === " " || e.key === "Enter";
-  return !!t.closest(".mp-menu") && e.key !== "Escape";
+  if (e.key === "Escape") return false;
+  if (t instanceof HTMLInputElement) {
+    if (t.type === "range") return SLIDER_KEYS.has(e.key);
+    return t.type !== "checkbox" || e.key === " ";
+  }
+  if (t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable) return true;
+  return t.tagName === "BUTTON" && (e.key === " " || e.key === "Enter");
+}
+
+/** What a key press on the player asks for, or null when it asks for nothing. */
+export function actionFor(e: React.KeyboardEvent, kind: MediaKind): MediaAction | null {
+  if (e.defaultPrevented || belongsToControl(e)) return null;
+  const a = keyToAction(e, kind);
+  if (a && e.repeat && !repeats(a)) { e.preventDefault(); return null; }
+  return a;
 }
 
 /** Clicking a control with the mouse must not park focus on it, or the
