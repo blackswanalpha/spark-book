@@ -3,7 +3,7 @@
    Central command table consumed by the palette, the menu,
    the title bar's MenuMirror, and keybinding dispatch.
    ============================================================ */
-import { useDocs, switchableModes, type DocMode } from "@store/documents";
+import { useDocs, viewsOf, type DocMode } from "@store/documents";
 import { useTerminal, activeSession } from "@store/terminal";
 import { openFileDialog, openFolderDialog } from "@bridge/commands";
 import { openPath, reopenClosedTab } from "@shell/openDocument";
@@ -177,9 +177,7 @@ export function buildCommands(): CommandSpec[] {
       icon: "mode-code",
       run: () => {
         const a = active(); if (!a) return;
-        // switchableModes keeps binary documents on surfaces built for
-        // their bytes; video, audio and PDF have one surface each.
-        const order = switchableModes(a);
+        const order = viewsOf(a);
         if (order.length < 2) return;
         const at = order.indexOf(a.mode);
         const next = order[(at < 0 ? 0 : at + 1) % order.length];

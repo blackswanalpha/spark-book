@@ -7,6 +7,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TopBar } from "@shell/TopBar";
+import { ViewSwitch } from "@shell/ViewSwitch";
 import { SideBar } from "@shell/SideBar";
 import { TerminalDrawer } from "@shell/TerminalPanel";
 import { SettingsDialog } from "@shell/Settings/SettingsDialog";
@@ -30,7 +31,7 @@ import { shortcutFor, YIELDS, isMac } from "@shell/shortcuts";
 import { useUnsavedGuard } from "@shell/useUnsavedGuard";
 import { ThemeProvider } from "@theme/ThemeProvider";
 import { ToastProvider, useToast } from "@ui/Toast";
-import { basename, docsOnlyIn, useDocs, switchableModes, type DocMode } from "@store/documents";
+import { basename, docsOnlyIn, useDocs, type DocMode } from "@store/documents";
 import { dirName, isUnder, useExplorer } from "@store/explorer";
 import { loadRecents, useRecents } from "@store/recents";
 import { hydrateSettings } from "@store/settings";
@@ -396,7 +397,9 @@ function Shell() {
           sidebarHidden={sidebar.collapsed}
           onShowSidebar={() => sidebar.setCollapsed(false)}
           commands={commands}
-        />
+          >
+            {activeDoc && <ViewSwitch doc={activeDoc} />}
+          </TopBar>
         {/* The terminal can fill this area, so it needs a box of its own. */}
         <div className="app__work">
           {order.length > 0 && (
@@ -425,16 +428,7 @@ function Shell() {
           {/* Never inside a condition: unmounting it ends every shell. */}
           <TerminalDrawer />
         </div>
-        {showStatus && activeDoc && (
-          <StatusBar
-            mode={activeDoc.mode}
-            language={activeDoc.language}
-            line={activeDoc.cursor.line}
-            col={activeDoc.cursor.col}
-            modes={switchableModes(activeDoc)}
-            onModeSelect={(m) => useDocs.getState().setMode(activeDoc.id, m)}
-          />
-        )}
+        {showStatus && activeDoc && <StatusBar doc={activeDoc} />}
       </main>
 
       <SplashScreen ready={bootReady} />

@@ -110,28 +110,6 @@ export const toastVariants: Variants = {
   exit:    { opacity: 0, y: 8, scale: 0.95, transition: transition.fast },
 };
 
-export const splashVariants: Variants = {
-  initial: { opacity: 1 },
-  animate: { opacity: 1 },
-  exit:    { opacity: 0, transition: { duration: duration.slower, ease: ease.out } },
-};
-
-export const splashLogoVariants: Variants = {
-  initial: { opacity: 0, scale: 0.6, rotate: -8 },
-  animate: {
-    opacity: 1,
-    scale: 1,
-    rotate: 0,
-    transition: { type: "spring", stiffness: 180, damping: 16, mass: 1.1 },
-  },
-  exit: { opacity: 0, scale: 0.85, transition: { duration: duration.slow, ease: ease.out } },
-};
-
-export const splashBarVariants: Variants = {
-  initial: { scaleX: 0 },
-  animate: { scaleX: 1, transition: { duration: duration.slower, ease: ease.out } },
-};
-
 /* ----------------------------------------------------------------
    4. Helpers — micro-interactions
    ---------------------------------------------------------------- */

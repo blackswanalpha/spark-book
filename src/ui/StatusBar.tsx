@@ -1,16 +1,12 @@
 /* ============================================================
    sparkBook · src/ui/StatusBar.tsx
-   Status bar segments: mode, language, encoding, Ln:Col. Whether the
-   file is unsaved shows on its tab and in the top bar.
-
-   The mode chip opens a menu of the surfaces this document can be
-   shown in. It used to render as a button with no handler, so it
-   looked clickable and did nothing.
+   Facts about the text being edited: where the cursor is, and how
+   long the piece is when it is prose. Surfaces without a cursor have
+   their own footers, so nothing shows for them.
    ============================================================ */
+import { useDeferredValue, useMemo } from "react";
+import type { DocMode, OpenDoc } from "@store/documents";
 import "./StatusBar.css";
-
-import type { DocMode } from "@store/documents";
-import { DropdownContent, DropdownRoot, DropdownTrigger } from "./Dropdown";
 
 export const MODE_LABELS: Record<DocMode, string> = {
   markdown: "Markdown",
@@ -29,63 +25,36 @@ export const MODE_LABELS: Record<DocMode, string> = {
 };
 
 /** The modes that edit text by line and column. */
-const TEXT: ReadonlySet<DocMode> = new Set(["markdown", "code"]);
+const LINES: ReadonlySet<DocMode> = new Set(["markdown", "code"]);
+const PROSE = /\.(md|markdown|mdx|txt)$/i;
 
-export function StatusBar({
-  mode, language, line, col, modes = [], onModeSelect,
-}: {
-  mode: DocMode;
-  language?: string;
-  line: number;
-  col: number;
-  /** Surfaces the document can switch to, its current one included. */
-  modes?: DocMode[];
-  onModeSelect?: (mode: DocMode) => void;
-}) {
-  const chip = (
-    <>
-      <span className="status__chip">{MODE_LABELS[mode]}</span>
-      {language && <span className="status__lang">{language}</span>}
-    </>
+/** Words in prose, without its front matter. */
+export function countWords(text: string): number {
+  const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
+  return body.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’-]*/gu)?.length ?? 0;
+}
+
+function Words({ text }: { text: string }) {
+  // Counting a long manuscript must not hold up the key that changed it.
+  const settled = useDeferredValue(text);
+  const words = useMemo(() => countWords(settled), [settled]);
+  if (words === 0) return null;
+  return (
+    <span className="status__seg">
+      {words.toLocaleString()} {words === 1 ? "word" : "words"}
+      {words >= 200 && `, ${Math.round(words / 200)} min read`}
+    </span>
   );
-  const switchable = modes.length > 1 && onModeSelect;
+}
 
+export function StatusBar({ doc }: { doc: OpenDoc }) {
+  const lines = LINES.has(doc.mode);
+  if (!lines && doc.mode !== "rich") return null;
   return (
     <footer className="statusbar" role="contentinfo">
-      {switchable ? (
-        <DropdownRoot>
-          <DropdownTrigger asChild>
-            <button
-              type="button"
-              className="status__seg status__mode"
-              aria-label={`Mode: ${MODE_LABELS[mode]}. Switch mode`}
-              title="Switch mode"
-            >
-              {chip}
-            </button>
-          </DropdownTrigger>
-          <DropdownContent
-            align="start"
-            entries={modes.map((m) => ({
-              id: m,
-              label: MODE_LABELS[m],
-              icon: m === mode ? "check" : `mode-${m}`,
-            }))}
-            onSelect={(id) => onModeSelect(id as DocMode)}
-          />
-        </DropdownRoot>
-      ) : (
-        <span className="status__seg" aria-label={`Mode: ${MODE_LABELS[mode]}`}>
-          {chip}
-        </span>
-      )}
+      {PROSE.test(doc.name) && <Words text={doc.raw} />}
       <span className="status__spacer" />
-      {TEXT.has(mode) && (
-        <>
-          <span className="status__seg">UTF-8</span>
-          <span className="status__seg">Ln {line}, Col {col}</span>
-        </>
-      )}
+      {lines && <span className="status__seg">Ln {doc.cursor.line}, Col {doc.cursor.col}</span>}
     </footer>
   );
 }

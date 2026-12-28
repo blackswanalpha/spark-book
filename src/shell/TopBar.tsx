@@ -22,11 +22,13 @@ export interface TopBarProps {
   sidebarHidden: boolean;
   onShowSidebar: () => void;
   commands: CommandSpec[];
+  /** What belongs to the open file, before the window's own buttons. */
+  children?: React.ReactNode;
 }
 
 const send = (event: string, detail?: unknown) => window.dispatchEvent(new CustomEvent(event, { detail }));
 
-export function TopBar({ project, folder, file, dirty, sidebarHidden, onShowSidebar, commands }: TopBarProps) {
+export function TopBar({ project, folder, file, dirty, sidebarHidden, onShowSidebar, commands, children }: TopBarProps) {
   const terminalOpen = useTerminal((s) => s.isOpen);
   const [maximized, setMaximized] = useState(false);
 
@@ -74,6 +76,7 @@ export function TopBar({ project, folder, file, dirty, sidebarHidden, onShowSide
           </>
         )}
       </div>
+      {children}
       <button
         type="button"
         className="topbar__btn"

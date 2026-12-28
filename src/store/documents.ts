@@ -99,6 +99,18 @@ export function switchableModes(doc: Pick<OpenDoc, "mode" | "binary" | "raw" | "
   return TEXT_MODES.filter((m) => m !== "svg" || doc.mode === "svg" || SVG_ROOT.test(doc.raw));
 }
 
+/** The surfaces made for what the document holds. A text file can be put in
+    others by command, but offering rich text for source code helps nobody. */
+export function viewsOf(doc: Pick<OpenDoc, "mode" | "binary" | "raw" | "name">): DocMode[] {
+  const fits = switchableModes(doc);
+  const kind = /\.(md|markdown|mdx|mdown)$/i.test(doc.name) ? ["markdown", "rich", "social", "storyboard"]
+    : /\.html?$/i.test(doc.name) ? ["html"]
+    : /\.svg$/i.test(doc.name) ? ["svg"]
+    : doc.binary || fits.includes("animation") ? fits
+    : [];
+  return fits.filter((m) => m === "code" || m === doc.mode || kind.includes(m));
+}
+
 /** True when documents in `mode` stream from their path and are read-only. */
 export function isStreamMode(mode: DocMode): boolean {
   return STREAM_MODES.includes(mode);

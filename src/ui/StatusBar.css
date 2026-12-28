@@ -1,23 +1,14 @@
 .statusbar {
   display: flex;
   align-items: center;
-  gap: 4px;
   height: 24px;
   padding: 0 10px;
   flex: none;
   border-top: 1px solid var(--border);
   color: var(--text-muted);
   font-size: var(--size-xs);
+  font-variant-numeric: tabular-nums;
   user-select: none;
 }
-.status__seg {
-  display: inline-flex; align-items: center; gap: 6px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--radius-sm);
-}
-.status__mode { background: transparent; border: 0; cursor: pointer; color: inherit; font: inherit; }
-.status__mode:hover, .status__mode[data-state="open"] { background: var(--surface-3); }
-.status__chip { font-weight: 500; color: var(--text); }
+.status__seg { padding: 0 6px; }
 .status__spacer { flex: 1; }
-.status__lang { font-family: var(--font-code); }

@@ -24,7 +24,7 @@ vi.mock("@bridge/commands", () => ({
   copyPath: vi.fn(async () => undefined),
 }));
 
-import { useDocs, basename, isBinaryMode, isStreamMode, switchableModes, type DocMode } from "./documents";
+import { useDocs, basename, isBinaryMode, isStreamMode, switchableModes, viewsOf, type DocMode } from "./documents";
 import { writeFile, writeFileBase64, saveFileDialog, recentsAdd, copyPath } from "@bridge/commands";
 
 const mockedWriteFile = vi.mocked(writeFile);
@@ -395,5 +395,23 @@ describe("streamed documents (video, audio)", () => {
     const img = useDocs.getState().open({ name: "a.png", mode: "image", raw: "QUJD" });
     useDocs.getState().setMode(img, "video");
     expect(useDocs.getState().docs[img].mode).toBe("image");
+  });
+});
+
+describe("viewsOf", () => {
+  const views = (name: string, mode: DocMode, raw = "") => viewsOf({ name, mode, raw, binary: isBinaryMode(mode) });
+  it.each<[string, DocMode, DocMode[]]>([
+    ["app.ts", "code", ["code"]],
+    ["notes.md", "markdown", ["markdown", "rich", "code"]],
+    ["index.html", "html", ["code", "html"]],
+    ["a.post.md", "social", ["social", "markdown", "code"]],
+    ["photo.png", "image", ["image", "imageedit"]],
+    ["clip.mp4", "video", ["video"]],
+    ["scene.sparkanim", "animation", ["animation", "code"]],
+  ])("offers %s only what suits it", (name, mode, expected) => {
+    expect([...views(name, mode)].sort()).toEqual([...expected].sort());
+  });
+  it("keeps the view the user put the file in", () => {
+    expect(views("app.ts", "markdown")).toContain("markdown");
   });
 });
