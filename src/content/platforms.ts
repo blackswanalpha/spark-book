@@ -287,7 +287,10 @@ const EMOJI = /\p{Emoji_Presentation}|\p{Regional_Indicator}|\ufe0f|\u20e3/u;
 const X_LIGHT = [[0, 4351], [8192, 8205], [8208, 8223], [8242, 8247]];
 const X_LINK = 23;
 
+const isAscii = (g: string) => g.length === 1 && g < "\x7f";
+
 function weighX(grapheme: string): number {
+  if (isAscii(grapheme)) return 1;
   if (EMOJI.test(grapheme)) return 2;
   let sum = 0;
   for (const c of grapheme.normalize("NFC")) {
@@ -298,7 +301,7 @@ function weighX(grapheme: string): number {
 }
 
 const utf8 = new TextEncoder();
-const weighThreads = (g: string) => (EMOJI.test(g) ? utf8.encode(g).length : [...g].length);
+const weighThreads = (g: string) => (isAscii(g) ? 1 : EMOJI.test(g) ? utf8.encode(g).length : [...g].length);
 
 /** What the Bluesky app writes in place of a link before it counts.
     https://github.com/bluesky-social/social-app/blob/main/src/lib/strings/url-helpers.ts */
@@ -384,7 +387,22 @@ function parts(text: string): Part[] {
 /** Room that " (3/12)" takes when the total has `digits` digits. */
 const numberRoom = (digits: number) => 4 + 2 * digits;
 
+/** Counting a long text takes milliseconds, and one key press asks for the
+    same counts in several places. */
+const measured = new Map<string, Measure>();
+const KEEP = 1000;
+
 export function measure(platform: PlatformId, text: string): Measure {
+  const key = `${platform}:${text}`;
+  let found = measured.get(key);
+  if (!found) {
+    if (measured.size >= KEEP) measured.clear();
+    measured.set(key, found = measureAnew(platform, text));
+  }
+  return found;
+}
+
+function measureAnew(platform: PlatformId, text: string): Measure {
   const { text: { value: limit }, threads } = PLATFORMS[platform];
   const pieces = parts(text).map((p) => ({ ...p, units: units(platform, p.text, p.start) }));
 
@@ -432,15 +450,15 @@ function clip(ranges: Array<[number, number]>, pieces: Part[]): Array<[number, n
 
 function splitThread(platform: PlatformId, texts: string[], limit: number): string[] {
   if (texts.length === 0) return [""];
-  if (texts.length === 1 && weightOf(units(platform, texts[0])) <= limit) return texts;
+  const lists = texts.map((t) => units(platform, t));
+  if (texts.length === 1 && weightOf(lists[0]) <= limit) return texts;
   for (let digits = 1; ; digits++) {
-    const posts = texts.flatMap((t) => splitText(platform, t, limit - numberRoom(digits)));
+    const posts = texts.flatMap((t, i) => splitText(t, lists[i], limit - numberRoom(digits)));
     if (String(posts.length).length <= digits) return posts.map((p, i) => `${p} (${i + 1}/${posts.length})`);
   }
 }
 
-function splitText(platform: PlatformId, text: string, room: number): string[] {
-  const list = units(platform, text);
+function splitText(text: string, list: Unit[], room: number): string[] {
   const isSpace = (u: Unit) => !text.slice(u.start, u.end).trim();
   const out: string[] = [];
   let i = 0;
