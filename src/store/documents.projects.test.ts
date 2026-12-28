@@ -114,3 +114,17 @@ describe("saveAllDirty", () => {
     expect((await s().saveAllDirty()).saved).toEqual(["/a/x.md"]);
   });
 });
+
+describe("the project's own page", () => {
+  it("shows over the tabs, which stay, and is left by the next file", () => {
+    const { open, showHome } = useDocs.getState();
+    const a = open({ name: "a.md" });
+    const b = open({ name: "b.md" });
+    showHome();
+    expect(useDocs.getState()).toMatchObject({ active: null, order: [a, b] });
+    useDocs.getState().close(b);
+    expect(useDocs.getState()).toMatchObject({ active: null, order: [a] });
+    useDocs.getState().setActive(a);
+    expect(useDocs.getState().active).toBe(a);
+  });
+});

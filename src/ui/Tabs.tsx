@@ -21,7 +21,7 @@ export interface Tab {
 }
 
 export function Tabs({
-  tabs, activeId, onSelect, onClose, onMove, onDoubleClick, children,
+  tabs, activeId, onSelect, onClose, onMove, onDoubleClick, before, children,
 }: {
   tabs: Tab[];
   activeId: string;
@@ -29,6 +29,8 @@ export function Tabs({
   onClose?: (id: string) => void;
   onMove?: (id: string, to: number) => void;
   onDoubleClick?: (id: string) => void;
+  /** Placed ahead of the first tab. */
+  before?: React.ReactNode;
   /** Placed after the last tab. */
   children?: React.ReactNode;
 }) {
@@ -65,6 +67,7 @@ export function Tabs({
 
   return (
     <div className="tabs">
+      {before}
       <div
         className="tabs__list"
         role="tablist"

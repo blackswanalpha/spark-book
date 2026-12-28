@@ -8,7 +8,7 @@
    ============================================================ */
 import { createFile, mkdir } from "@bridge/commands";
 import { hostErrorMessage } from "@bridge/checkpoint";
-import { newPost, postSlug } from "@/content/post";
+import { newPost, postSlug, type PostStatus } from "@/content/post";
 import { newStoryboard } from "@/content/shots";
 import { emptyScene, serializeScene } from "@editor/AnimationBuilder/model";
 import { useDocs, type DocMode } from "@store/documents";
@@ -28,15 +28,18 @@ interface Spec {
   /** Folder under the project, "" for the project itself. */
   folder: string;
   ending: string;
-  text: (title: string) => string;
+  text: (title: string, init: Init) => string;
 }
+
+/** Where a post starts out: a column of the board, or a day. */
+interface Init { status?: PostStatus; date?: string }
 
 export const CREATE: Spec[] = [
   {
     id: "post", label: "post", hint: "Write once, tune it per platform", icon: "mode-social",
     keywords: ["social", "tweet", "x", "linkedin", "instagram", "tiktok", "thread", "caption", "campaign"],
     mode: "social", folder: "posts", ending: ".post.md",
-    text: (title) => newPost({ title }),
+    text: (title, init) => newPost({ title, ...init }),
   },
   {
     id: "storyboard", label: "storyboard", hint: "Script, shots and timings", icon: "mode-storyboard",
@@ -95,10 +98,10 @@ const root = () => useProjects.getState().active()?.rootPath?.replace(/\/$/, "")
 
 /** Start a `kind`, called `title` if one was typed. Resolves to the
     document's id, or null when it could not be made (the user is told). */
-export async function create(kind: CreateKind, title = "", now = new Date()): Promise<string | null> {
+export async function create(kind: CreateKind, title = "", init: Init = {}, now = new Date()): Promise<string | null> {
   const spec = CREATE.find((c) => c.id === kind)!;
   const name = title.trim();
-  const text = spec.text(name);
+  const text = spec.text(name, init);
   const project = root();
   // A canvas has no pixels to write until something is drawn on it.
   if (!project || kind === "image") {
@@ -110,7 +113,7 @@ export async function create(kind: CreateKind, title = "", now = new Date()): Pr
   const folder = spec.folder ? `${project}/${spec.folder}` : project;
   try {
     if (spec.folder) await mkdir(folder);
-    const path = await writeNew(folder, kind === "post" ? `${today(now)}-${base}` : base, spec.ending, text);
+    const path = await writeNew(folder, kind === "post" ? `${init.date?.slice(0, 10) ?? today(now)}-${base}` : base, spec.ending, text);
     return (await openPath(path)).id;
   } catch (e) {
     complain(`Could not create the ${spec.label}`, e);

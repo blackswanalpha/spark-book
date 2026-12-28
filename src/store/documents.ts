@@ -175,6 +175,8 @@ interface Actions {
   takeClosed: () => ClosedTab | undefined;
   /** Focus a document in the project in front, giving it a tab if it has none. */
   setActive: (id: string) => void;
+  /** Show the project's own page, over its tabs. */
+  showHome: () => void;
   /** Move a tab of the project in front to another place in the strip. */
   moveTab: (id: string, to: number) => void;
   /** Bring another project's tabs to the front. */
@@ -369,6 +371,8 @@ return {
   },
 
   setActive: (id) => set((s) => (s.docs[id] ? withTab(s, id) : s)),
+
+  showHome: () => set({ active: null }),
 
   moveTab: (id, to) => set((s) => {
     if (!s.order.includes(id)) return s;

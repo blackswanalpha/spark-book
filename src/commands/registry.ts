@@ -42,8 +42,10 @@ export function buildCommands(): CommandSpec[] {
   /** Go `step` tabs along, around the ends. */
   const cycleTab = (step: 1 | -1) => () => {
     const { order, active, setActive } = useDocs.getState();
-    if (order.length < 2 || !active) return;
-    setActive(order[(order.indexOf(active) + step + order.length) % order.length]);
+    if (order.length === 0) return;
+    // From the project's page the first step lands on an end of the strip.
+    const at = active ? order.indexOf(active) : step > 0 ? -1 : 0;
+    setActive(order[(at + step + order.length) % order.length]);
   };
   const active = () => {
     const a = useDocs.getState().active;
@@ -323,6 +325,7 @@ export function buildCommands(): CommandSpec[] {
       keywords: ["tab", "undo close", "restore"],
       run: attempt("Could not reopen the tab", reopenClosedTab),
     },
+    { id: "view.home", title: "Project Home", category: "View", icon: "home", shortcut: "Alt+Home", keywords: ["dashboard", "posts", "calendar", "tasks", "start"], run: () => useDocs.getState().showHome() },
     { id: "tab.next", title: "Next Tab", category: "View", icon: "arrow-right", shortcut: "Ctrl+Tab", run: cycleTab(1) },
     { id: "tab.prev", title: "Previous Tab", category: "View", icon: "arrow-left", shortcut: "Ctrl+Shift+Tab", run: cycleTab(-1) },
 

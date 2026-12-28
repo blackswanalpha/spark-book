@@ -12,6 +12,7 @@ import { SideBar } from "@shell/SideBar";
 import { TerminalDrawer } from "@shell/TerminalPanel";
 import { SettingsDialog } from "@shell/Settings/SettingsDialog";
 import { Tabs } from "@ui/Tabs";
+import { Icon } from "@ui/Icon";
 import { StatusBar } from "@ui/StatusBar";
 import { Omnibox } from "@shell/omnibox/Omnibox";
 import { ConflictBanner } from "@shell/ConflictBanner";
@@ -231,7 +232,8 @@ function Shell() {
       if (!(await mayDrop(() => docsOnlyIn(useDocs.getState(), id), `Closing ${name} closes its tabs.`))) return;
       await (d?.forget ? removeProject(id) : closeProject(id));
     },
-    "spark:window:close:request": () => void quit(),
+    // Through the window's own close event, where the host also notes its size.
+    "spark:window:close:request": () => { if (isTauri) void getCurrentWindow().close(); else void quit(); },
     "spark:update:restart": async () => {
       if (!(await mayQuit("sparkBook restarts to finish the update."))) return;
       await restartToUpdate().catch((e) => toast.error("Could not restart", hostErrorMessage(e)));
@@ -409,6 +411,18 @@ function Shell() {
               onSelect={useDocs.getState().setActive}
               onClose={(id) => window.dispatchEvent(new CustomEvent("spark:tab:close:request", { detail: { id } }))}
               onMove={useDocs.getState().moveTab}
+              before={(
+                <button
+                  type="button"
+                  className="tabs__home"
+                  aria-label="Project home"
+                  aria-pressed={active === null}
+                  title="Project home (Alt+Home)"
+                  onClick={useDocs.getState().showHome}
+                >
+                  <Icon name="home" size={15} />
+                </button>
+              )}
             />
           )}
           <div className="app__editor">

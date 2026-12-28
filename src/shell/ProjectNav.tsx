@@ -219,7 +219,7 @@ function ProjectGroup({ project, index, count, branch, front, folded, onFold }: 
             className="pnav__main"
             aria-current={front ? "true" : undefined}
             title={[rootPath ?? "Files opened without a folder", index < 9 && `Ctrl+${index + 1}`].filter(Boolean).join("\n")}
-            onClick={() => void show()}
+            onClick={() => { if (front) useDocs.getState().showHome(); else void show(); }}
             onDoubleClick={() => setDraft(name)}
             onAuxClick={(e) => { if (e.button === 1) void onMenu("close"); }}
             onKeyDown={(e) => {

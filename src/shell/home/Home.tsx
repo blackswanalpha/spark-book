@@ -6,7 +6,7 @@
    and see the posts, storyboards and clips it holds. Without one it
    is where a project is opened.
    ============================================================ */
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { DropdownContent, DropdownRoot, DropdownTrigger } from "@ui/Dropdown";
 import { FileIcon } from "@ui/FileIcon";
 import { Icon } from "@ui/Icon";
@@ -26,6 +26,8 @@ import { runTask } from "@shell/project/tasks";
 import { avatarIndex, initials } from "@shell/projects/model";
 import { folderIn, nameOf, useBoards, useContents, type Contents } from "./contents";
 import "./Home.css";
+
+const PostsBoard = lazy(() => import("@editor/PostsBoard").then((m) => ({ default: m.PostsBoard })));
 
 const run = (id: string) => window.dispatchEvent(new CustomEvent("spark:command", { detail: { id } }));
 
@@ -167,7 +169,9 @@ function Holds({ contents, root, recents }: { contents: Contents; root: string; 
 
       {posts.length > 0 && (
         <Section title="Posts">
-          <ul className="home__list">{posts.slice(0, MAX.recents).map((p) => <FileRow key={p} path={p} root={root} />)}</ul>
+          <Suspense fallback={null}>
+            <PostsBoard root={root} paths={posts} onCreate={(init) => void create("post", "", init)} />
+          </Suspense>
         </Section>
       )}
 

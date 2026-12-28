@@ -49,6 +49,7 @@ export function shortcutFor(e: KeyboardEvent): string | null {
   // Tab always takes Ctrl: Cmd+Tab belongs to macOS. By code as well,
   // since WebKitGTK reports Shift+Tab as "Unidentified".
   if (e.ctrlKey && !e.altKey && !e.metaKey && (e.key === "Tab" || e.code === "Tab")) return e.shiftKey ? "tab.prev" : "tab.next";
+  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === "Home") return "view.home";
   if (!(isMac ? e.metaKey : e.ctrlKey) || e.altKey) return null;
   // By physical key: with Shift held the browser reports "~", not "`".
   if (e.code === "Backquote") return e.shiftKey ? "view.terminalNew" : "view.toggleTerminal";

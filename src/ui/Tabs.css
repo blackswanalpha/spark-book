@@ -7,6 +7,20 @@
   padding: 0 8px;
   border-bottom: 1px solid var(--border);
 }
+.tabs__home {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.tabs__home[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
+@media (hover: hover) and (pointer: fine) {
+  .tabs__home:hover { background: var(--surface-3); color: var(--text); }
+}
 .tabs__list {
   display: flex;
   align-items: center;
