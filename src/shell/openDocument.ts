@@ -7,8 +7,9 @@
    site that forgot the difference opened a PNG as mojibake. This
    module owns the choice so the callers only pass a path.
    ============================================================ */
-import { readFile, readFileBase64, recentsAdd, pickMode, isBinaryPath, stat } from "@bridge/commands";
+import { readFile, readFileBase64, pickMode, isBinaryPath, stat } from "@bridge/commands";
 import { useDocs, isBinaryMode, isStreamMode, basename, type DocMode } from "@store/documents";
+import { noteRecent } from "@store/recents";
 
 export interface OpenPathResult {
   id: string;
@@ -62,7 +63,7 @@ async function openInTab(path: string, cursor?: { line: number; col: number }): 
     { name: basename(path) || path, path, mode, raw, binary: isBinaryMode(mode) || isBinaryPath(path), cursor },
     project,
   );
-  await recentsAdd(path).catch(() => {});
+  await noteRecent(path);
   return { id, mode };
 }
 
@@ -82,4 +83,17 @@ export async function openPathAt(path: string, line?: number, col = 1): Promise<
     ),
   );
   return result;
+}
+
+/** Open the tab closed last in this project, where it was. */
+export async function reopenClosedTab(): Promise<boolean> {
+  const tab = useDocs.getState().takeClosed();
+  if (!tab) return false;
+  const { project, path, mode, cursor, scrollTop } = tab;
+  const raw = await readForMode(path, mode);
+  useDocs.getState().open(
+    { name: basename(path) || path, path, mode, raw, binary: isBinaryMode(mode) || isBinaryPath(path), cursor, scrollTop },
+    project,
+  );
+  return true;
 }

@@ -12,9 +12,10 @@
 import { create } from "zustand";
 import type { Document } from "@ir/types";
 import { newId } from "@ir/ids";
-import { writeFile, writeFileBase64, saveFileDialog, recentsAdd, copyPath } from "@bridge/commands";
+import { readFile, readFileBase64, writeFile, writeFileBase64, saveFileDialog, copyPath } from "@bridge/commands";
 import type { DialogFilter } from "@bridge/commands";
 import { LOOSE_ID } from "./projectKey";
+import { noteRecent } from "./recents";
 
 export type DocMode =
   | "markdown"
@@ -28,6 +29,10 @@ export type DocMode =
   | "imageedit"
   /** Keyframe timeline over a `.sparkanim` JSON scene. */
   | "animation"
+  /** Social post composer over a `.post.md` file. */
+  | "social"
+  /** Shot list over a `.shots.md` file. */
+  | "storyboard"
   /** Paged PDF reader. */
   | "pdf"
   /** Streamed video player. Read-only. */
@@ -54,7 +59,12 @@ export interface OpenDoc {
   /** True when `raw` is base64. Set from the mode at open time and kept
       across mode switches (image ⇄ imageedit both hold the same bytes). */
   binary: boolean;
+  /** What the file holds as far as we know: `raw` as last read or saved. */
+  savedRaw: string;
+  /** `raw` differs from `savedRaw`. */
   dirty: boolean;
+  /** Another program changed the file while it had unsaved edits here. */
+  conflict: boolean;
   cursor: { line: number; col: number };
   /** Scroll offset of the editor surface, in px. Persisted per project
       so a restored tab lands where it was left. */
@@ -69,17 +79,24 @@ export function isBinaryMode(mode: DocMode): boolean {
 /** The text surfaces any text document can be shown in. */
 export const TEXT_MODES: readonly DocMode[] = ["markdown", "rich", "code", "html", "svg"];
 
+/** An SVG document: `<svg>` is the first thing in it that is not a prolog. */
+const SVG_ROOT = /^\s*(?:<\?xml[^>]*>\s*|<!DOCTYPE[^>]*>\s*|<!--(?:(?!-->)[\s\S])*-->\s*)*<svg[\s>]/i;
+
 /**
  * The modes `doc` can switch to, its current one included, in cycle
  * order. Binary documents only move between surfaces built for their
  * bytes: a PDF used to cycle into the image viewer, because both are
- * "binary". An animation can also be read as its JSON source.
+ * "binary". An animation can also be read as its JSON source, and only a
+ * document that is an SVG can go to the SVG editor.
  */
-export function switchableModes(doc: Pick<OpenDoc, "mode" | "binary">): DocMode[] {
+export function switchableModes(doc: Pick<OpenDoc, "mode" | "binary" | "raw" | "name">): DocMode[] {
   if (isStreamMode(doc.mode) || doc.mode === "pdf") return [doc.mode];
   if (doc.binary) return ["image", "imageedit"];
-  if (doc.mode === "animation") return ["animation", "code"];
-  return [...TEXT_MODES];
+  if (doc.mode === "animation" || /\.(sparkanim|anim\.json)$/i.test(doc.name)) return ["animation", "code"];
+  // Rich text is left out: it does not keep front matter.
+  if (/\.post\.md$/i.test(doc.name)) return ["social", "markdown", "code"];
+  if (/\.shots\.md$/i.test(doc.name)) return ["storyboard", "markdown", "code"];
+  return TEXT_MODES.filter((m) => m !== "svg" || doc.mode === "svg" || SVG_ROOT.test(doc.raw));
 }
 
 /** True when documents in `mode` stream from their path and are read-only. */
@@ -101,13 +118,21 @@ export function basename(path: string): string {
 
 export type SaveResult =
   | { ok: true; path: string }
-  | { ok: false; reason: "no-active-doc" | "no-path" | "cancelled" | "error"; error?: unknown };
+  /** `conflict`: another program changed the file, so nothing was written. */
+  | { ok: false; reason: "no-active-doc" | "no-path" | "cancelled" | "conflict" | "error"; error?: unknown };
 
 /** One project's tabs. */
 export interface TabGroup {
   order: string[];
   active: string | null;
 }
+
+/** A closed tab, with what it takes to open it where it was. */
+export interface ClosedTab extends Pick<OpenDoc, "mode" | "cursor" | "scrollTop"> {
+  project: string;
+  path: string;
+}
+const MAX_CLOSED = 30;
 
 interface State extends TabGroup {
   /** Every open document, whichever projects show it. */
@@ -116,6 +141,8 @@ interface State extends TabGroup {
   project: string;
   /** The tabs of every other open project, by project id. */
   parked: Record<string, TabGroup>;
+  /** Tabs closed since launch, oldest first. */
+  closed: ClosedTab[];
   history: Record<string, { past: Snapshot[]; future: Snapshot[] }>;
 }
 interface Snapshot { ir: Document; raw: string }
@@ -132,8 +159,12 @@ interface Actions {
   restoreTabs: (project: string, tabs: DocInit[], activePath: string | null) => void;
   /** Close a tab of the project in front. The document goes with its last tab. */
   close: (id: string) => void;
+  /** Take back the tab closed last in the project in front. */
+  takeClosed: () => ClosedTab | undefined;
   /** Focus a document in the project in front, giving it a tab if it has none. */
   setActive: (id: string) => void;
+  /** Move a tab of the project in front to another place in the strip. */
+  moveTab: (id: string, to: number) => void;
   /** Bring another project's tabs to the front. */
   enterProject: (project: string) => void;
   /** Forget a project's tabs, and the documents only it was showing. */
@@ -148,7 +179,14 @@ interface Actions {
   redo: (id: string) => void;
   setName: (id: string, name: string) => void;
   setPath: (id: string, path: string) => void;
-  saveDocument: (id: string) => Promise<SaveResult>;
+  /** Write a document to its file. Refuses when another program has
+      changed the file since it was read, unless told to `overwrite`. */
+  saveDocument: (id: string, opts?: { overwrite?: boolean }) => Promise<SaveResult>;
+  /** Replace the text with what the file holds. Rejects if it cannot be read. */
+  revert: (id: string) => Promise<void>;
+  /** Compare documents with their files: take in a change to one with no
+      unsaved edits, and flag it as a conflict on one that has some. */
+  checkDisk: (ids: string[]) => Promise<void>;
   saveDocumentAs: (
     id: string,
     opts?: { defaultPath?: string; filters?: DialogFilter[] }
@@ -197,7 +235,21 @@ function without<T>(map: Record<string, T>, ids: Iterable<string>): Record<strin
   return next;
 }
 
+/** Editors hand over text a moment after it is typed. Make them do it now,
+    before anything asks what is unsaved. They answer synchronously. */
+export function flushSurfaces(id?: string) {
+  window.dispatchEvent(new CustomEvent("spark:surface:flush", { detail: { id } }));
+}
+
+const readDisk = (doc: OpenDoc) => (doc.binary ? readFileBase64 : readFile)(doc.path as string);
+
+/** Saves begun and ended per document, so odd means one is under way. A
+    disk check that overlaps a save has read a file that no longer counts. */
+const writes = new Map<string, number>();
+const countWrite = (id: string) => writes.set(id, (writes.get(id) ?? 0) + 1);
+
 function createDoc(init: DocInit): OpenDoc {
+  const raw = init.raw ?? "";
   return {
     id: newId("doc"),
     path: init.path ?? null,
@@ -205,9 +257,11 @@ function createDoc(init: DocInit): OpenDoc {
     mode: init.mode ?? "markdown",
     language: init.language,
     ir: init.ir ?? { version: 1, blocks: [] },
-    raw: init.raw ?? "",
+    raw,
     binary: init.binary ?? isBinaryMode(init.mode ?? "markdown"),
+    savedRaw: raw,
     dirty: false,
+    conflict: false,
     cursor: init.cursor ?? { line: 1, col: 1 },
     scrollTop: init.scrollTop ?? 0,
   };
@@ -217,9 +271,23 @@ function findByPath(docs: Record<string, OpenDoc>, path: string | null | undefin
   return path ? Object.values(docs).find((d) => d.path === path) : undefined;
 }
 
-export const useDocs = create<State & Actions>((set, get) => ({
+export const useDocs = create<State & Actions>((set, get) => {
+/** The file now holds `text`. The document is clean if it still says that. */
+const settle = (id: string, text: string, patch: Partial<OpenDoc> = {}) => set((s) => {
+  const doc = s.docs[id];
+  if (!doc) return s;
+  return { docs: { ...s.docs, [id]: { ...doc, ...patch, savedRaw: text, dirty: doc.raw !== text, conflict: false } } };
+});
+
+/** Take the file's text into the document. The text it replaces can be undone to. */
+const adopt = (id: string, text: string) => {
+  get().setRaw(id, text);
+  settle(id, text);
+};
+
+return {
   docs: {}, order: [], active: null,
-  project: LOOSE_ID, parked: {},
+  project: LOOSE_ID, parked: {}, closed: [],
   history: {},
 
   open: (init, project) => {
@@ -274,11 +342,27 @@ export const useDocs = create<State & Actions>((set, get) => ({
     // the last tab loses the user's place when they close a middle tab.
     const active =
       s.active === id ? (order[Math.min(closedIndex, order.length - 1)] ?? null) : s.active;
-    if (shownElsewhere(s, s.project).has(id)) return { order, active };
-    return { docs: without(s.docs, [id]), history: without(s.history, [id]), order, active };
+    const { path, mode, cursor, scrollTop } = s.docs[id];
+    const closed = path ? [...s.closed, { project: s.project, path, mode, cursor, scrollTop }].slice(-MAX_CLOSED) : s.closed;
+    if (shownElsewhere(s, s.project).has(id)) return { order, active, closed };
+    return { docs: without(s.docs, [id]), history: without(s.history, [id]), order, active, closed };
   }),
 
+  takeClosed: () => {
+    const { closed, project } = get();
+    const last = closed.filter((t) => t.project === project).pop();
+    if (last) set({ closed: closed.filter((t) => t !== last) });
+    return last;
+  },
+
   setActive: (id) => set((s) => (s.docs[id] ? withTab(s, id) : s)),
+
+  moveTab: (id, to) => set((s) => {
+    if (!s.order.includes(id)) return s;
+    const order = s.order.filter((x) => x !== id);
+    order.splice(Math.max(0, to), 0, id);
+    return { order };
+  }),
 
   enterProject: (project) => set((s) => {
     if (project === s.project) return s;
@@ -321,7 +405,7 @@ export const useDocs = create<State & Actions>((set, get) => ({
       if (!current) return s;
       const past = s.history[id]?.past ?? [];
       return {
-        docs: { ...s.docs, [id]: { ...current, raw, dirty: true } },
+        docs: { ...s.docs, [id]: { ...current, raw, dirty: raw !== current.savedRaw } },
         history: {
           ...s.history,
           [id]: { past: [...past, { ir: current.ir, raw: current.raw }].slice(-100), future: [] },
@@ -358,9 +442,7 @@ export const useDocs = create<State & Actions>((set, get) => ({
     return { docs: { ...s.docs, [id]: { ...doc, scrollTop } } };
   }),
 
-  markClean: (id) => set((s) => (
-    s.docs[id] ? { docs: { ...s.docs, [id]: { ...s.docs[id], dirty: false } } } : s
-  )),
+  markClean: (id) => settle(id, get().docs[id]?.raw ?? ""),
 
   undo: (id) => set((s) => {
     const h = s.history[id];
@@ -368,7 +450,7 @@ export const useDocs = create<State & Actions>((set, get) => ({
     const prev = h.past[h.past.length - 1];
     const cur = s.docs[id];
     return {
-      docs: { ...s.docs, [id]: { ...cur, ir: prev.ir, raw: prev.raw, dirty: true } },
+      docs: { ...s.docs, [id]: { ...cur, ir: prev.ir, raw: prev.raw, dirty: prev.raw !== cur.savedRaw } },
       history: { ...s.history, [id]: { past: h.past.slice(0, -1), future: [{ ir: cur.ir, raw: cur.raw }, ...h.future] } },
     };
   }),
@@ -379,7 +461,7 @@ export const useDocs = create<State & Actions>((set, get) => ({
     const next = h.future[0];
     const cur = s.docs[id];
     return {
-      docs: { ...s.docs, [id]: { ...cur, ir: next.ir, raw: next.raw, dirty: true } },
+      docs: { ...s.docs, [id]: { ...cur, ir: next.ir, raw: next.raw, dirty: next.raw !== cur.savedRaw } },
       history: { ...s.history, [id]: { past: [...h.past, { ir: cur.ir, raw: cur.raw }], future: h.future.slice(1) } },
     };
   }),
@@ -391,7 +473,8 @@ export const useDocs = create<State & Actions>((set, get) => ({
     s.docs[id] ? { docs: { ...s.docs, [id]: { ...s.docs[id], path } } } : s
   )),
 
-  saveDocument: async (id) => {
+  saveDocument: async (id, opts) => {
+    flushSurfaces(id);
     const doc = get().docs[id];
     if (!doc) return { ok: false, reason: "no-active-doc" };
     if (doc.path == null) return { ok: false, reason: "no-path" };
@@ -400,28 +483,72 @@ export const useDocs = create<State & Actions>((set, get) => ({
     // writing it would truncate the media file to zero bytes.
     if (isStreamMode(doc.mode)) return { ok: true, path };
     const written = doc.raw;
+    countWrite(id);
     try {
+      if (!opts?.overwrite) {
+        // A file that cannot be read has nothing in it to lose.
+        const onDisk = await readDisk(doc).catch(() => written);
+        if (onDisk !== written && onDisk !== doc.savedRaw) {
+          set((s) => (s.docs[id] ? { docs: { ...s.docs, [id]: { ...s.docs[id], conflict: true } } } : s));
+          return { ok: false, reason: "conflict" };
+        }
+      }
       await (doc.binary ? writeFileBase64(path, written) : writeFile(path, written));
-      // Only clean when the buffer still matches what reached disk. Edits
-      // made while the write was in flight must stay dirty, or they are
-      // silently dropped on the next close.
-      if (get().docs[id]?.raw === written) get().markClean(id);
-      get().setName(id, basename(path));
-      await recentsAdd(path).catch(() => {});
+      settle(id, written, { name: basename(path) });
+      await noteRecent(path);
       return { ok: true, path };
     } catch (error) {
       return { ok: false, reason: "error", error };
+    } finally {
+      countWrite(id);
     }
   },
 
-  saveDocumentAs: async (id, opts) => {
+  revert: async (id) => {
     const doc = get().docs[id];
+    if (!doc?.path || isStreamMode(doc.mode)) return;
+    adopt(id, await readDisk(doc));
+  },
+
+  checkDisk: async (ids) => {
+    await Promise.all(ids.map(async (id) => {
+      const doc = get().docs[id];
+      const saves = writes.get(id) ?? 0;
+      if (!doc?.path || isStreamMode(doc.mode) || saves % 2) return;
+      let onDisk: string;
+      try {
+        onDisk = await readDisk(doc);
+      } catch {
+        return; // deleted: the text stays here, and saving puts the file back
+      }
+      flushSurfaces(id);
+      const now = get().docs[id];
+      if (!now || now.path !== doc.path || (writes.get(id) ?? 0) !== saves) return;
+      if (onDisk === now.savedRaw || onDisk === now.raw) {
+        if (now.conflict || onDisk !== now.savedRaw) settle(id, onDisk);
+      } else if (now.dirty) {
+        set((s) => ({ docs: { ...s.docs, [id]: { ...now, conflict: true } } }));
+      } else {
+        adopt(id, onDisk);
+      }
+    }));
+  },
+
+  saveDocumentAs: async (id, opts) => {
+    const { docs, project } = get();
+    const doc = docs[id];
     if (!doc) return { ok: false, reason: "no-active-doc" };
+    // A file that has never been saved belongs in the project's folder.
+    const inProject = project === LOOSE_ID ? doc.name : `${project.replace(/\/$/, "")}/${doc.name}`;
     const path = await saveFileDialog({
-      defaultPath: opts?.defaultPath ?? doc.path ?? doc.name,
+      defaultPath: opts?.defaultPath ?? doc.path ?? inProject,
       filters: opts?.filters,
     });
     if (path == null || path === "") return { ok: false, reason: "cancelled" };
+    if (findByPath(get().docs, path) && path !== doc.path) {
+      return { ok: false, reason: "error", error: new Error(`${basename(path)} is open in another tab. Close that tab first, or pick another name.`) };
+    }
+    flushSurfaces(id);
     // A streamed document has no buffer to write, so Save As is a copy.
     if (isStreamMode(doc.mode)) {
       if (doc.path == null) return { ok: false, reason: "no-path" };
@@ -429,7 +556,7 @@ export const useDocs = create<State & Actions>((set, get) => ({
         if (path !== doc.path) await copyPath(doc.path, path);
         get().setPath(id, path);
         get().setName(id, basename(path));
-        await recentsAdd(path).catch(() => {});
+        await noteRecent(path);
         return { ok: true, path };
       } catch (error) {
         // The host copy never overwrites, even when the dialog asked.
@@ -443,15 +570,16 @@ export const useDocs = create<State & Actions>((set, get) => ({
     // Read the buffer *after* the dialog resolves: the user may have kept
     // typing while it was open, and `doc` above is a pre-dialog snapshot.
     const written = get().docs[id]?.raw ?? doc.raw;
+    countWrite(id);
     try {
       await (doc.binary ? writeFileBase64(path, written) : writeFile(path, written));
-      get().setPath(id, path);
-      get().setName(id, basename(path));
-      if (get().docs[id]?.raw === written) get().markClean(id);
-      await recentsAdd(path).catch(() => {});
+      settle(id, written, { path, name: basename(path) });
+      await noteRecent(path);
       return { ok: true, path };
     } catch (error) {
       return { ok: false, reason: "error", error };
+    } finally {
+      countWrite(id);
     }
   },
 
@@ -472,13 +600,16 @@ export const useDocs = create<State & Actions>((set, get) => ({
         saved.push(result.path);
       } else if (result.reason === "cancelled") {
         cancelled = true;
+      } else if (result.reason === "conflict") {
+        errors.push({ id, error: new Error(`${get().docs[id]?.name} was changed by another program. Open it to choose which version to keep.`) });
       } else if (result.reason === "error") {
         errors.push({ id, error: result.error });
       }
     }
     return { saved, cancelled, errors };
   },
-}));
+};
+});
 
 /* helpers */
 export const activeDoc = () => {

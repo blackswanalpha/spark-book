@@ -20,6 +20,8 @@ export const MODE_LABELS: Record<DocMode, string> = {
   image: "Image viewer",
   imageedit: "Image editor",
   animation: "Animation",
+  social: "Social post",
+  storyboard: "Storyboard",
   pdf: "PDF",
   video: "Video",
   audio: "Audio",

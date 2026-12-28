@@ -111,7 +111,7 @@ export const MAX_EXPANDED = 200;
 
 const DOC_MODES: DocMode[] = [
   "markdown", "rich", "code", "html", "svg",
-  "image", "imageedit", "animation", "pdf", "video", "audio",
+  "image", "imageedit", "animation", "pdf", "video", "audio", "social", "storyboard",
 ];
 
 export const EMPTY_WORKSPACE: Workspace = {

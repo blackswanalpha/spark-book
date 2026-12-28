@@ -11,24 +11,9 @@ const isTauri = typeof window !== "undefined" &&
   ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  if (isTauri) {
-    try {
-      return (await tInvoke<T>(cmd, args)) as T;
-    } catch (e: unknown) {
-      // WebKitGTK on Linux often logs "IPC custom protocol failed → postMessage fallback"
-      // and may surface as TypeError: Load failed or "Couldn't find callback id" after
-      // a reload/HMR while Rust is still processing. Fall back to the in-memory mock
-      // so the UI remains usable in `vite` dev without a hard crash, and avoid
-      // spamming unhandled rejections. Real Tauri errors still propagate after the
-      // fallback check below.
-      const msg = String((e as Error)?.message ?? e ?? "");
-      if (msg.includes("Load failed") || msg.includes("callback id") || msg.includes("custom protocol")) {
-        console.warn(`[bridge] invoke "${cmd}" fell back to mock (Tauri IPC unavailable):`, msg);
-        return mock<T>(cmd, args);
-      }
-      throw e;
-    }
-  }
+  // Never the fallback below when there is a host: it would answer a
+  // failed save from memory, and the file would look saved.
+  if (isTauri) return tInvoke<T>(cmd, args);
   // Browser-only fallback (mocked fs)
   return mock<T>(cmd, args);
 }
@@ -906,6 +891,7 @@ export function mediaMime(path: string): string {
  *  - .sparkanim → "animation"
  *  - .svg  → "svg"
  *  - .html / .htm → "html" (webview preview)
+ *  - .post.md → "social", .shots.md → "storyboard"
  *  - .md / .markdown → "markdown"
  *  - everything else, .json included → "code". JSON used to open in
  *    "rich", which cannot show it and wrote HTML over it on the first
@@ -921,12 +907,15 @@ export function pickMode(path: string): ModeName {
   if (lower.endsWith(".sparkanim") || lower.endsWith(".anim.json")) return "animation";
   if (lower.endsWith(".svg")) return "svg";
   if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
+  if (lower.endsWith(".post.md")) return "social";
+  if (lower.endsWith(".shots.md")) return "storyboard";
   if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "markdown";
   return "code";
 }
 
 type ModeName =
   | "markdown" | "rich" | "code" | "html" | "svg"
-  | "image" | "imageedit" | "animation" | "pdf" | "video" | "audio";
+  | "image" | "imageedit" | "animation" | "pdf" | "video" | "audio"
+  | "social" | "storyboard";
 
 export { isTauri };

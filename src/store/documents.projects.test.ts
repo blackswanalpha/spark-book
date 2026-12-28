@@ -3,6 +3,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 vi.mock("@bridge/commands", () => ({
+  readFile: vi.fn(async () => { throw { kind: "NotFound" }; }),
   writeFile: vi.fn(async (path: string) => ({ path })),
   writeFileBase64: vi.fn(async (path: string) => ({ path })),
   saveFileDialog: vi.fn(async () => null),

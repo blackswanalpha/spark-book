@@ -2,6 +2,9 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 vi.mock("@bridge/commands", () => ({
+  // Nothing on disk to compare with. documents.disk.test.ts has a disk.
+  readFile: vi.fn(async () => { throw { kind: "NotFound" }; }),
+  readFileBase64: vi.fn(async () => { throw { kind: "NotFound" }; }),
   writeFile: vi.fn(async (_path, _contents) => ({
     path: _path,
     bytes: _contents.length,
@@ -21,7 +24,7 @@ vi.mock("@bridge/commands", () => ({
   copyPath: vi.fn(async () => undefined),
 }));
 
-import { useDocs, basename, isBinaryMode, isStreamMode, switchableModes } from "./documents";
+import { useDocs, basename, isBinaryMode, isStreamMode, switchableModes, type DocMode } from "./documents";
 import { writeFile, writeFileBase64, saveFileDialog, recentsAdd, copyPath } from "@bridge/commands";
 
 const mockedWriteFile = vi.mocked(writeFile);
@@ -324,12 +327,25 @@ describe("binary documents", () => {
     expect(useDocs.getState().docs[id].mode).toBe("pdf");
   });
 
+  it("offers the SVG editor only for an SVG", () => {
+    const offered = (raw: string) => switchableModes({ name: "a.txt", mode: "code", raw, binary: false }).includes("svg");
+    expect(offered("<svg xmlns='x'></svg>")).toBe(true);
+    expect(offered("<?xml version='1.0'?>\n<!-- made by hand -->\n<svg>")).toBe(true);
+    expect(offered("# Notes about <svg>")).toBe(false);
+    expect(offered("<svgfoo>")).toBe(false);
+  });
+
   it("lists the surfaces each kind of document can switch to", () => {
-    expect(switchableModes({ mode: "markdown", binary: false })).toEqual(["markdown", "rich", "code", "html", "svg"]);
-    expect(switchableModes({ mode: "image", binary: true })).toEqual(["image", "imageedit"]);
-    expect(switchableModes({ mode: "pdf", binary: true })).toEqual(["pdf"]);
-    expect(switchableModes({ mode: "video", binary: true })).toEqual(["video"]);
-    expect(switchableModes({ mode: "animation", binary: false })).toEqual(["animation", "code"]);
+    const modes = (name: string, mode: DocMode, raw = "", binary = false) => switchableModes({ name, mode, raw, binary });
+    expect(modes("a.md", "markdown")).toEqual(["markdown", "rich", "code", "html"]);
+    expect(modes("a.png", "image", "", true)).toEqual(["image", "imageedit"]);
+    expect(modes("a.pdf", "pdf", "", true)).toEqual(["pdf"]);
+    expect(modes("a.mp4", "video", "", true)).toEqual(["video"]);
+    expect(modes("a.sparkanim", "animation")).toEqual(["animation", "code"]);
+    // Shown as its source, it can still go back.
+    expect(modes("a.sparkanim", "code")).toEqual(["animation", "code"]);
+    expect(modes("launch.post.md", "code")).toEqual(["social", "markdown", "code"]);
+    expect(modes("teaser.shots.md", "storyboard")).toEqual(["storyboard", "markdown", "code"]);
   });
 });
 

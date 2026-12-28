@@ -1,0 +1,23 @@
+/* A desktop call that fails has to say so. The in-memory files behind
+   the browser preview must never answer for the real disk. */
+import { describe, it, expect, vi } from "vitest";
+
+const invoke = vi.hoisted(() => vi.fn());
+vi.hoisted(() => { (globalThis as Record<string, unknown>).window && ((window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}); });
+vi.mock("@tauri-apps/api/core", () => ({ invoke, convertFileSrc: (p: string) => p }));
+
+import { writeFile, readFile } from "./commands";
+
+describe("a host call that fails", () => {
+  for (const msg of ["Load failed", "Couldn't find callback id 7", "IPC custom protocol failed"]) {
+    it(`rejects a save (${msg})`, async () => {
+      invoke.mockRejectedValueOnce(new TypeError(msg));
+      await expect(writeFile("/real/notes.md", "text")).rejects.toThrow(msg);
+    });
+  }
+
+  it("rejects a read instead of inventing a file", async () => {
+    invoke.mockRejectedValueOnce(new TypeError("Load failed"));
+    await expect(readFile("/welcome.md")).rejects.toThrow("Load failed");
+  });
+});
