@@ -3,7 +3,6 @@
    ============================================================ */
 .topbar {
   flex: none;
-  container: topbar / inline-size;
   position: relative;
   z-index: 6; /* above the terminal when it fills the window */
   display: flex;

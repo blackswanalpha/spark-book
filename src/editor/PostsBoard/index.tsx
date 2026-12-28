@@ -7,6 +7,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
+import { useWidthSteps } from "@ui/useWidthSteps";
 import { openPath } from "@shell/openDocument";
 import { POST_STATUSES, type Post, type PostPatch, type PostStatus } from "@/content/post";
 import { STATUS_ICON, STATUS_LABEL } from "../SocialComposer/statuses";
@@ -29,6 +30,8 @@ type View = "board" | "calendar";
 const VIEW_KEY = "spark.posts.view";
 /** Posted posts shown before the rest are asked for. */
 const RECENT = 12;
+/** Widths where the layout changes, see PostsBoard.css. */
+const WIDTHS = [480, 700, 760, 1060];
 
 /** By date, those without one last. */
 const byDate = (a: Entry, b: Entry) =>
@@ -41,6 +44,7 @@ export function PostsBoard({ root, paths, onCreate }: PostsBoardProps) {
   const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === "calendar" ? "calendar" : "board"));
   const [said, setSaid] = useState("");
   const el = useRef<HTMLDivElement>(null);
+  useWidthSteps(el, WIDTHS);
   const refocus = useRef<string | null>(null);
 
   const [month, setMonth] = useState(() => todayIs().slice(0, 7));

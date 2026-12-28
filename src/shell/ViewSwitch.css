@@ -13,9 +13,7 @@
 .views > button:active { transform: scale(0.97); }
 .views > button[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
 
-@container topbar (max-width: 720px) {
-  .views > button > span { display: none; }
-}
+:where(.topbar:not([data-from~="721"])) .views > button > span { display: none; }
 @media (hover: hover) and (pointer: fine) {
   .views > button:hover { background: var(--surface-3); color: var(--text); }
 }

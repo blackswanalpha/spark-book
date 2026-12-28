@@ -3,7 +3,6 @@
    Writing on the left, previews on the right, one column when narrow.
    ============================================================ */
 .soc {
-  container: soc / inline-size;
   height: 100%;
   min-height: 0;
   background: var(--surface-1);
@@ -14,13 +13,11 @@
 .soc__write { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); }
 .soc__look { display: flex; flex-direction: column; gap: var(--sp-5); padding: var(--sp-4); border-top: 1px solid var(--border); background: var(--surface-2); }
 
-@container soc (min-width: 860px) {
-  .soc__panes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 44%); overflow: hidden; }
-  .soc__write, .soc__look { overflow-y: auto; min-height: 0; }
-  .soc__write { padding: var(--sp-5); }
-  .soc__look { padding: var(--sp-4) var(--sp-5); border-top: 0; border-left: 1px solid var(--border); }
-  .soc__write > * { width: 100%; max-width: 720px; margin-inline: auto; }
-}
+:where(.soc[data-from~="860"]) .soc__panes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 44%); overflow: hidden; }
+:where(.soc[data-from~="860"]) .soc__write, :where(.soc[data-from~="860"]) .soc__look { overflow-y: auto; min-height: 0; }
+:where(.soc[data-from~="860"]) .soc__write { padding: var(--sp-5); }
+:where(.soc[data-from~="860"]) .soc__look { padding: var(--sp-4) var(--sp-5); border-top: 0; border-left: 1px solid var(--border); }
+:where(.soc[data-from~="860"]) .soc__write > * { width: 100%; max-width: 720px; margin-inline: auto; }
 
 /* ---------- Title and controls ---------- */
 .soc__title {
@@ -74,9 +71,7 @@
 .soc-tab__count[data-tone="over"] { color: var(--danger); font-weight: 600; }
 .soc-tab__count[data-tone="split"] { color: var(--warning); font-weight: 600; }
 .soc-tab__limit { font-weight: 400; }
-@container soc (max-width: 1240px) {
-  .soc-tab__name { display: none; }
-}
+:where(.soc:not([data-from~="1241"])) .soc-tab__name { display: none; }
 
 /* ---------- Text ----------
    The painted copy and the field share a cell and every measure that
@@ -172,9 +167,7 @@
 .pv__count[data-tone="split"] { color: var(--warning); font-weight: 600; }
 .pv__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); margin-left: auto; }
 .pv__key { display: none; }
-@container soc (min-width: 1240px) {
-  .pv__key { display: inline-flex; }
-}
+:where(.soc[data-from~="1240"]) .pv__key { display: inline-flex; }
 
 .pv__post {
   position: relative;

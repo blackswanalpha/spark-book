@@ -15,6 +15,7 @@ import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type ClipboardEvent, type CSSProperties, type DragEvent, type FocusEvent, type KeyboardEvent,
 } from "react";
+import { useWidthSteps } from "@ui/useWidthSteps";
 import { isTauri, openFileDialog, openUrl } from "@bridge/commands";
 import { onFileChanged } from "@bridge/events";
 import { openPath } from "@shell/openDocument";
@@ -41,6 +42,8 @@ import { TimingStrip, type LengthPreview } from "./TimingStrip";
 import "./Storyboard.css";
 
 const VIEW_KEY = "spark.storyboard.view";
+/** Widths where the layout changes, see Storyboard.css. */
+const WIDTHS = [521, 701, 861, 1081];
 
 export function Storyboard({ docId }: { docId: string }) {
   const raw = useDocs((s) => s.docs[docId]?.raw);
@@ -77,6 +80,7 @@ function Shots({ docId, raw }: { docId: string; raw: string }) {
   const [dropOn, setDropOn] = useState<number | null>(null);
 
   const rootRef = useRef<HTMLDivElement>(null);
+  useWidthSteps(rootRef, WIDTHS);
   const scrollRef = useRef<HTMLDivElement>(null);
   const live = useRef({ board, selected, view, docPath, mode });
   live.current = { board, selected, view, docPath, mode };

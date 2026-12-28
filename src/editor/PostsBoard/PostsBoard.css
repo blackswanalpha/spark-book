@@ -1,7 +1,7 @@
 /* ============================================================
    sparkBook · PostsBoard.css
    ============================================================ */
-.pb { container: posts / inline-size; display: grid; gap: var(--sp-3); color: var(--text); font-size: var(--size-md); }
+.pb { display: grid; gap: var(--sp-3); color: var(--text); font-size: var(--size-md); }
 .pb--empty { justify-items: start; color: var(--text-muted); }
 .pb--empty code { font-family: var(--font-mono); font-size: 0.93em; }
 .pb__quiet { color: var(--text-muted); font-size: var(--size-sm); }
@@ -44,13 +44,9 @@
 .pb-col__count { color: var(--text-muted); font-size: var(--size-sm); font-weight: 400; font-variant-numeric: tabular-nums; }
 .pb [data-over] { border-color: var(--accent); background: var(--accent-soft); }
 
-@container posts (min-width: 480px) {
-  .pb-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@container posts (min-width: 760px) {
-  .pb-board { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .pb-col { min-height: 220px; }
-}
+:where(.pb[data-from~="480"]) .pb-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:where(.pb[data-from~="760"]) .pb-board { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+:where(.pb[data-from~="760"]) .pb-col { min-height: 220px; }
 
 /* ---------- Card ---------- */
 .pb-card {
@@ -146,24 +142,20 @@
 }
 .pb-day__new:active { transform: scale(0.97); }
 
-@container posts (min-width: 700px) {
-  .pb-cal__week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin-bottom: 4px; color: var(--text-muted); font-size: var(--size-sm); }
-  .pb-cal__week span { padding-left: 9px; }
-  .pb-cal__grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--border); }
-  .pb-day { min-height: 104px; background: var(--surface-1); }
-  .pb-day + .pb-day { border-top-color: transparent; }
-  .pb-day[data-out] { display: grid; background: var(--surface-2); }
-  .pb-day[data-out] .pb-day__number { color: var(--text-faint); }
-  .pb-day__name { display: none; }
-  .pb-day__number { display: grid; place-items: center; min-width: 22px; height: 22px; margin-left: -4px; border-radius: var(--radius-pill); font-variant-numeric: tabular-nums; }
-  .pb-day[data-today] .pb-day__number { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
-  .pb .pb-day[data-over] { border-color: var(--accent); background: var(--accent-soft); }
-}
-@container posts (min-width: 1060px) {
-  .pb-month { grid-template-columns: minmax(0, 1fr) 232px; }
-  .pb-tray { order: 1; }
-  .pb-tray__cards { grid-template-columns: minmax(0, 1fr); }
-}
+:where(.pb[data-from~="700"]) .pb-cal__week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin-bottom: 4px; color: var(--text-muted); font-size: var(--size-sm); }
+:where(.pb[data-from~="700"]) .pb-cal__week span { padding-left: 9px; }
+:where(.pb[data-from~="700"]) .pb-cal__grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--border); }
+:where(.pb[data-from~="700"]) .pb-day { min-height: 104px; background: var(--surface-1); }
+:where(.pb[data-from~="700"]) .pb-day + .pb-day { border-top-color: transparent; }
+:where(.pb[data-from~="700"]) .pb-day[data-out] { display: grid; background: var(--surface-2); }
+:where(.pb[data-from~="700"]) .pb-day[data-out] .pb-day__number { color: var(--text-faint); }
+:where(.pb[data-from~="700"]) .pb-day__name { display: none; }
+:where(.pb[data-from~="700"]) .pb-day__number { display: grid; place-items: center; min-width: 22px; height: 22px; margin-left: -4px; border-radius: var(--radius-pill); font-variant-numeric: tabular-nums; }
+:where(.pb[data-from~="700"]) .pb-day[data-today] .pb-day__number { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.pb:where([data-from~="700"]) .pb-day[data-over] { border-color: var(--accent); background: var(--accent-soft); }
+:where(.pb[data-from~="1060"]) .pb-month { grid-template-columns: minmax(0, 1fr) 232px; }
+:where(.pb[data-from~="1060"]) .pb-tray { order: 1; }
+:where(.pb[data-from~="1060"]) .pb-tray__cards { grid-template-columns: minmax(0, 1fr); }
 
 @media (hover: hover) and (pointer: fine) {
   .pb__switch button:hover { background: var(--surface-3); color: var(--text); }

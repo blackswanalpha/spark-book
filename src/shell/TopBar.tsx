@@ -3,15 +3,19 @@
    The window's own title bar: menu, where you are, terminal toggle
    and window controls. The system title bar is off (tauri.conf.json).
    ============================================================ */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@bridge/commands";
 import { Icon } from "@ui/Icon";
+import { useWidthSteps } from "@ui/useWidthSteps";
 import type { CommandSpec } from "@commands/registry";
 import { useTerminal } from "@store/terminal";
 import { MenuBar } from "./MenuBar";
 import { isMac } from "./shortcuts";
 import "./TopBar.css";
+
+/** Below it the views are icons only, see ViewSwitch.css. */
+const STEPS = [721];
 
 export interface TopBarProps {
   project: string | null;
@@ -48,8 +52,11 @@ export function TopBar({ project, folder, file, dirty, sidebarHidden, onShowSide
     return () => void off.then((un) => un());
   }, []);
 
+  const bar = useRef<HTMLElement>(null);
+  useWidthSteps(bar, STEPS);
+
   return (
-    <header className="topbar" data-tauri-drag-region>
+    <header className="topbar" ref={bar} data-tauri-drag-region>
       {sidebarHidden && (
         <button type="button" className="topbar__btn" aria-label="Show sidebar" title="Show sidebar (Ctrl+B)" onClick={onShowSidebar}>
           <Icon name="sidebar-toggle" size={16} />

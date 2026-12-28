@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDocs } from "@store/documents";
 import { Button } from "@ui/Button";
+import { useWidthSteps } from "@ui/useWidthSteps";
 import { DropdownContent, DropdownRoot, DropdownTrigger } from "@ui/Dropdown";
 import { Icon } from "@ui/Icon";
 import { isTauri, openFileDialog, openUrl } from "@bridge/commands";
@@ -31,6 +32,8 @@ import "./SocialComposer.css";
 type Tab = "all" | PlatformId;
 
 const SHOW_KEY = "spark.social.previews";
+/** Widths where the layout changes, see SocialComposer.css. */
+const WIDTHS = [860, 1240, 1241];
 
 export function SocialComposer({ docId }: { docId: string }) {
   const open = useDocs((s) => Boolean(s.docs[docId]));
@@ -63,6 +66,7 @@ function Composer({ docId }: { docId: string }) {
   const path = useDocs((s) => s.docs[docId]?.path ?? null);
   const { post, type, commit, flush } = usePostDraft(docId);
   const root = useRef<HTMLDivElement>(null);
+  useWidthSteps(root, WIDTHS);
   const box = useRef<HTMLTextAreaElement>(null);
 
   const [picked, setPicked] = useState<Tab>("all");

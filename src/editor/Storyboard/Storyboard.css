@@ -11,7 +11,7 @@
   background: var(--surface-1);
   color: var(--text);
   font-size: var(--size-md);
-  container: shots / inline-size;
+  container-type: inline-size;
 }
 .shots:focus-visible { box-shadow: none; border-radius: 0; }
 .shots__edit { display: flex; flex-direction: column; height: 100%; min-height: 0; }
@@ -189,10 +189,9 @@
 .shots-strip__shot[data-selected] button { background: var(--accent); color: var(--accent-fg); }
 .shots-strip__shot[data-estimated][data-selected] button { border-color: var(--accent-fg); }
 .shots .shots-strip__shot button:focus-visible { border-radius: 4px; box-shadow: inset 0 0 0 2px var(--accent-fg); }
-.shots-strip__number { font-variant-numeric: tabular-nums; }
-.shots-strip__name { overflow: hidden; text-overflow: ellipsis; }
-@container (max-width: 48px) { .shots-strip__name { display: none; } }
-@container (max-width: 22px) { .shots-strip__number { display: none; } }
+/* Neither is drawn in a shot with no room for it: the width falls to 0. */
+.shots-strip__number { max-width: clamp(0px, (100cqw - 22px) * 99, 100%); overflow: hidden; font-variant-numeric: tabular-nums; }
+.shots-strip__name { max-width: clamp(0px, (100cqw - 48px) * 99, 100%); overflow: hidden; text-overflow: ellipsis; }
 
 .shots .shots-strip__edge {
   position: absolute;
@@ -492,34 +491,26 @@
 .shots-switch[aria-checked="true"] .shots-switch__knob::after { transform: translateX(10px); }
 
 /* ---------- Narrower panes ---------- */
-@container shots (max-width: 1080px) {
-  .shots__actions .btn:not(.btn--primary) .btn__label { display: none; }
-  .shots__actions .btn:not(.btn--primary) { width: 28px; padding: 0; }
-}
-@container shots (max-width: 860px) {
-  /* Two more lines for the text, under a row with everything short. */
-  .shot-row { grid-template-columns: 40px calc(28px * var(--ratio)) minmax(0, 1fr) 58px 92px 58px 26px; }
-  .shot-row__action, .shot-row__voice { grid-column: 3 / -2; }
-  .shot-row__action { order: 1; }
-  .shot-row__voice { order: 2; }
-  .shot-row .shots__more { order: 0; }
-  .shot-row--head { display: none; }
-}
-@container shots (max-width: 700px) {
-  .shots__head { flex-wrap: wrap; }
-  .shots__about { flex-basis: 100%; }
-  .shots__actions { flex: 1; padding-left: 6px; }
-  .shots__actions .btn--primary { margin-left: auto; }
-  .shots-strip { gap: var(--sp-2); }
-  .shots-bar { gap: var(--sp-1); }
-  .shots-bar__time { min-width: 7ch; }
-  .shots-bar__shot { display: none; }
-  .shots-stepper__value { min-width: 6ch; }
-}
-@container shots (max-width: 520px) {
-  /* The target stands in the head, right above. */
-  .shots-strip__of { display: none; }
-}
+:where(.shots:not([data-from~="1081"])) .shots__actions .btn:not(.btn--primary) .btn__label { display: none; }
+:where(.shots:not([data-from~="1081"])) .shots__actions .btn:not(.btn--primary) { width: 28px; padding: 0; }
+/* Two more lines for the text, under a row with everything short. */
+:where(.shots:not([data-from~="861"])) .shot-row { grid-template-columns: 40px calc(28px * var(--ratio)) minmax(0, 1fr) 58px 92px 58px 26px; }
+:where(.shots:not([data-from~="861"])) .shot-row__action, :where(.shots:not([data-from~="861"])) .shot-row__voice { grid-column: 3 / -2; }
+:where(.shots:not([data-from~="861"])) .shot-row__action { order: 1; }
+:where(.shots:not([data-from~="861"])) .shot-row__voice { order: 2; }
+:where(.shots:not([data-from~="861"])) .shot-row .shots__more { order: 0; }
+:where(.shots:not([data-from~="861"])) .shot-row--head { display: none; }
+:where(.shots:not([data-from~="701"])) .shots__head { flex-wrap: wrap; }
+:where(.shots:not([data-from~="701"])) .shots__about { flex-basis: 100%; }
+:where(.shots:not([data-from~="701"])) .shots__actions { flex: 1; padding-left: 6px; }
+:where(.shots:not([data-from~="701"])) .shots__actions .btn--primary { margin-left: auto; }
+:where(.shots:not([data-from~="701"])) .shots-strip { gap: var(--sp-2); }
+:where(.shots:not([data-from~="701"])) .shots-bar { gap: var(--sp-1); }
+:where(.shots:not([data-from~="701"])) .shots-bar__time { min-width: 7ch; }
+:where(.shots:not([data-from~="701"])) .shots-bar__shot { display: none; }
+:where(.shots:not([data-from~="701"])) .shots-stepper__value { min-width: 6ch; }
+/* The target stands in the head, right above. */
+:where(.shots:not([data-from~="521"])) .shots-strip__of { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .shots *, .shots *::before, .shots *::after { transition-duration: 0s; }
