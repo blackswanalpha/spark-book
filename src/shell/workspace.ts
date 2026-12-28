@@ -16,6 +16,7 @@
 import { create } from "zustand";
 import { isTauri } from "@bridge/commands";
 import { findOpenDoc, readForMode } from "./openDocument";
+import { landDrafts } from "./drafts";
 import { useDocs, groupOf, isBinaryMode, type DocInit } from "@store/documents";
 import { useExplorer, sliceOf } from "@store/explorer";
 import { useTerminal, terminalsOf } from "@store/terminal";
@@ -142,6 +143,8 @@ export interface RestoreResult {
   opened: number;
   /** Paths that no longer exist on disk. */
   missing: string[];
+  /** Names of files whose unsaved text a crash had cut off. */
+  recovered: string[];
 }
 
 /**
@@ -187,7 +190,7 @@ export async function restoreWorkspace(
       const results = await Promise.allSettled(next.map((i) => readForMode(wanted[i].path, wanted[i].mode)));
       next.forEach((i, n) => { reads[i] = results[n]; });
     }
-    if (useRestoring.getState()[project] !== token) return { opened: 0, missing: [] };
+    if (useRestoring.getState()[project] !== token) return { opened: 0, missing: [], recovered: [] };
 
     const found: DocInit[] = [];
     const missing: string[] = [];
@@ -204,8 +207,14 @@ export async function restoreWorkspace(
         scrollTop,
       });
     });
+    const untouched = groupOf(useDocs.getState(), project).active === null;
     useDocs.getState().restoreTabs(project, found, ws.tabs[ws.activeIndex]?.path ?? null);
-    return { opened: found.length, missing };
+    const back = landDrafts(project, untouched);
+    return {
+      opened: found.length,
+      missing: missing.filter((path) => !back.some((d) => d.path === path)),
+      recovered: back.map((d) => d.name),
+    };
   } finally {
     if (useRestoring.getState()[project] === token) cancelRestore(project);
   }

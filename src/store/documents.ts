@@ -175,6 +175,12 @@ function remember(past: Snapshot[], doc: Snapshot): Snapshot[] {
 /** What `open` needs to know about a document. */
 export type DocInit = Partial<OpenDoc> & { name: string };
 
+/** Unsaved text that a crash left behind, and where its tab was. */
+export type RecoveredDoc = Pick<OpenDoc, "path" | "name" | "mode" | "language" | "binary" | "raw" | "savedRaw" | "cursor" | "scrollTop"> & {
+  index: number;
+  active: boolean;
+};
+
 interface Actions {
   /** Open a document in a tab and focus it, in the project in front or
       in `project`. A path that is already open gives that document. */
@@ -182,6 +188,11 @@ interface Actions {
   /** Put a project's saved tabs back in front of any it has gained since
       the restore began. A tab the user opened meanwhile keeps focus. */
   restoreTabs: (project: string, tabs: DocInit[], activePath: string | null) => void;
+  /** Put unsaved text back into `project`, as a change that can be undone.
+      Text its file has moved on from is a conflict, and a document that
+      has other unsaved text by now keeps it: the older goes in a tab of
+      its own. Gives the document. */
+  recover: (project: string, draft: RecoveredDoc) => string;
   /** Close a tab of the project in front. The document goes with its last tab. */
   close: (id: string) => void;
   /** Take back the tab closed last in the project in front. */
@@ -434,6 +445,31 @@ return {
       }),
     };
   }),
+
+  recover: (project, { index, active, ...draft }) => {
+    const s = get();
+    const open = findByPath(s.docs, draft.path);
+    const apart = open !== undefined && open.dirty && open.raw !== draft.raw;
+    const base = open && !apart ? open : createDoc({
+      ...draft,
+      raw: apart ? "" : draft.savedRaw,
+      ...(apart && { path: null, name: draft.name.replace(/(\.[^.]*)?$/, " (recovered)$1") }),
+    });
+    const savedRaw = apart ? "" : draft.savedRaw;
+    // The file says what the draft does: it was saved after all.
+    const doc: OpenDoc = base.savedRaw === draft.raw || base.raw === draft.raw ? base : {
+      ...base, raw: draft.raw, savedRaw, dirty: draft.raw !== savedRaw, conflict: base.savedRaw !== savedRaw,
+    };
+    const past = s.history[doc.id]?.past ?? [];
+    const group = groupOf(s, project);
+    const order = group.order.includes(doc.id) ? group.order : [...group.order.slice(0, index), doc.id, ...group.order.slice(index)];
+    set({
+      docs: { ...s.docs, [doc.id]: doc },
+      history: { ...s.history, [doc.id]: { past: doc === base ? past : remember(past, base), future: [] } },
+      ...withGroup(s, project, { order, active: active ? doc.id : group.active ?? doc.id }),
+    });
+    return doc.id;
+  },
 
   close: (id) => set((s) => {
     if (!s.docs[id]) return s;

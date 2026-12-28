@@ -1,4 +1,5 @@
 mod checkpoint;
+mod drafts;
 mod project;
 mod project_new;
 mod pty;
@@ -750,6 +751,9 @@ pub fn run() {
         checkpoint::checkpoint_save_window,
         checkpoint::checkpoint_save_project,
         checkpoint::checkpoint_remove_project,
+        drafts::draft_save,
+        drafts::draft_remove,
+        drafts::drafts_load,
         pty::pty_spawn,
         pty::pty_write,
         pty::pty_resize,

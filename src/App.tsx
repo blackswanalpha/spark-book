@@ -36,6 +36,7 @@ import { dirName, isUnder, useExplorer } from "@store/explorer";
 import { loadRecents, useRecents } from "@store/recents";
 import { hydrateSettings } from "@store/settings";
 import { useProjects, projectId, LOOSE_ID } from "@store/projects";
+import { dropDrafts } from "@shell/drafts";
 import { registerLayoutBridge, isRestoring } from "@shell/workspace";
 import { isTauri, openUrl } from "@bridge/commands";
 import { hostErrorMessage } from "@bridge/checkpoint";
@@ -167,6 +168,8 @@ function Shell() {
     flushSurfaces();
     await written();
     if (!(await mayDrop(() => Object.values(useDocs.getState().docs), context))) return false;
+    // What is still unsaved was let go.
+    await dropDrafts();
     await flushProjects();
     return true;
   };
@@ -263,6 +266,9 @@ function Shell() {
       if (capturing === (Boolean(inShell) || YIELDS.has(id))) return;
       e.preventDefault();
       if (capturing) e.stopPropagation();
+      // A dialog waits for its own answer. Closing another tab behind it
+      // would ask a second question in place of the first.
+      if (!id.startsWith("view.zoom") && document.querySelector(".dialog[data-state='open']")) return;
       if (!id.startsWith("project:")) return runCommand(id);
       const { openIds, get } = useProjects.getState();
       const project = get(openIds[Number(id.slice(8)) - 1] ?? "");

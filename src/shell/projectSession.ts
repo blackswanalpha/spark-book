@@ -17,6 +17,7 @@ import { useTerminal } from "@store/terminal";
 import {
   useProjects, hydrateProjects, projectId, LOOSE_ID, EMPTY_WORKSPACE, type Project,
 } from "@store/projects";
+import { claimOrphans, landDrafts, startDrafts } from "@shell/drafts";
 import {
   cancelRestore, filled, flushWorkspace, isRestoring, markHydrated, restoreLayout, restoreWorkspace, startWorkspaceAutosave,
 } from "@shell/workspace";
@@ -53,7 +54,8 @@ async function restore(project: Project) {
   const { workspace: ws, rootPath } = project;
   // A project opened for the first time has no tree yet: root it at its folder.
   const explorer = ws.explorer.root ? ws.explorer : { ...ws.explorer, root: rootPath };
-  const { missing } = await restoreWorkspace({ ...ws, explorer }, project.id);
+  const { missing, recovered } = await restoreWorkspace({ ...ws, explorer }, project.id);
+  announce(recovered);
   if (missing.length === 0) return;
   const one = missing.length === 1;
   toast(
@@ -61,6 +63,10 @@ async function restore(project: Project) {
     `${missing.length} file${one ? "" : "s"} in ${project.name} ${one ? "is" : "are"} no longer there`,
     one ? missing[0] : undefined,
   );
+}
+
+function announce(recovered: string[]) {
+  if (recovered.length > 0) toast("info", "Your unsaved changes are back", `${recovered.join(", ")}. Save to keep them.`);
 }
 
 /** Save the project being left. A "No folder" project nobody uses closes itself. */
@@ -155,7 +161,7 @@ function adoptLooseWork() {
  * one that was in front. Resolves when its tabs are there.
  */
 export async function bootProjects(): Promise<void> {
-  await hydrateProjects();
+  await Promise.all([hydrateProjects(), startDrafts()]);
   markHydrated();
   const boot = await bootCheckpoint().catch(() => null);
   if (boot) {
@@ -166,7 +172,8 @@ export async function bootProjects(): Promise<void> {
   useTerminal.subscribe(adoptLooseWork);
   startWorkspaceAutosave();
   const project = useProjects.getState().active();
-  if (!project) return;
+  claimOrphans(useProjects.getState().openIds, project?.id ?? LOOSE_ID);
+  if (!project) return announce(landDrafts(LOOSE_ID, true).map((d) => d.name));
   restoreLayout(project.workspace);
   await restore(project);
 }
