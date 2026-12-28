@@ -28,7 +28,7 @@ import {
   startCheckpointMirror,
   stopCheckpointMirror,
 } from "@shell/checkpointManager";
-import { restoreWorkspace, __resetWorkspaceGuards } from "@shell/workspace";
+import { filled, restoreWorkspace, __resetWorkspaceGuards } from "@shell/workspace";
 import { useProjects, EMPTY_WORKSPACE, SCHEMA_VERSION } from "@store/projects";
 import { useDocs } from "@store/documents";
 import { useExplorer } from "@store/explorer";
@@ -101,6 +101,7 @@ function resetStores() {
 /** Put one project in front, the way opening a folder would. */
 function openProject(id: string) {
   const s = useProjects.getState();
+  filled.add(id);
   const row = { id, rootPath: id, name: id, lastOpened: 1_000, workspace: { ...EMPTY_WORKSPACE, tabs: [] } };
   useProjects.setState({
     activeId: id,
