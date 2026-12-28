@@ -118,6 +118,7 @@ export function createLayer(kind: LayerKind, scene: AnimScene): AnimLayer {
   };
 }
 
+/** Something to see and play at once: a box that rolls across the stage. */
 export function emptyScene(): AnimScene {
   const scene: AnimScene = {
     version: 1,
@@ -134,10 +135,6 @@ export function emptyScene(): AnimScene {
     x: [
       { t: 0, value: 80, easing: "easeInOut" },
       { t: 3000, value: scene.width - 300, easing: "linear" },
-    ],
-    opacity: [
-      { t: 0, value: 0, easing: "easeOut" },
-      { t: 600, value: 1, easing: "linear" },
     ],
     rotation: [
       { t: 0, value: 0, easing: "easeInOut" },

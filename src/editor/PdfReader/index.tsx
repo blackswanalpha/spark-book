@@ -20,7 +20,9 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useDocs } from "@store/documents";
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
+import { Popover, PopoverContent, PopoverTrigger } from "@ui/Popover";
 import { base64ToBytes, base64ByteLength, formatBytes } from "@lib/binary";
+import { useRoom } from "../SvgEditor/room";
 import "./PdfReader.css";
 import "../editor.css";
 
@@ -63,7 +65,10 @@ export function PdfReader({ docId }: { docId: string }) {
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [searching, setSearching] = useState(false);
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Below this the search field and its count no longer fit in the bar.
+  const room = useRoom(rootRef, 920, 560);
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const textCacheRef = useRef<Map<number, string> | null>(null);
   const firstViewportRef = useRef<{ width: number; height: number } | null>(null);
@@ -270,8 +275,27 @@ export function PdfReader({ docId }: { docId: string }) {
 
   if (!doc) return null;
 
+  const search = (
+    <div className="pdfv__search">
+      <Icon name="search" size={13} />
+      <input
+        aria-label="Search the document"
+        placeholder="Search…"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter") void runSearch(); }}
+      />
+      {hits && (
+        <span className="pdfv__hitcount">
+          {totalMatches} in {hits.length} page{hits.length === 1 ? "" : "s"}
+        </span>
+      )}
+      <Button size="sm" variant="secondary" loading={searching} onClick={() => void runSearch()}>Find</Button>
+    </div>
+  );
+
   return (
-    <div className="pdfv" tabIndex={0} onKeyDown={onKeyDown}>
+    <div ref={rootRef} className="pdfv" data-room={room} tabIndex={0} onKeyDown={onKeyDown}>
       {/* ---------- Toolbar ---------- */}
       <div className="pdfv__toolbar">
         <div className="pdfv__group">
@@ -318,22 +342,14 @@ export function PdfReader({ docId }: { docId: string }) {
 
         <div className="pdfv__spacer" aria-hidden />
 
-        <div className="pdfv__search">
-          <Icon name="search" size={13} />
-          <input
-            aria-label="Search the document"
-            placeholder="Search…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") void runSearch(); }}
-          />
-          {hits && (
-            <span className="pdfv__hitcount">
-              {totalMatches} in {hits.length} page{hits.length === 1 ? "" : "s"}
-            </span>
-          )}
-          <Button size="sm" variant="secondary" loading={searching} onClick={() => void runSearch()}>Find</Button>
-        </div>
+        {room === "wide" ? search : (
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button size="sm" variant="ghost" icon="search" aria-label="Search" title="Search the document" />
+            </PopoverTrigger>
+            <PopoverContent align="end" className="pdfv__searchpop">{search}</PopoverContent>
+          </Popover>
+        )}
       </div>
 
       {/* ---------- Body ---------- */}

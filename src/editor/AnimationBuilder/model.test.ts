@@ -210,3 +210,15 @@ describe("parseScene / serializeScene", () => {
     expect(parsed.layers[0].tracks.x).toBeUndefined();
   });
 });
+
+describe("the scene a new file starts with", () => {
+  it("has its box in full view at the start, and moves it", () => {
+    const scene = emptyScene();
+    const [box] = scene.layers;
+    const first = sampleLayer(box, 0), last = sampleLayer(box, scene.duration);
+    expect(first.opacity).toBe(1);
+    expect(first.x).toBeGreaterThanOrEqual(0);
+    expect(first.x + first.width).toBeLessThanOrEqual(scene.width);
+    expect(last.x).not.toBe(first.x);
+  });
+});

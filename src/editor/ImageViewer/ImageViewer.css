@@ -43,13 +43,16 @@
 }
 
 .img-view__swatch {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
+.img-view__swatch:hover { border-color: var(--border-strong); }
+/* Room for the ring around the chosen one. */
+.img-view__swatch + .img-view__swatch { margin-left: 4px; }
 .img-view__swatch.is-active {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -130,6 +133,9 @@
 .img-view__dot { opacity: 0.5; }
 .img-view__hint { opacity: 0.75; }
 
-@media (max-width: 720px) {
-  .img-view__hint { display: none; }
-}
+/* ---------- Narrow ---------- */
+.img-view:not([data-room="wide"]) .img-view__hint { display: none; }
+.img-view[data-room="tight"] .img-view__toolbar { gap: 4px; padding-inline: 4px; }
+.img-view[data-room="tight"] .btn--sm { --btn-px: 6px; }
+.img-view[data-room="tight"] .img-view__sep { display: none; }
+.img-view[data-room="tight"] .img-view__zoom { min-width: 38px; }

@@ -16,6 +16,7 @@ import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
 import { imageMime, extname } from "@bridge/commands";
 import { base64ToObjectUrl, base64ByteLength, formatBytes } from "@lib/binary";
+import { useRoom } from "../SvgEditor/room";
 import "./ImageViewer.css";
 import "../editor.css";
 
@@ -37,7 +38,6 @@ function stepZoom(z: number, dir: 1 | -1): number {
 
 export function ImageViewer({ docId }: { docId: string }) {
   const doc = useDocs((s) => s.docs[docId]);
-  const setMode = useDocs((s) => s.setMode);
 
   const [zoom, setZoom] = useState(1);
   const [fitMode, setFitMode] = useState(true);
@@ -49,7 +49,9 @@ export function ImageViewer({ docId }: { docId: string }) {
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const room = useRoom(rootRef);
   const dragRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
 
   const mime = useMemo(() => imageMime(doc?.path ?? doc?.name ?? ""), [doc?.path, doc?.name]);
@@ -171,7 +173,7 @@ export function ImageViewer({ docId }: { docId: string }) {
     `scale(${zoom * (flipX ? -1 : 1)}, ${zoom * (flipY ? -1 : 1)})`;
 
   return (
-    <div className="img-view" data-backdrop={backdrop}>
+    <div ref={rootRef} className="img-view" data-backdrop={backdrop} data-room={room}>
       <div className="img-view__toolbar">
         <div className="img-view__group">
           <Button size="sm" variant="ghost" icon="minus" aria-label="Zoom out"
@@ -192,9 +194,11 @@ export function ImageViewer({ docId }: { docId: string }) {
             title="Rotate left (Shift+R)" onClick={() => rotate(-1)} />
           <Button size="sm" variant="ghost" icon="redo" aria-label="Rotate right"
             title="Rotate right (R)" onClick={() => rotate(1)} />
-          <Button size="sm" variant={flipX ? "primary" : "ghost"} onClick={() => setFlipX((v) => !v)} title="Flip horizontal (H)">Flip H</Button>
-          <Button size="sm" variant={flipY ? "primary" : "ghost"} onClick={() => setFlipY((v) => !v)} title="Flip vertical (V)">Flip V</Button>
-          <Button size="sm" variant="ghost" onClick={reset} title="Reset view">Reset</Button>
+          <Button size="sm" variant={flipX ? "primary" : "ghost"} icon="flip-h" aria-label="Flip horizontal" aria-pressed={flipX}
+            onClick={() => setFlipX((v) => !v)} title="Flip horizontal (H)" />
+          <Button size="sm" variant={flipY ? "primary" : "ghost"} icon="flip-v" aria-label="Flip vertical" aria-pressed={flipY}
+            onClick={() => setFlipY((v) => !v)} title="Flip vertical (V)" />
+          <Button size="sm" variant="ghost" onClick={reset} title="Undo zoom, rotation and flips">Reset view</Button>
         </div>
 
         <div className="img-view__sep" aria-hidden />
@@ -212,18 +216,6 @@ export function ImageViewer({ docId }: { docId: string }) {
             />
           ))}
         </div>
-
-        <div className="img-view__spacer" aria-hidden />
-
-        <Button
-          size="sm"
-          variant="primary"
-          icon="mode-imageedit"
-          onClick={() => setMode(docId, "imageedit")}
-          title="Open these pixels in the image editor"
-        >
-          Edit
-        </Button>
       </div>
 
       <div

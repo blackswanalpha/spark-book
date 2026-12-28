@@ -24,6 +24,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDocs } from "@store/documents";
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
+import { Popover, PopoverContent, PopoverTrigger } from "@ui/Popover";
 import { imageMime, extname } from "@bridge/commands";
 import { base64ToObjectUrl, loadImage, formatBytes, base64ByteLength } from "@lib/binary";
 import {
@@ -37,6 +38,8 @@ import { FORMATS, canEncode, renamedFor, typeLabel, writableMime } from "./outpu
 import {
   commitEdits, flushEdits, markEdited, queueCommit, sessionFor, startSession, type ImageSession,
 } from "./session";
+import { ColorField } from "../SvgEditor/ColorField";
+import { useRoom } from "../SvgEditor/room";
 import { takesText } from "../SvgEditor/undoKeys";
 import "./ImageEditor.css";
 import "../editor.css";
@@ -151,7 +154,10 @@ export function ImageEditor({ docId }: { docId: string }) {
   const viewRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const scratchRef = useRef<HTMLCanvasElement | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const stageWrapRef = useRef<HTMLDivElement>(null);
+  // The option bar runs out of room first: the text tool, with a selection.
+  const room = useRoom(rootRef, 1000, 560);
   const strokeRef = useRef<Stroke | null>(null);
   const imageRef = useRef<ImageDoc | null>(null);
   imageRef.current = image;
@@ -810,8 +816,32 @@ export function ImageEditor({ docId }: { docId: string }) {
   const shortName = doc.name;
   const copyName = renamedFor(fileName, format);
 
+  const selectionActions = (
+    <div className="imged__group">
+      <Button size="sm" variant="ghost" onClick={() => fillSelection(color)} disabled={!selection}>Fill</Button>
+      <Button size="sm" variant="ghost" onClick={clearSelection} disabled={!selection}>Erase</Button>
+      <Button size="sm" variant="ghost" onClick={applyCrop} disabled={!selection}>Crop to selection</Button>
+      <Button size="sm" variant="ghost" onClick={() => setSelection(null)} disabled={!selection}>Deselect</Button>
+    </div>
+  );
+
+  const canvasActions = (
+    <div className="imged__group">
+      <Button size="sm" variant="ghost" icon="undo" aria-label="Rotate left"
+        title="Rotate canvas left" onClick={() => applyRotate(-1)} />
+      <Button size="sm" variant="ghost" icon="redo" aria-label="Rotate right"
+        title="Rotate canvas right" onClick={() => applyRotate(1)} />
+      <Button size="sm" variant="ghost" icon="flip-h" aria-label="Flip horizontal"
+        title="Flip canvas horizontally" onClick={() => applyFlip("x")} />
+      <Button size="sm" variant="ghost" icon="flip-v" aria-label="Flip vertical"
+        title="Flip canvas vertically" onClick={() => applyFlip("y")} />
+      <Button size="sm" variant={showResize ? "primary" : "ghost"}
+        onClick={() => setShowResize((v) => !v)}>Resize…</Button>
+    </div>
+  );
+
   return (
-    <div className="imged" tabIndex={0} onKeyDown={onKeyDown}>
+    <div ref={rootRef} className="imged" data-room={room} tabIndex={0} onKeyDown={onKeyDown}>
       {/* ---------- Top bar ---------- */}
       <div className="imged__topbar">
         <div className="imged__group">
@@ -836,32 +866,29 @@ export function ImageEditor({ docId }: { docId: string }) {
 
         <div className="imged__sep" aria-hidden />
 
-        <div className="imged__group">
-          <Button size="sm" variant="ghost" icon="undo" aria-label="Rotate left"
-            title="Rotate canvas left" onClick={() => applyRotate(-1)} />
-          <Button size="sm" variant="ghost" icon="redo" aria-label="Rotate right"
-            title="Rotate canvas right" onClick={() => applyRotate(1)} />
-          <Button size="sm" variant="ghost" icon="flip-h" aria-label="Flip horizontal"
-            title="Flip canvas horizontally" onClick={() => applyFlip("x")} />
-          <Button size="sm" variant="ghost" icon="flip-v" aria-label="Flip vertical"
-            title="Flip canvas vertically" onClick={() => applyFlip("y")} />
-          <Button size="sm" variant={showResize ? "primary" : "ghost"}
-            onClick={() => setShowResize((v) => !v)}>Resize…</Button>
-        </div>
+        {room === "wide" ? canvasActions : (
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button size="sm" variant="ghost" icon="sliders" aria-label="Canvas"
+                title="Rotate, flip or resize the canvas">{room === "narrow" && "Canvas"}</Button>
+            </PopoverTrigger>
+            <PopoverContent>{canvasActions}</PopoverContent>
+          </Popover>
+        )}
 
         <div className="imged__spacer" aria-hidden />
 
         <div className="imged__group">
           <label className="imged__field">
             <span>Format</span>
-            <select value={format} onChange={(e) => setFormat(e.target.value)}>
+            <select aria-label="Format" value={format} onChange={(e) => setFormat(e.target.value)}>
               {formats.map((f) => <option key={f.mime} value={f.mime}>{f.label}</option>)}
             </select>
           </label>
           {fmt.lossy && (
             <label className="imged__field">
               <span>Quality</span>
-              <input type="range" min={10} max={100} value={quality}
+              <input type="range" aria-label="Quality" min={10} max={100} value={quality}
                 onChange={(e) => {
                   const next = +e.target.value;
                   setQuality(next);
@@ -872,8 +899,6 @@ export function ImageEditor({ docId }: { docId: string }) {
               <b>{quality}</b>
             </label>
           )}
-          <Button size="sm" variant="ghost" icon="mode-image"
-            title="Back to the read-only viewer" onClick={() => setMode(docId, "image")}>View</Button>
         </div>
       </div>
 
@@ -922,16 +947,9 @@ export function ImageEditor({ docId }: { docId: string }) {
 
       {/* ---------- Tool options ---------- */}
       <div className="imged__optionbar">
-        <div className="imged__swatches">
-          <button type="button" className="imged__swatch" title="Foreground colour (X swaps)"
-            style={{ background: color }} onClick={() => document.getElementById(`fg-${docId}`)?.click()} />
-          <input id={`fg-${docId}`} className="imged__colorinput" type="color"
-            value={color} onChange={(e) => setColor(e.target.value)} />
-          <button type="button" className="imged__swatch imged__swatch--alt" title="Background colour"
-            style={{ background: altColor }} onClick={() => document.getElementById(`bg-${docId}`)?.click()} />
-          <input id={`bg-${docId}`} className="imged__colorinput" type="color"
-            value={altColor} onChange={(e) => setAltColor(e.target.value)} />
-        </div>
+        <ColorField label="Foreground colour (X swaps)" value={color} onChange={setColor} />
+        <ColorField label="Background colour" value={altColor} onChange={setAltColor} />
+        <div className="imged__sep" aria-hidden />
 
         {(tool === "brush" || tool === "eraser") && (
           <>
@@ -975,13 +993,13 @@ export function ImageEditor({ docId }: { docId: string }) {
         {tool === "text" && (
           <>
             <label className="imged__field imged__field--grow"><span>Text</span>
-              <input type="text" value={textValue} onChange={(e) => setTextValue(e.target.value)} />
+              <input type="text" aria-label="Text" value={textValue} onChange={(e) => setTextValue(e.target.value)} />
             </label>
             <label className="imged__field"><span>Size</span>
               <input type="number" min={6} max={400} value={fontSize} onChange={(e) => setFontSize(+e.target.value || 12)} />
             </label>
-            <label className="imged__field"><span>Font</span>
-              <select value={fontFamily} onChange={(e) => setFontFamily(e.target.value)}>
+            <label className="imged__field imged__field--font"><span>Font</span>
+              <select aria-label="Font" value={fontFamily} onChange={(e) => setFontFamily(e.target.value)}>
                 {FONTS.map((f) => <option key={f} value={f}>{f.split(",")[0]}</option>)}
               </select>
             </label>
@@ -992,13 +1010,14 @@ export function ImageEditor({ docId }: { docId: string }) {
           </>
         )}
 
-        {(tool === "select" || selection) && (
-          <div className="imged__group">
-            <Button size="sm" variant="ghost" onClick={() => fillSelection(color)} disabled={!selection}>Fill</Button>
-            <Button size="sm" variant="ghost" onClick={clearSelection} disabled={!selection}>Erase</Button>
-            <Button size="sm" variant="ghost" onClick={applyCrop} disabled={!selection}>Crop to selection</Button>
-            <Button size="sm" variant="ghost" onClick={() => setSelection(null)} disabled={!selection}>Deselect</Button>
-          </div>
+        {tool === "select" || (selection && room === "wide") ? selectionActions : selection && (
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button size="sm" variant="ghost" icon="tool-select" aria-label="Selection"
+                title="Fill, erase, crop to or drop the selection" />
+            </PopoverTrigger>
+            <PopoverContent>{selectionActions}</PopoverContent>
+          </Popover>
         )}
 
         {tool === "crop" && (
@@ -1064,7 +1083,7 @@ export function ImageEditor({ docId }: { docId: string }) {
           <section className="imged__section">
             <header className="imged__sectionhead">
               <h3>Layers</h3>
-              <div className="imged__group">
+              <div className="imged__group imged__layeractions">
                 <Button size="sm" variant="ghost" icon="plus" aria-label="Add layer" title="Add layer" onClick={addLayer} />
                 <Button size="sm" variant="ghost" icon="copy" aria-label="Duplicate layer" title="Duplicate layer" onClick={duplicateLayer} />
                 <Button size="sm" variant="ghost" icon="arrow-up" aria-label="Raise layer" title="Raise layer" onClick={() => moveLayer(1)} />

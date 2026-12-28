@@ -43,6 +43,9 @@ export interface SvgNode {
 export interface SvgDoc {
   attrs: Record<string, string>;
   nodes: SvgNode[];
+  element: Element;
+  /** The file has a stylesheet of its own. */
+  styled: boolean;
   at: Span;
 }
 
@@ -98,6 +101,8 @@ export function parseSvg(source: string): ParsedSvg {
     doc: {
       attrs: attrsOf(root),
       nodes: Array.from(root.children).map((c, i) => read(c, String(i))),
+      element: root,
+      styled: elements.some((el) => el.localName === "style"),
       at: spans[0],
     },
   };
@@ -261,6 +266,43 @@ function escapeAttr(s: string, quote = '"'): string {
 }
 
 /* ------------------------------------------------------------------
+   Size
+   ------------------------------------------------------------------ */
+
+export interface Box { x: number; y: number; w: number; h: number }
+
+/** The part of the plane the file shows. A file may say only how large it is. */
+export function viewBoxOf(attrs: Record<string, string>): Box {
+  const [x, y, w, h, ...more] = (attrs.viewBox ?? "").trim().split(/[\s,]+/).map(Number);
+  if (more.length === 0 && [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0) return { x, y, w, h };
+  const width = userUnits(attrs.width), height = userUnits(attrs.height);
+  return width > 0 && height > 0 ? { x: 0, y: 0, w: width, h: height } : { x: 0, y: 0, w: 800, h: 600 };
+}
+
+/* ------------------------------------------------------------------
+   Paint. A `style` declaration beats a rule of the file's stylesheet,
+   and that beats an attribute such as `fill`.
+   ------------------------------------------------------------------ */
+
+const declaration = (name: string) => new RegExp(`((?:^|;)\\s*${name}\\s*:\\s*)([^;]*)`, "i");
+
+/** What `node` itself says about `name`, or "" when it leaves it to others. */
+export function paintOf(node: SvgNode, name: string): string {
+  return declaration(name).exec(node.attrs.style ?? "")?.[2].trim() ?? node.attrs[name] ?? "";
+}
+
+/** Set `name` on `node` in the place where nothing else in the file can hide it. */
+export function setPaint(source: string, doc: SvgDoc, node: SvgNode, name: string, value: string): string {
+  const style = node.attrs.style ?? "";
+  if (declaration(name).test(style)) {
+    return setAttrs(source, node.at, { style: style.replace(declaration(name), (_, lead) => lead + value) });
+  }
+  if (!doc.styled) return setAttrs(source, node.at, { [name]: value });
+  const kept = style.trim().replace(/;$/, "");
+  return setAttrs(source, node.at, { style: `${kept && `${kept}; `}${name}: ${value}` });
+}
+
+/* ------------------------------------------------------------------
    Moving
    ------------------------------------------------------------------ */
 
@@ -277,7 +319,8 @@ const NUMBER = String.raw`[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?`;
 const LENGTH = new RegExp(`^\\s*(${NUMBER})(px)?\\s*$`, "i");
 const LEADING_TRANSLATE = new RegExp(`^\\s*translate\\(\\s*(${NUMBER})(?:[\\s,]+(${NUMBER}))?\\s*\\)\\s*`, "i");
 
-const tidy = (n: number) => String(+n.toFixed(3));
+/** Without the noise of adding decimals in binary, as in 0.1 + 0.2. */
+const tidy = (n: number) => String(+n.toPrecision(10));
 
 /** A coordinate in user units, or NaN for one in a unit or percentage
     whose size depends on where it is drawn. */
@@ -299,7 +342,9 @@ function shifted(value: string | undefined, by: number): string {
  */
 export function moveBy(node: SvgNode, dx: number, dy: number): Record<string, string> | null {
   if (node.kind === "g" || node.kind === "foreign" || (!dx && !dy)) return null;
-  const axes = PLACED_BY[node.kind];
+  // Parts of a text can carry positions of their own, which its x and y do not move.
+  const inParts = node.kind === "text" && node.text === null;
+  const axes = inParts ? undefined : PLACED_BY[node.kind];
   const transform = node.attrs.transform?.trim() ?? "";
   if (axes && !transform && axes.flat().every((a) => !Number.isNaN(userUnits(node.attrs[a])))) {
     const move = (names: string[], by: number) =>

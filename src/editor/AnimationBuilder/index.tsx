@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDocs } from "@store/documents";
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
+import { Popover, PopoverContent, PopoverTrigger } from "@ui/Popover";
 import { saveFileDialog, writeFile, openFileDialog, readFileBase64, imageMime } from "@bridge/commands";
 import { dataUri } from "@lib/binary";
 import {
@@ -26,6 +27,8 @@ import {
   setKeyframe, snapToFrame,
   type AnimLayer, type AnimProp, type AnimScene, type Easing, type LayerKind,
 } from "./model";
+import { ColorField } from "../SvgEditor/ColorField";
+import { useRoom } from "../SvgEditor/room";
 import { useUndoKeys } from "../SvgEditor/undoKeys";
 import "./AnimationBuilder.css";
 import "../editor.css";
@@ -94,6 +97,8 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
   const sceneRef = useRef(file);
   sceneRef.current = file;
 
+  // The bar holds the most here, so it is the first to run out of room.
+  const room = useRoom(rootRef, 1000, 560);
   useUndoKeys(rootRef, docId);
 
   const selected = useMemo(
@@ -267,8 +272,7 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
   const seekFromClient = useCallback((clientX: number) => {
     const el = rulerRef.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+    const ratio = alongRow(el, clientX);
     setTime(snapToFrame(ratio * sceneRef.current.duration, sceneRef.current.fps));
   }, []);
 
@@ -295,9 +299,7 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
   const onTrackMove = useCallback((e: React.PointerEvent) => {
     const k = kfDragRef.current;
     if (!k || e.buttons !== 1) return;
-    const el = e.currentTarget as HTMLElement;
-    const r = el.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    const ratio = alongRow(e.currentTarget as HTMLElement, e.clientX);
     const to = snapToFrame(ratio * sceneRef.current.duration, sceneRef.current.fps);
     if (Math.abs(to - k.at) < 1) return;
     // Always from where the key started, so passing over a neighbour on the
@@ -412,8 +414,49 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
 
   const pct = scene.duration > 0 ? (time / scene.duration) * 100 : 0;
 
+  /* Every property with a key at the playhead, and the easing of that key. */
+  const at = snapToFrame(time, scene.fps);
+  const keyed = ANIM_PROPS.flatMap((p) => {
+    const key = selected?.tracks[p.key]?.find((k) => Math.abs(k.t - at) < 1);
+    return key ? [{ ...p, easing: key.easing }] : [];
+  });
+  const easings = keyed.map((p) => (
+    <label key={p.key} className="anim__field">
+      <span>{p.label}</span>
+      <select value={p.easing}
+        onChange={(e) => patchLayer(selected!.id, (l) => setEasing(l, p.key, at, e.target.value as Easing))}>
+        {EASINGS.map((es) => <option key={es} value={es}>{es}</option>)}
+      </select>
+    </label>
+  ));
+
+  const sceneFields = (
+    <>
+      <label className="anim__field"><span>Duration</span>
+        <input type="number" min={100} max={600000} step={100} value={scene.duration}
+          onChange={(e) => commit({ ...scene, duration: Math.max(100, +e.target.value || 100) })} />
+        <em>ms</em>
+      </label>
+      <label className="anim__field"><span>FPS</span>
+        <input type="number" min={1} max={120} value={scene.fps}
+          onChange={(e) => commit({ ...scene, fps: Math.max(1, Math.min(120, +e.target.value || 1)) })} />
+      </label>
+      <label className="anim__field"><span>Stage</span>
+        <input type="number" min={16} max={8192} value={scene.width}
+          aria-label="Stage width"
+          onChange={(e) => commit({ ...scene, width: Math.max(16, +e.target.value || 16) })} />
+        <em>×</em>
+        <input type="number" min={16} max={8192} value={scene.height}
+          aria-label="Stage height"
+          onChange={(e) => commit({ ...scene, height: Math.max(16, +e.target.value || 16) })} />
+      </label>
+      <ColorField label="Stage background" value={normalizeHex(scene.background)}
+        onChange={(background) => commit({ ...scene, background })} />
+    </>
+  );
+
   return (
-    <div ref={rootRef} className="anim" tabIndex={0} onKeyDown={onKeyDown}>
+    <div ref={rootRef} className="anim" data-room={room} tabIndex={0} onKeyDown={onKeyDown}>
       {/* ---------- Transport ---------- */}
       <div className="anim__topbar">
         <div className="anim__group">
@@ -431,31 +474,16 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
 
         <div className="anim__sep" aria-hidden />
 
-        <div className="anim__group">
-          <label className="anim__field"><span>Duration</span>
-            <input type="number" min={100} max={600000} step={100} value={scene.duration}
-              onChange={(e) => commit({ ...scene, duration: Math.max(100, +e.target.value || 100) })} />
-            <em>ms</em>
-          </label>
-          <label className="anim__field"><span>FPS</span>
-            <input type="number" min={1} max={120} value={scene.fps}
-              onChange={(e) => commit({ ...scene, fps: Math.max(1, Math.min(120, +e.target.value || 1)) })} />
-          </label>
-          <label className="anim__field"><span>Stage</span>
-            <input type="number" min={16} max={8192} value={scene.width}
-              aria-label="Stage width"
-              onChange={(e) => commit({ ...scene, width: Math.max(16, +e.target.value || 16) })} />
-            <em>×</em>
-            <input type="number" min={16} max={8192} value={scene.height}
-              aria-label="Stage height"
-              onChange={(e) => commit({ ...scene, height: Math.max(16, +e.target.value || 16) })} />
-          </label>
-          <label className="anim__field"><span>BG</span>
-            <input type="color" value={scene.background}
-              aria-label="Stage background"
-              onChange={(e) => commit({ ...scene, background: e.target.value })} />
-          </label>
-        </div>
+        {room === "wide" ? (
+          <div className="anim__group anim__group--fields">{sceneFields}</div>
+        ) : (
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button size="sm" variant="ghost" icon="sliders" title="Duration, frame rate, stage size and background">Scene</Button>
+            </PopoverTrigger>
+            <PopoverContent className="anim__scenepop">{sceneFields}</PopoverContent>
+          </Popover>
+        )}
 
         <div className="anim__spacer" aria-hidden />
 
@@ -463,8 +491,9 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
           <input type="checkbox" checked={autoKey} onChange={(e) => setAutoKey(e.target.checked)} />
           <span>Auto-key</span>
         </label>
-        <Button size="sm" variant="secondary" icon="export" loading={busy} onClick={exportStandalone}>
-          Export HTML
+        <Button size="sm" variant="secondary" icon="export" loading={busy}
+          title="Export as a standalone HTML page" onClick={exportStandalone}>
+          {room === "tight" ? "Export" : "Export HTML"}
         </Button>
       </div>
 
@@ -652,12 +681,12 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
                 </div>
               )}
 
-              <label className="anim__field"><span>Stroke</span>
-                <input type="color" value={normalizeHex(selected.style.stroke)}
-                  aria-label="Stroke colour"
-                  onChange={(e) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, stroke: e.target.value } }))} />
+              <div className="anim__field"><span>Stroke</span>
+                <ColorField label="Stroke colour" value={normalizeHex(selected.style.stroke)}
+                  onChange={(stroke) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, stroke } }))} />
+              </div>
+              <label className="anim__field"><span>Stroke width</span>
                 <input type="number" min={0} max={80} value={selected.style.strokeWidth}
-                  aria-label="Stroke width"
                   onChange={(e) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, strokeWidth: Math.max(0, +e.target.value || 0) } }))} />
               </label>
 
@@ -681,9 +710,8 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
                     </button>
                     <span className="anim__proplabel">{p.label}</span>
                     {p.kind === "color" ? (
-                      <input type="color" value={normalizeHex(String(value))}
-                        aria-label={p.label}
-                        onChange={(e) => applyProp(selected.id, p.key, e.target.value)} />
+                      <ColorField label={p.label} value={normalizeHex(String(value))}
+                        onChange={(hex) => applyProp(selected.id, p.key, hex)} />
                     ) : (
                       <input type="number" min={p.min} max={p.max} step={p.step ?? 1}
                         value={roundTo(Number(value), p.step ?? 1)}
@@ -743,9 +771,9 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
           <div className="anim__tltracks">
             <div ref={rulerRef} className="anim__tlruler"
               onPointerDown={onRulerDown} onPointerMove={onRulerMove}>
-              {buildTicks(scene.duration).map((tick) => (
+              {buildTicks(scene.duration, room === "wide" ? 12 : 6).map((tick) => (
                 <span key={tick} className="anim__tick" style={{ left: `${(tick / scene.duration) * 100}%` }}>
-                  {(tick / 1000).toFixed(tick % 1000 === 0 ? 0 : 1)}s
+                  {tick / 1000}s
                 </span>
               ))}
               <div className="anim__playhead" style={{ left: `${pct}%` }} />
@@ -799,21 +827,14 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
         {selected && (
           <div className="anim__easingbar">
             <span className="anim__easinglabel">Easing at playhead</span>
-            {ANIM_PROPS.filter((p) =>
-              (selected.tracks[p.key] ?? []).some((k) => Math.abs(k.t - snapToFrame(time, scene.fps)) < 1),
-            ).map((p) => {
-              const t = snapToFrame(time, scene.fps);
-              const kf = (selected.tracks[p.key] ?? []).find((k) => Math.abs(k.t - t) < 1);
-              return (
-                <label key={p.key} className="anim__field">
-                  <span>{p.label}</span>
-                  <select value={kf?.easing ?? "easeInOut"}
-                    onChange={(e) => patchLayer(selected.id, (l) => setEasing(l, p.key, t, e.target.value as Easing))}>
-                    {EASINGS.map((es) => <option key={es} value={es}>{es}</option>)}
-                  </select>
-                </label>
-              );
-            })}
+            {keyed.length <= (room === "wide" ? 5 : 2) ? easings : (
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button size="sm">{keyed.length} properties</Button>
+                </PopoverTrigger>
+                <PopoverContent side="top" className="anim__scenepop">{easings}</PopoverContent>
+              </Popover>
+            )}
           </div>
         )}
       </div>
@@ -825,10 +846,17 @@ function withLayer(scene: AnimScene, id: string, fn: (l: AnimLayer) => AnimLayer
   return { ...scene, layers: scene.layers.map((l) => (l.id === id ? fn(l) : l)) };
 }
 
-/** Ruler ticks at a readable density for the scene length. */
-function buildTicks(duration: number): number[] {
+/** Where `clientX` falls on a timeline row, from 0 to 1. The sides of a row
+    are borders, so that a key at either end has room. */
+function alongRow(row: HTMLElement, clientX: number): number {
+  const start = row.getBoundingClientRect().left + row.clientLeft;
+  return Math.max(0, Math.min(1, (clientX - start) / row.clientWidth));
+}
+
+/** Times to label on the ruler, no more than `most` where the scene allows. */
+function buildTicks(duration: number, most: number): number[] {
   const targets = [100, 250, 500, 1000, 2000, 5000, 10000];
-  const step = targets.find((s) => duration / s <= 12) ?? 30000;
+  const step = targets.find((s) => duration / s <= most) ?? 30000;
   const out: number[] = [];
   for (let t = 0; t <= duration; t += step) out.push(t);
   return out;
