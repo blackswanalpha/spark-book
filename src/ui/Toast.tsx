@@ -79,7 +79,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     show,
     success: (title, body) => show({ kind: "success", title, body }),
     error:   (title, body) => show({ kind: "error",   title, body, duration: 10_000 }),
-    info:    (title, body) => show({ kind: "info",    title, body }),
+    // With more to read, and nobody asked for it.
+    info:    (title, body) => show({ kind: "info",    title, body, duration: body ? 8_000 : 3200 }),
     warning: (title, body) => show({ kind: "warning", title, body }),
   }), [show]);
 

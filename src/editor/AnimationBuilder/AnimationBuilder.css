@@ -393,6 +393,8 @@
   display: flex;
   align-items: center;
   gap: var(--sp-3);
+  /* As high without a key at the playhead, or the stage moves in play. */
+  min-height: 35px;
   padding: 4px var(--sp-3);
   border-top: 1px solid var(--border);
   background: var(--surface-1);
