@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 
 const drawn = vi.hoisted(() => ({ files: 0, shells: 0 }));
 vi.mock("@ui/FileIcon", () => ({ FileIcon: () => { drawn.files++; return null; } }));
+// The start page reads on after the app is up, and draws its own rows then.
+vi.mock("./home/Home", () => ({ Home: () => null }));
 vi.mock("./Terminal/TerminalView", async (original) => ({
   ...(await original<typeof import("./Terminal/TerminalView")>()),
   TerminalView: () => { drawn.shells++; return null; },
