@@ -206,8 +206,17 @@
 .rich-bubble, .rich-slash { animation: m-pop var(--t-fast) var(--ease-out); }
 .code-editor__goto { animation: m-left var(--t-med) var(--ease-out); }
 
-/* The match that Next and Previous went to. */
-.cm-editor .cm-searchMatch-selected, .rich-editor .cm-searchMatch-selected { animation: m-fade var(--t-slow) var(--ease-out); }
+/* A ring around the match that Next and Previous went to, which goes out. */
+:is(.cm-editor, .rich-editor) .cm-searchMatch-selected { position: relative; }
+:is(.cm-editor, .rich-editor) .cm-searchMatch-selected::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 2px;
+  box-shadow: 0 0 0 4px var(--warning);
+  pointer-events: none;
+  animation: m-fade var(--t-slow) var(--ease) reverse forwards;
+}
 
 /* Put on by `play`. */
 .find__field.is-nudged, .code-editor__goto.is-nudged { animation: m-nudge var(--t-slow) var(--ease); }
