@@ -300,6 +300,34 @@ describe("a streamed file", () => {
   });
 });
 
+it("shows the frame under the pointer as a film of its own, because WebKitGTK draws none on a canvas", async () => {
+  await mount(open("a.mp4"));
+  ready(60);
+  const bar = document.querySelector(".mp-seek")!;
+  const shown = () => document.querySelector<HTMLVideoElement>(".mp-seek__tip video");
+  fireEvent.pointerMove(bar, { clientX: 40 });
+  const film = shown()!;
+  expect(film).not.toBeNull();
+  const seeked = () => act(() => { fake(film).readyState = 4; film.dispatchEvent(new Event("loadedmetadata")); film.dispatchEvent(new Event("seeked")); });
+  // Nothing to see before the first frame, and not the old one when the pointer comes back.
+  expect(film.className).toBe("");
+  seeked();
+  expect(film.className).toBe("is-there");
+  fireEvent.pointerLeave(bar);
+  expect(shown()).toBeNull();
+  fireEvent.pointerMove(bar, { clientX: 40 });
+  expect(shown()).toBe(film);
+});
+
+it("has no empty box over the seek bar when the file has no picture", async () => {
+  await mount(open("sound.mp4"));
+  fake(media()).videoWidth = 0;
+  ready(60);
+  fireEvent.pointerMove(document.querySelector(".mp-seek")!, { clientX: 40 });
+  expect(document.querySelector(".mp-seek__tip")).not.toBeNull();
+  expect(document.querySelector(".mp-seek__preview")).toBeNull();
+});
+
 it("draws its focus ring for someone who tabs to it, and not because it opened or a key was pressed", async () => {
   await mount(open("a.mp4"));
   ready(60);

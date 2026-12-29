@@ -4,7 +4,7 @@
    feedback bezel, error panel, shortcut sheet, and a menu panel
    that renders inside the player so it survives fullscreen.
    ============================================================ */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@ui/Icon";
 import { Button } from "@ui/Button";
 import { useWidthSteps } from "@ui/useWidthSteps";
@@ -115,6 +115,18 @@ export function TimelineMarks({ range, marks, duration }: { range: MediaRange; m
   );
 }
 
+/** What hangs over a timeline at `at`, 0 to 1. At both ends it stays inside. */
+export function TimelineTip({ at, className, children }: { at: number; className: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const tip = ref.current!;
+    const room = tip.parentElement!.clientWidth;
+    const half = tip.offsetWidth / 2;
+    tip.style.left = `${Math.max(half, Math.min(room - half, at * room))}px`;
+  });
+  return <div ref={ref} className={className}>{children}</div>;
+}
+
 /* ---------- Seekbar ---------- */
 
 export interface SeekbarProps {
@@ -159,11 +171,11 @@ export function Seekbar({ time, duration, buffered, onSeek, range, marks, previe
       </div>
       <div className="mp-seek__knob" style={{ left: pct(shown) }} />
       {tipAt != null && known && (
-        <div className={`mp-seek__tip ${preview ? "has-preview" : ""}`} style={{ left: pct(tipAt) }}>
+        <TimelineTip className="mp-seek__tip" at={tipAt / duration}>
           {preview?.(tipAt)}
           <span className="mp-seek__tip-time">{formatTime(mark?.time ?? tipAt, duration)}</span>
           {mark && <span className="mp-seek__tip-note">{mark.text}</span>}
-        </div>
+        </TimelineTip>
       )}
     </div>
   );

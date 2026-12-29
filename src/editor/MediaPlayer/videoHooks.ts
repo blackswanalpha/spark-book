@@ -114,65 +114,49 @@ export function useSubtitles(docId: string, videoPath: string | null): SubtitleS
 
 /* ---------- Scrubber thumbnails ---------- */
 
-const THUMB_WIDTH = 160;
-const THUMB_CACHE = 150;
-
 /**
- * Frames for the scrubber tooltip, grabbed from a second, muted <video>
- * on the same URL so the main picture never moves. Requests are
- * coalesced: while one seek is in flight only the latest hover position
- * is kept, and finished frames are cached per time bucket.
+ * The frame under the pointer, for the scrubber tooltip: a second, muted
+ * <video> on the same URL, so the main picture never moves. It is put in
+ * the tooltip itself. A copy on a canvas stays empty in WebKitGTK when the
+ * graphics card decodes the film. Requests are coalesced: while one seek
+ * is in flight only the latest hover position is kept.
  */
 export function useThumbnailer(url: string | null) {
   const s = useRef({
     video: null as HTMLVideoElement | null,
-    cache: new Map<number, HTMLCanvasElement>(),
+    box: null as HTMLElement | null,
     want: null as number | null,
     inFlight: null as number | null,
-    target: null as HTMLCanvasElement | null,
-    failed: false,
+    shown: null as number | null,
   });
-  const [available, setAvailable] = useState(true);
-
-  const draw = useCallback((key: number) => {
-    const frame = s.current.cache.get(key);
-    const target = s.current.target;
-    if (!frame || !target) return;
-    if (target.width !== frame.width || target.height !== frame.height) {
-      target.width = frame.width;
-      target.height = frame.height;
-    }
-    target.getContext("2d")?.drawImage(frame, 0, 0);
-  }, []);
+  const [failed, setFailed] = useState<string | null>(null);
 
   const next = useCallback(() => {
     const st = s.current;
     const v = st.video;
     if (!v || st.inFlight != null || st.want == null || v.readyState < 1) return;
-    if (st.cache.has(st.want)) { draw(st.want); return; }
+    // Until the first frame is there, and when the tooltip comes back, what
+    // it holds is of another time.
+    if (st.shown === st.want) { v.classList.add("is-there"); return; }
     st.inFlight = st.want;
     v.currentTime = st.want;
-  }, [draw]);
+  }, []);
 
   useEffect(() => {
     const st = s.current;
-    setAvailable(!!url);
-    st.failed = false;
     return () => {
       if (st.video) {
+        st.video.remove();
         st.video.removeAttribute("src");
         st.video.load();
       }
-      st.video = null;
-      st.cache.clear();
-      st.want = null;
-      st.inFlight = null;
+      Object.assign(st, { video: null, want: null, inFlight: null, shown: null });
     };
   }, [url]);
 
   const ensure = useCallback(() => {
     const st = s.current;
-    if (st.video || !url || st.failed) return;
+    if (st.video || !url) return;
     const v = document.createElement("video");
     v.muted = true;
     // "auto" makes WebKitGTK copy the whole film into /var/tmp first.
@@ -180,40 +164,36 @@ export function useThumbnailer(url: string | null) {
     v.playsInline = true;
     v.addEventListener("loadedmetadata", next);
     v.addEventListener("seeked", () => {
-      const key = st.inFlight;
-      st.inFlight = null;
-      if (key != null && v.videoWidth > 0) {
-        const c = document.createElement("canvas");
-        c.width = THUMB_WIDTH;
-        c.height = Math.max(1, Math.round((THUMB_WIDTH * v.videoHeight) / v.videoWidth));
-        c.getContext("2d")?.drawImage(v, 0, 0, c.width, c.height);
-        st.cache.set(key, c);
-        if (st.cache.size > THUMB_CACHE) st.cache.delete(st.cache.keys().next().value as number);
-        if (st.want === key) draw(key);
+      if (st.inFlight != null) {
+        st.shown = st.inFlight;
+        st.inFlight = null;
+        v.classList.add("is-there");
       }
       next();
     });
-    v.addEventListener("error", () => { st.failed = true; setAvailable(false); });
+    v.addEventListener("error", () => setFailed(url));
     v.src = url;
     st.video = v;
-  }, [url, next, draw]);
+    st.box?.append(v);
+  }, [url, next]);
 
   const request = useCallback((t: number, duration: number) => {
-    if (!url || s.current.failed) return;
+    if (!url || failed === url) return;
     const step = duration > 1800 ? 5 : duration > 300 ? 2 : duration > 60 ? 1 : 0.25;
-    const key = Math.min(Math.max(0, duration - 0.05), Math.round(t / step) * step);
-    s.current.want = key;
-    if (s.current.cache.has(key)) { draw(key); return; }
+    s.current.want = Math.min(Math.max(0, duration - 0.05), Math.round(t / step) * step);
     ensure();
     next();
-  }, [url, ensure, next, draw]);
+  }, [url, failed, ensure, next]);
 
-  const setTarget = useCallback((c: HTMLCanvasElement | null) => {
-    s.current.target = c;
-    if (c && s.current.want != null) draw(s.current.want);
-  }, [draw]);
+  const setTarget = useCallback((box: HTMLElement | null) => {
+    const { video } = s.current;
+    s.current.box = box;
+    if (!box || !video) return;
+    video.classList.remove("is-there");
+    box.append(video);
+  }, []);
 
-  return { available, request, setTarget };
+  return { available: !!url && failed !== url, request, setTarget };
 }
 
 /* ---------- Frames ---------- */

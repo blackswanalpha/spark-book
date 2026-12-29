@@ -56,7 +56,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
   ), [video, frames]);
   const t = useTransport(video, snap, doc, meta, { onceOnly: src.served && src.size > BLOB_LIMIT, noLoop: src.served }, markTime);
   const subs = useSubtitles(doc.id, doc.path);
-  const thumbs = useThumbnailer(src.url);
+  const thumbs = useThumbnailer(snap.width ? src.url : null);
   const rootRef = useRef<HTMLDivElement>(null);
   const fs = useFullscreen(rootRef);
   const pip = usePictureInPicture(video);
@@ -180,9 +180,10 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
     if (at != null && Number.isFinite(snap.duration)) thumbs.request(at, snap.duration);
   }, [thumbs, snap.duration]);
 
+  const shape = snap.width / snap.height;
   const preview = useCallback(
-    () => (thumbs.available ? <canvas ref={thumbs.setTarget} className="mp-seek__preview" aria-hidden /> : null),
-    [thumbs.available, thumbs.setTarget],
+    () => (thumbs.available ? <div ref={thumbs.setTarget} className="mp-seek__preview" style={{ ["--mp-shape" as string]: shape }} aria-hidden /> : null),
+    [thumbs.available, thumbs.setTarget, shape],
   );
 
   /* ---------- Derived view state ---------- */
