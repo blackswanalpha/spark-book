@@ -4,9 +4,11 @@
    Dragging a card with the pointer. Not HTML drag and drop: the desktop
    host takes those events for files dropped on the window.
 
-   An element with `data-drop` takes cards. Its value is handed to `onDrop`.
+   An element with `data-drop` takes cards. Its value is handed to `onDrop`,
+   which says whether the card goes there. If not, it glides back.
    ============================================================ */
 import { useEffect, useRef, useState } from "react";
+import { glide } from "@motion/index";
 
 const SLOP = 4;
 const EDGE = 48;
@@ -21,7 +23,7 @@ function scrollerOf(el: Element): Element | null {
   return null;
 }
 
-export function useCardDrag(onDrop: (path: string, target: string) => void) {
+export function useCardDrag(onDrop: (path: string, target: string, ghost: HTMLElement) => boolean) {
   const [dragging, setDragging] = useState<Dragging | null>(null);
   const drop = useRef(onDrop);
   drop.current = onDrop;
@@ -77,41 +79,46 @@ export function useCardDrag(onDrop: (path: string, target: string) => void) {
     };
     const end = () => {
       cancelAnimationFrame(frame);
-      ghost?.remove();
       window.removeEventListener("scroll", aim, true);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", end);
-      window.removeEventListener("blur", end);
+      window.removeEventListener("pointercancel", back);
+      window.removeEventListener("blur", back);
       window.removeEventListener("keydown", onKey, true);
       stop.current = null;
       if (ghost) setDragging(null);
     };
+    const back = () => {
+      end();
+      if (!ghost) return;
+      const els = [ghost];
+      glide(els, () => { ghost!.remove(); els[0] = card; });
+    };
     const onUp = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
-      const target = over;
-      const dragged = ghost !== null;
-      end();
-      if (!dragged) return;
+      if (!ghost) return end();
       // The click that follows a drag would open the post.
       const swallow = (c: MouseEvent) => { c.stopPropagation(); c.preventDefault(); };
       window.addEventListener("click", swallow, { capture: true, once: true });
       setTimeout(() => window.removeEventListener("click", swallow, true));
-      if (target !== null) drop.current(path, target);
+      if (over === null) return back();
+      end();
+      if (drop.current(path, over, ghost)) ghost.remove();
+      else back();
     };
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape" || !ghost) return;
       ev.preventDefault();
       ev.stopPropagation();
-      end();
+      back();
     };
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", end);
-    window.addEventListener("blur", end);
+    window.addEventListener("pointercancel", back);
+    window.addEventListener("blur", back);
     window.addEventListener("keydown", onKey, true);
-    stop.current = end;
+    stop.current = () => { end(); ghost?.remove(); };
   };
 
   return { dragging, onPointerDown };

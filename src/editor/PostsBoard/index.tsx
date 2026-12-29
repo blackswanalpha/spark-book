@@ -9,6 +9,7 @@ import { flushSync } from "react-dom";
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
 import { useWidthSteps } from "@ui/useWidthSteps";
+import { chosenMark, glide, motion } from "@motion/index";
 import { openPath } from "@shell/openDocument";
 import { POST_STATUSES, type Post, type PostPatch, type PostStatus } from "@/content/post";
 import { STATUS_ICON, STATUS_LABEL } from "../SocialComposer/statuses";
@@ -40,6 +41,25 @@ const byDate = (a: Entry, b: Entry) =>
 const latestFirst = (a: Entry, b: Entry) =>
   (b.post.date ?? "0").localeCompare(a.post.date ?? "0") || titleOf(a.path, a.post).localeCompare(titleOf(b.path, b.post));
 
+/** Make `change` and let the cards in sight glide to where it puts them. One
+    that is being dropped starts from its `ghost`. */
+function rearrange(box: HTMLElement, change: () => void, held?: { path: string; ghost: HTMLElement }): void {
+  const cards = () => new Map([...box.querySelectorAll<HTMLElement>("[data-path]")]
+    .map((el) => [el.dataset.path!, el.closest<HTMLElement>(".pb-card")!]));
+  const inSight = (card: HTMLElement) => {
+    const { top, bottom } = card.getBoundingClientRect();
+    return bottom > 0 && top < window.innerHeight;
+  };
+  const going = [...cards()].filter(([path, card]) => path === held?.path || inSight(card));
+  const els = going.map(([path, card]) => (path === held?.path ? held.ghost : card));
+  glide(els, () => {
+    flushSync(change);
+    // A card that goes to another column is a new element there.
+    const now = cards();
+    going.forEach(([path], i) => { els[i] = now.get(path) ?? els[i]; });
+  });
+}
+
 /** The month on show when the board was last there, and whose. */
 let lastLooked: { root: string; month: string } | null = null;
 
@@ -55,8 +75,14 @@ export function PostsBoard({ root, paths, onCreate }: PostsBoardProps) {
   const [looked, setLooked] = useState(lastLooked);
   const month = looked?.root === root ? looked.month : todayIs().slice(0, 7);
   const setMonth = useCallback((to: string) => setLooked(lastLooked = { root, month: to }), [root]);
+  /** How often the month was turned by its buttons, and which way last. */
+  const [turned, setTurned] = useState({ times: 0, by: 0 });
+  const turnTo = (to: string) => {
+    if (to !== month) setTurned(({ times }) => ({ times: times + 1, by: to < month ? -1 : 1 }));
+    setMonth(to);
+  };
   const toToday = () => {
-    flushSync(() => setMonth(todayIs().slice(0, 7)));
+    flushSync(() => turnTo(todayIs().slice(0, 7)));
     el.current?.querySelector("[data-today]")?.scrollIntoView?.({ block: "nearest" });
   };
 
@@ -74,32 +100,35 @@ export function PostsBoard({ root, paths, onCreate }: PostsBoardProps) {
     refocus.current = null;
   }, [entries, month, view, older]);
 
-  const move = (path: string, patch: PostPatch, where: string) => {
+  const move = (path: string, patch: PostPatch, where: string, ghost?: HTMLElement) => {
     const post = entries.find((e) => e.path === path)?.post;
     if (!post) return;
     const title = titleOf(path, post);
     setSaid(`${title}: ${where}`);
-    change(path, patch).catch((err: unknown) => {
+    let saved = Promise.resolve();
+    rearrange(el.current!, () => { saved = change(path, patch); }, ghost && { path, ghost });
+    saved.catch((err: unknown) => {
       setSaid(`${title} was not moved.`);
       toast("error", `“${title}” was not moved`, `The file could not be saved. ${err instanceof Error ? err.message : String(err)}`);
     });
   };
-  const toStatus = (path: string, post: Post, status: PostStatus) => {
-    if (status !== post.status) move(path, { status }, STATUS_LABEL[status]);
+  const toStatus = (path: string, post: Post, status: PostStatus, ghost?: HTMLElement) => {
+    if (status !== post.status) move(path, { status }, STATUS_LABEL[status], ghost);
   };
-  const toDate = (path: string, post: Post, date: string | null) => {
-    if (date !== post.date) move(path, { date }, date ? fullDayLabel(dayOf(date)) : "No date");
+  const toDate = (path: string, post: Post, date: string | null, ghost?: HTMLElement) => {
+    if (date !== post.date) move(path, { date }, date ? fullDayLabel(dayOf(date)) : "No date", ghost);
   };
 
-  const { dragging, onPointerDown } = useCardDrag((path, target) => {
+  const { dragging, onPointerDown } = useCardDrag((path, target, ghost) => {
     const post = entries.find((e) => e.path === path)?.post;
-    if (!post) return;
+    if (!post) return false;
     const [kind, value] = target.split(":");
     const date = !value ? null : post.date && dayOf(post.date) === value ? post.date : atDay(post.date, value);
-    if (kind === "status" ? value === post.status : date === post.date) return;
+    if (kind === "status" ? value === post.status : date === post.date) return false;
     refocus.current = path;
-    if (kind === "status") toStatus(path, post, value as PostStatus);
-    else toDate(path, post, date);
+    if (kind === "status") toStatus(path, post, value as PostStatus, ghost);
+    else toDate(path, post, date, ghost);
+    return true;
   });
   const dropProps = (target: string) => ({ "data-drop": target, "data-over": dragging?.over === target || undefined });
 
@@ -167,6 +196,7 @@ export function PostsBoard({ root, paths, onCreate }: PostsBoardProps) {
         <div className="pb__switch" role="group" aria-label="View">
           {(["board", "calendar"] as const).map((v) => (
             <button key={v} type="button" aria-pressed={view === v} onClick={() => show(v)}>
+              {view === v && <motion.i className="pb__chosen" {...chosenMark("posts-view")} />}
               <Icon name={v} size={14} />{v === "board" ? "Board" : "Calendar"}
             </button>
           ))}
@@ -182,7 +212,7 @@ export function PostsBoard({ root, paths, onCreate }: PostsBoardProps) {
 
       {view === "board"
         ? <Board {...{ entries, loaded, card, dropProps, onCreate, older }} onOlder={() => setOlder(true)} />
-        : <Month {...{ entries, loaded, card, dropProps, onCreate, month, setMonth, toToday }} />}
+        : <Month {...{ entries, loaded, card, dropProps, onCreate, month, setMonth, turned, turnTo, toToday }} />}
 
       <div className="visually-hidden" role="status">{said}</div>
     </div>
@@ -209,7 +239,7 @@ function Board({ entries, loaded, card, dropProps, onCreate, older, onOlder }: V
             <header className="pb-col__head">
               <Icon name={STATUS_ICON[status]} size={14} />
               <h3>{label}</h3>
-              {loaded && <span className="pb-col__count">{posts.length}</span>}
+              {loaded && <span key={posts.length} className="pb-col__count">{posts.length}</span>}
               {onCreate && (
                 <Button size="sm" variant="icon" icon="plus" aria-label={`New post in ${label}`} title={`New post in ${label}`} onClick={() => onCreate({ status })} />
               )}
@@ -227,8 +257,11 @@ function Board({ entries, loaded, card, dropProps, onCreate, older, onOlder }: V
 
 const STEPS: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
 
-function Month({ entries, loaded, card, dropProps, onCreate, month, setMonth, toToday }: ViewProps & {
-  month: string; setMonth: (month: string) => void; toToday: () => void;
+function Month({ entries, loaded, card, dropProps, onCreate, month, setMonth, turned, turnTo, toToday }: ViewProps & {
+  month: string; setMonth: (month: string) => void; turned: { times: number; by: number };
+  /** With a movement that shows which way it went. */
+  turnTo: (month: string) => void;
+  toToday: () => void;
 }) {
   const today = todayIs();
   const days = monthDays(month);
@@ -262,7 +295,7 @@ function Month({ entries, loaded, card, dropProps, onCreate, month, setMonth, to
   return (
     <div className="pb-month">
       <section className="pb-tray" aria-label="Unscheduled" data-empty={undated.length === 0 || undefined} {...dropProps("day:")}>
-        <h3>Unscheduled {loaded && <span className="pb-col__count">{undated.length}</span>}</h3>
+        <h3>Unscheduled {loaded && <span key={undated.length} className="pb-col__count">{undated.length}</span>}</h3>
         {undated.length > 0
           ? <div className="pb-tray__cards">{undated.map((e) => card(e, "day"))}</div>
           : loaded && <p className="pb__quiet">Drop a post here to clear its date.</p>}
@@ -272,13 +305,13 @@ function Month({ entries, loaded, card, dropProps, onCreate, month, setMonth, to
         <div className="pb-cal__head">
           <h3 aria-live="polite">{monthLabel(month)}</h3>
           <Button size="sm" variant="ghost" onClick={toToday}>Today</Button>
-          <Button size="sm" variant="icon" icon="chevron-left" aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))} />
-          <Button size="sm" variant="icon" icon="chevron-right" aria-label="Next month" onClick={() => setMonth(shiftMonth(month, 1))} />
+          <Button size="sm" variant="icon" icon="chevron-left" aria-label="Previous month" onClick={() => turnTo(shiftMonth(month, -1))} />
+          <Button size="sm" variant="icon" icon="chevron-right" aria-label="Next month" onClick={() => turnTo(shiftMonth(month, 1))} />
         </div>
         <div className="pb-cal__week" aria-hidden>
           {days.slice(0, 7).map((d) => <span key={d}>{weekdayLabel(d)}</span>)}
         </div>
-        <div className="pb-cal__grid" ref={grid} onKeyDown={onKeyDown}>
+        <div key={turned.times} className="pb-cal__grid" data-turned={turned.by || undefined} ref={grid} onKeyDown={onKeyDown}>
           {days.map((day) => (
             <section key={day} className="pb-day" aria-label={fullDayLabel(day)} data-out={day.slice(0, 7) !== month || undefined}
               data-today={day === today || undefined} {...dropProps(`day:${day}`)}>
