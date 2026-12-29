@@ -94,7 +94,7 @@ export function Animatic({ board, docPath, from, onLeave }: {
             <Picture docPath={docPath} frame={shot.frame} size={shot.size} aspect={board.aspect} />
             {/* Loaded ahead, so the cut does not wait for it. */}
             {next?.frame && <div hidden><Picture docPath={docPath} frame={next.frame} size={next.size} aspect={board.aspect} /></div>}
-            {now.cue >= 0 && <p className="shots-play__caption">{cues[now.cue].text}</p>}
+            {now.cue >= 0 && <p key={now.cue} className="shots-play__caption">{cues[now.cue].text}</p>}
           </div>
         </div>
       ) : (

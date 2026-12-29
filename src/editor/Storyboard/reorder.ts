@@ -2,6 +2,8 @@
    events rather than HTML drag and drop, which the host takes over for
    files. */
 import { useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { flushSync } from "react-dom";
+import { glide } from "@motion/index";
 
 /** Pixels before a press on a picture is a drag and no longer a click. */
 const THRESHOLD = 5;
@@ -42,8 +44,37 @@ export function dropIndex(
   }).length;
 }
 
+/**
+ * Make `change`, which gives shots other places, and let them glide there.
+ * `placeOf` says where the shot at a place goes, null for one that goes away.
+ */
+export function rearrange(box: HTMLElement, placeOf: (index: number) => number | null, change: () => void): void {
+  const cards = () => [...box.querySelectorAll<HTMLElement>("[data-shot]")];
+  const was = cards();
+  const { top, bottom } = box.getBoundingClientRect();
+  const seen = was.map((card) => {
+    const r = card.getBoundingClientRect();
+    return r.bottom > top && r.top < bottom;
+  });
+  // Only what moves in sight: every one more is measured and drawn apart.
+  const going = was.flatMap((el, i) => {
+    const to = placeOf(i);
+    return to !== null && to !== i && (seen[i] || seen[to]) ? [{ el, to }] : [];
+  });
+  const els = going.map(({ el }) => el);
+  glide(els, () => {
+    flushSync(change);
+    // An element belongs to a place and not to a shot. Each shot goes on
+    // from where it was in the element that shows it now.
+    const now = cards();
+    going.forEach(({ to }, i) => { els[i] = now[to] ?? els[i]; });
+    els.flatMap((el) => el.getAnimations?.() ?? []).forEach((a) => a.cancel());
+  });
+}
+
+/** `onMove` calls `settle` with its change, which lets go of the shot. */
 export function useReorder(
-  scroller: RefObject<HTMLElement>, onMove: (from: number, to: number) => void,
+  scroller: RefObject<HTMLElement>, onMove: (from: number, to: number, settle: () => void) => void,
 ) {
   const live = useRef(onMove);
   live.current = onMove;
@@ -116,12 +147,16 @@ export function useReorder(
       window.removeEventListener("keydown", onKey, true);
       box.removeEventListener("scroll", place);
       cancelAnimationFrame(frame);
-      if (!d.card) return;
-      d.card.style.transform = "";
-      d.card.removeAttribute("data-dragging");
+      const { card } = d;
+      if (!card) return;
       d.mark?.removeAttribute("data-drop");
       box.removeAttribute("data-reordering");
-      if (keep && d.to !== from) live.current(from, d.to);
+      const settle = () => {
+        card.style.transform = "";
+        card.removeAttribute("data-dragging");
+      };
+      if (keep && d.to !== from) live.current(from, d.to, settle);
+      else glide([card], settle);
     };
     const release = () => {
       window.removeEventListener("pointerup", up);

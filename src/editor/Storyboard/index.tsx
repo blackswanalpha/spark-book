@@ -15,6 +15,7 @@ import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type ClipboardEvent, type CSSProperties, type DragEvent, type FocusEvent, type KeyboardEvent,
 } from "react";
+import { arrive } from "@motion/index";
 import { useWidthSteps } from "@ui/useWidthSteps";
 import { isTauri, openFileDialog, openUrl } from "@bridge/commands";
 import { onFileChanged } from "@bridge/events";
@@ -35,7 +36,7 @@ import {
   clipboardPicture, framePath, isPicture, isRemote, keepFile, keepPath, PICTURE_EXTENSIONS, refreshFrames,
 } from "./frames";
 import { Header, type View } from "./Header";
-import { useReorder } from "./reorder";
+import { rearrange, useReorder } from "./reorder";
 import { BoardShot, ListShot } from "./ShotViews";
 import { ratioOf } from "./sizes";
 import { editsBetween, type Place } from "./steps";
@@ -195,27 +196,38 @@ function Shots({ docId, raw }: { docId: string; raw: string }) {
   }, [docId, step]);
 
   /* ---------- Shots ---------- */
+  /** One more shot after `index`, while the later ones make room. */
+  const insert = useCallback((index: number, change: Change, field?: ShotFieldName) => {
+    rearrange(scrollRef.current!, (i) => (i <= index ? i : i + 1), () => {
+      edit(change);
+      go({ index: index + 1, field });
+    });
+    arrive(rootRef.current!.querySelector<HTMLElement>(`[data-shot="${index + 1}"]`));
+  }, [edit, go]);
   const addAfter = useCallback((index: number, field: ShotFieldName = "name") => {
-    edit((text) => insertShot(text, index + 1));
-    go({ index: index + 1, field });
-  }, [edit, go]);
-  const duplicate = useCallback((index: number) => {
-    edit((text) => duplicateShot(text, index));
-    go({ index: index + 1 });
-  }, [edit, go]);
-  const move = useCallback((from: number, to: number) => {
+    insert(index, (text) => insertShot(text, index + 1), field);
+  }, [insert]);
+  const duplicate = useCallback((index: number) => insert(index, (text) => duplicateShot(text, index)), [insert]);
+  const move = useCallback((from: number, to: number, settle?: () => void) => {
     if (to < 0 || to >= live.current.board.shots.length) return;
     // Someone typing goes on in the same field of the same shot.
     const el = document.activeElement as HTMLInputElement | null;
     const typing = takesText(el) && rootRef.current?.contains(el);
     const field = typing ? (el!.dataset.field as ShotFieldName) : undefined;
     const caret = typing ? el!.selectionStart ?? undefined : undefined;
-    edit((text) => moveShot(text, from, to));
-    go({ index: to, field, caret });
+    const placeOf = (i: number) => (i === from ? to : i > from && i <= to ? i - 1 : i < from && i >= to ? i + 1 : i);
+    rearrange(scrollRef.current!, placeOf, () => {
+      settle?.();
+      edit((text) => moveShot(text, from, to));
+      go({ index: to, field, caret });
+    });
   }, [edit, go]);
   const remove = useCallback((index: number) => {
-    edit((text) => removeShot(text, index));
-    go({ index: Math.max(0, Math.min(index, live.current.board.shots.length - 2)) });
+    const last = live.current.board.shots.length - 1;
+    rearrange(scrollRef.current!, (i) => (i === index ? null : i > index ? i - 1 : i), () => {
+      edit((text) => removeShot(text, index));
+      go({ index: Math.max(0, Math.min(index, last - 1)) });
+    });
   }, [edit, go]);
   const patch = useCallback<Surface["patch"]>((index, change) => edit((text) => patchShot(text, index, change)), [edit]);
 
@@ -492,7 +504,7 @@ function Shots({ docId, raw }: { docId: string; raw: string }) {
                     <span className="shot-row__action">Action</span><span className="shot-row__voice">Voiceover</span><span />
                   </div>
                 )}
-                <div role="list" aria-label="Shots" className={view === "board" ? "shots__board" : "shots__list"}
+                <div key={view} role="list" aria-label="Shots" className={view === "board" ? "shots__board" : "shots__list"}
                   data-tall={ratioOf(aspect) < 0.95 || undefined}>
                   {shots.map((shot, i) => (
                     <Item key={i} shot={shot} index={i} count={shots.length} selected={i === selected}
