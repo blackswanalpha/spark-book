@@ -50,7 +50,8 @@ One window with every open project beside the others, and three new surfaces: so
 - **A 5 MB text file opens in under a second.** It took 14.
 - **Opening an SVG or an image no longer rewrites it.** SVG edits change only the text they concern, and nothing in the file runs or is fetched.
 - **An edited image is written in the type its name says.** A type that cannot hold the edits says so.
-- **An animation that cannot be read is left alone**, and the last key on the timeline can be reached.
+- **An animation keeps what the builder does not know.** One edit removed titles, audio, notes, shadows and unknown layers from the file. A file that cannot be read at all is left alone.
+- **The last key on the animation timeline can be reached.**
 - **PDF pages respect their own rotation.**
 - **Closing a shell no longer runs a half typed command**, and closing ten takes as long as closing one.
 - **Keys typed while a shell starts reach it.** They were dropped.

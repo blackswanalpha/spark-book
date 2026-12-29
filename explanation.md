@@ -36,7 +36,7 @@ Switching apps breaks clipboard flows, selection history, and attention. sparkBo
 
 ```
 ┌──────────────────────────────────── React renderer ──────────────────────┐
-│  UI shell (TitleBar, SideBar, CommandPalette, StatusBar)  mode router    │
+│  UI shell (TopBar, SideBar, Omnibox, StatusBar)           mode router    │
 │  Document store (Zustand + Immer)  ⇄  IR  ⇄  Markdown | Rich | Code     │
 │                                          │                               │
 └──────────────────────────────────────────┼───────────────────────────────┘
@@ -51,6 +51,7 @@ Switching apps breaks clipboard flows, selection history, and attention. sparkBo
 **Process boundary** (`src/bridge/commands.ts:13`):
 
 - Renderer **invokes** named commands; host **emits** events (`file:changed`, `window:focus`).
+- On Linux the host also streams opened films and sounds over HTTP on 127.0.0.1, because WebKitGTK cannot play the asset protocol. An address holds a random token for one file. See `src-tauri/src/media.rs`.
 - Every cross-boundary value is serialisable. The renderer never gets a Rust handle.
 - Security is simple: renderer is a web page with no arbitrary-FS access; host's command surface is enumerated in `docs/reference/host-commands.md`.
 - In plain Vite (no Tauri), `src/bridge/commands.ts:41` falls back to an in-memory `MEMORY_FS` so the UI is developable in the browser.
@@ -107,7 +108,9 @@ These are not "not yet" features; they are scope guards. Each would pull the dat
 | IR not persisted | Files stay portable and diffable | Format upgrades need a migrator (`version: 1` leaves room) |
 | Code as single `code` block | Simple, undo delegates to CodeMirror history | Coarser IR undo granularity for code; acceptable today |
 | Store in renderer (not host) | Undo/mode switch are fast, synchronous | Session state must be rehydrated via host on boot (`app_data_dir`) |
-| `decorations: false` + custom TitleBar | Full design control, `TitleBar.tsx` is the chrome | Must re-implement drag, snap, and window controls per platform |
+| Every open project in one window | Switching is instant and nothing is closed. `src/shell/projectSession.ts` parks a project's tabs, tree and shells and brings the next to the front | Each store keeps a front and a parked state. A file open in two projects is one document |
+| Unsaved text kept as drafts | A crash or a power cut loses about the last second, or five in a file over a million characters (`src/shell/drafts.ts`) | A draft is a second copy of private text on disk, so only its owner can read it and it goes on save |
+| `decorations: false` + custom TopBar | Full design control, `TopBar.tsx` is the chrome | Must re-implement drag, snap, and window controls per platform |
 | Browser-mock FS | Fast iteration without Rust toolchain | Mock must stay faithful to `HostError` variants (`lib.rs:4`) or tests drift |
 
 Future seams already marked in the code: the file-watch event (`file:changed`) is wired for `notify` but guarded to ignore self-writes; the host's `recents_*` and `app_state_*` commands anticipate window-geometry and last-session restore.
