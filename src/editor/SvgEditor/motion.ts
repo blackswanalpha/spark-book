@@ -15,6 +15,11 @@ export function arrive(el: Element | null, from: Keyframe, time = "--t-med", eas
   if (duration > 0) el.animate([from, {}], { duration, easing: tokens.getPropertyValue(ease).trim() });
 }
 
+/** Put `el` where it is going, for what cannot wait or measure it on its way. */
+export function settle(el: Element | null | undefined): void {
+  el?.getAnimations?.().forEach((a) => a.finish());
+}
+
 /** Shake `el`: what was asked of it cannot be done. */
 export function refuse(el: Element | null): void {
   if (!el?.animate) return;

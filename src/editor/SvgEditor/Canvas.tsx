@@ -14,7 +14,7 @@ import {
 } from "./drawing";
 import { useKept } from "@editor/shared/kept";
 import { findNode, moveBy, viewBoxOf, type SvgDoc, type SvgNode } from "./model";
-import { arrive } from "./motion";
+import { arrive, settle } from "./motion";
 
 const ZOOM_STEPS = [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32];
 /** The frame is one surface to paint, and those have a size limit. */
@@ -33,8 +33,9 @@ export interface CanvasView {
   pan: { x: number; y: number };
   /** Move the drawing by hand. */
   panTo: (pan: { x: number; y: number }) => void;
-  /** The last change came from a button, and not from the hand. */
-  eased: boolean;
+  /** A button has just changed the view, and not the hand or the window.
+      Whoever shows the change takes this back. */
+  byButton: React.MutableRefObject<boolean>;
   /** For the element the drawing is shown in. */
   paneRef: (el: HTMLElement | null) => void;
 }
@@ -44,7 +45,7 @@ export function useCanvasView(docId: string, doc: SvgDoc | null): CanvasView {
   const { w, h } = viewBoxOf(doc?.attrs ?? {});
   const [picked, setPicked] = useKept<number | null>(docId, "svg-zoom", null);
   const [pan, setPan] = useKept(docId, "svg-pan", { x: 0, y: 0 });
-  const [eased, setEased] = useState(false);
+  const byButton = useRef(false);
   const [pane, setPane] = useState<HTMLElement | null>(null);
   const [room, setRoom] = useState({ w: 0, h: 0 });
 
@@ -71,7 +72,7 @@ export function useCanvasView(docId: string, doc: SvgDoc | null): CanvasView {
     setPicked(next);
     setPan({ x: at.x - (at.x - pan.x) * k, y: at.y - (at.y - pan.y) * k });
   };
-  const panTo = (to: { x: number; y: number }) => { setEased(false); setPan(to); };
+  const panTo = (to: { x: number; y: number }) => { byButton.current = false; setPan(to); };
 
   /* React listens for the wheel without the right to stop it, and the
      webview would go on to zoom the whole app. */
@@ -80,7 +81,7 @@ export function useCanvasView(docId: string, doc: SvgDoc | null): CanvasView {
     e.preventDefault();
     if (!(e.ctrlKey || e.metaKey)) { panTo({ x: pan.x - e.deltaX, y: pan.y - e.deltaY }); return; }
     const box = pane!.getBoundingClientRect();
-    setEased(false);
+    byButton.current = false;
     zoomAround(zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12), {
       x: e.clientX - box.left - box.width / 2, y: e.clientY - box.top - box.height / 2,
     });
@@ -97,17 +98,17 @@ export function useCanvasView(docId: string, doc: SvgDoc | null): CanvasView {
     zoom,
     fitted: picked === null,
     hasActualSize: limit >= 1,
-    fit: () => { setEased(true); setPicked(null); setPan(center); },
-    zoomTo: (z) => { setEased(true); setPicked(clamp(z)); setPan(center); },
+    fit: () => { byButton.current = true; setPicked(null); setPan(center); },
+    zoomTo: (z) => { byButton.current = true; setPicked(clamp(z)); setPan(center); },
     step: (dir) => {
-      setEased(true);
+      byButton.current = true;
       zoomAround(dir > 0
         ? Math.min(zoom * 2.5, ZOOM_STEPS.find((s) => s > zoom + 1e-6) ?? limit)
         : Math.max(zoom / 2.5, [...ZOOM_STEPS].reverse().find((s) => s < zoom - 1e-6) ?? 0), center);
     },
     pan,
     panTo,
-    eased,
+    byButton,
     paneRef: setPane,
   };
 }
@@ -146,10 +147,11 @@ export function Canvas({ doc, view, drawing, onDrawn, selectedKey, onSelect, mov
     const was = shown.current;
     shown.current = { zoom, pan };
     const k = was.zoom / zoom;
-    if (view.eased && (k !== 1 || was.pan !== pan)) {
+    if (view.byButton.current) {
       arrive(canvasRef.current, { scale: String(k), translate: `${was.pan.x - k * pan.x}px ${was.pan.y - k * pan.y}px` });
     }
-  }, [zoom, pan, view.eased]);
+    view.byButton.current = false;
+  }, [zoom, pan, view.byButton]);
 
   const stopRef = useRef<(() => void) | null>(null);
   useEffect(() => () => stopRef.current?.(), []);
@@ -188,6 +190,7 @@ export function Canvas({ doc, view, drawing, onDrawn, selectedKey, onSelect, mov
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0 || !drawing) return;
+    settle(canvasRef.current);
     const at = { x: e.clientX, y: e.clientY };
     const key = under(e);
     onSelect(key);

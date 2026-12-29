@@ -41,7 +41,7 @@ import {
 } from "./session";
 import { ColorField } from "../SvgEditor/ColorField";
 import { NumberField } from "../SvgEditor/NumberField";
-import { arrive, refuse, useGlide } from "../SvgEditor/motion";
+import { arrive, refuse, settle, useGlide } from "../SvgEditor/motion";
 import { useRoom } from "../SvgEditor/room";
 import { takesText, undoWay, undoesItself } from "../SvgEditor/undoKeys";
 import "./ImageEditor.css";
@@ -410,10 +410,9 @@ export function ImageEditor({ docId }: { docId: string }) {
   /** Zoom to `next` around a point on screen, or the middle of the pane. */
   const zoomTo = useCallback((next: (z: number) => number, at?: { x: number; y: number }) => {
     const pane = stageWrapRef.current;
-    // Where it is going, if it is still on the way.
-    overlayRef.current?.parentElement?.getAnimations?.().forEach((a) => a.finish());
+    settle(overlayRef.current?.parentElement);
     const stage = overlayRef.current?.getBoundingClientRect();
-    if (!at) fromRef.current = {};
+    fromRef.current = at ? null : {};
     if (pane && stage?.width) {
       const wrap = pane.getBoundingClientRect();
       const left = at?.x ?? wrap.left + wrap.width / 2, top = at?.y ?? wrap.top + wrap.height / 2;
@@ -472,11 +471,8 @@ export function ImageEditor({ docId }: { docId: string }) {
      ============================================================== */
   const toDoc = useCallback((e: React.PointerEvent | React.MouseEvent) => {
     const r = overlayRef.current?.getBoundingClientRect();
-    const cur = imageRef.current;
-    if (!r || !cur) return { x: 0, y: 0 };
-    // By its size on screen, which is not that of `zoom` until it gets there.
-    const unit = r.width ? cur.width / r.width : 1 / zoom;
-    return { x: (e.clientX - r.left) * unit, y: (e.clientY - r.top) * unit };
+    if (!r) return { x: 0, y: 0 };
+    return { x: (e.clientX - r.left) / zoom, y: (e.clientY - r.top) / zoom };
   }, [zoom]);
 
   /** The pixels of `cur` that tools may touch: the selection, or all. */
@@ -502,6 +498,7 @@ export function ImageEditor({ docId }: { docId: string }) {
      ============================================================== */
   const onPointerDown = useCallback((e: React.PointerEvent) => {
     if (!image || e.button !== 0) return;
+    settle(overlayRef.current?.parentElement);
     const p = toDoc(e);
     const paintIn = e.altKey ? altColor : color;
 
@@ -871,7 +868,7 @@ export function ImageEditor({ docId }: { docId: string }) {
           <span className="imged__zoom">{Math.round(zoom * 100)}%</span>
           <Button size="sm" variant="ghost" icon="plus" aria-label="Zoom in"
             onClick={() => zoomTo((z) => z * 1.25)} />
-          <Button size="sm" variant={fit ? "secondary" : "ghost"} onClick={() => { fromRef.current = {}; setFit(true); }}>Fit</Button>
+          <Button size="sm" variant={fit ? "secondary" : "ghost"} onClick={() => { if (!fit) fromRef.current = {}; setFit(true); }}>Fit</Button>
           <Button size="sm" variant={!fit && zoom === 1 ? "secondary" : "ghost"}
             onClick={() => zoomTo(() => 1)}>1:1</Button>
         </div>
