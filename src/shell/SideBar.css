@@ -25,6 +25,8 @@
   user-select: none;
 }
 .app--mac .sidebar__head { padding-left: 78px; }
+/* The picture is not a drag region of its own, so the bar under it takes the press. */
+.sidebar__head .logo { flex: none; color: var(--accent); pointer-events: none; }
 .sidebar__brand {
   flex: 1;
   min-width: 0;

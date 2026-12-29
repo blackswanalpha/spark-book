@@ -6,6 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>sparkBook</title>
+    <link rel="stylesheet" href="/src/shell/SplashScreen.css" />
     <script>
       /* Pre-paint theme stamp. ThemeProvider applies the theme in an
          effect, which lands after the first frame — a dark/navy/red user
@@ -18,6 +19,8 @@
           if (["light", "dark", "navy", "amber", "red", "system"].indexOf(t) !== -1) {
             document.documentElement.setAttribute("data-theme", t);
           }
+          /* A terminal in a window of its own opens without the opening screen. */
+          if (/[?&]terminal=1/.test(location.search)) document.documentElement.setAttribute("data-terminal", "");
         } catch (e) {
           /* private mode — the default "system" attribute already stands */
         }
@@ -25,6 +28,17 @@
     </script>
   </head>
   <body>
+    <!-- The opening screen. It is part of the page, not of the app, so it moves
+         from the first paint on, while the app itself is still being read.
+         src/shell/SplashScreen.tsx takes it away. The drawing is the one in
+         src/ui/Logo.tsx. -->
+    <div id="splash" class="splash" role="status" aria-label="Opening sparkBook">
+      <div class="splash__mark" aria-hidden="true">
+        <svg class="splash__b" viewBox="0 0 256 256" width="128" height="128"><path d="M58 20H142A56 56 0 0 1 175.57 120.82A60 60 0 0 1 152 236H58A14 14 0 0 1 44 222V34A14 14 0 0 1 58 20Z"/></svg>
+        <div class="splash__spark"><svg viewBox="0 0 256 256" width="128" height="128"><path d="M114 70Q118 124 168 128Q118 132 114 186Q110 132 60 128Q110 124 114 70Z"/></svg></div>
+      </div>
+      <div class="splash__name" aria-hidden="true"><span style="--i:0">s</span><span style="--i:1">p</span><span style="--i:2">a</span><span style="--i:3">r</span><span style="--i:4">k</span><span style="--i:5">B</span><span style="--i:6">o</span><span style="--i:7">o</span><span style="--i:8">k</span></div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
