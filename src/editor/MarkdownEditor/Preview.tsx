@@ -164,7 +164,7 @@ export function Preview({ docId, raw, docPath, onTick, onUndo }: Props) {
     const mark = `data-line="${box.dataset.line}"`;
     const [from, to] = checked ? [`${mark}>`, `${mark} checked>`] : [`${mark} checked>`, `${mark}>`];
     shown.current.blocks[at] = { ...block, html: block.html.replace(from, to) };
-    if (onTick(block.line + Number(box.dataset.line), checked)) return;
+    if (onTick(block.line + Number(box.dataset.line), checked)) return play(box, "is-ticked");
     shown.current.blocks[at] = block;
     e.preventDefault();
   };

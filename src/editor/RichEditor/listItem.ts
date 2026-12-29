@@ -9,6 +9,7 @@ import { Node, type CommandProps } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import type { NodeView } from "@tiptap/pm/view";
+import { play } from "@editor/CodeEditor/play";
 import { undoWay } from "@editor/SvgEditor/undoKeys";
 
 /** Null for an item that is no task. */
@@ -99,6 +100,7 @@ export const ListItem = Node.create({
         const at = typeof getPos === "function" ? getPos() : undefined;
         if (!editor.isEditable || at === undefined) return e.preventDefault();
         editor.view.dispatch(closeHistory(editor.state.tr).setNodeAttribute(at, "checked", box.checked));
+        play(box, "is-ticked");
       });
       // The editor hears nothing that is pressed on the box.
       box.addEventListener("keydown", (e) => {

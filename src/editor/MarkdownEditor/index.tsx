@@ -75,6 +75,12 @@ export function MarkdownEditor({ docId }: { docId: string }) {
     return true;
   });
   const [preview, setPreview] = useKept(docId, "preview", true);
+  /** The preview slides in when it is asked for, and not with every tab. */
+  const toggled = useRef(false);
+  const togglePreview = useCallback(() => {
+    toggled.current = true;
+    setPreview((v) => !v);
+  }, [setPreview]);
   /** What the caret is in, as `standsIn` says it. */
   const [caretIn, setCaretIn] = useState("");
   const { isDark } = useTheme();
@@ -250,14 +256,13 @@ export function MarkdownEditor({ docId }: { docId: string }) {
   /* View → Toggle Word Wrap / Toggle Preview. */
   useEffect(() => {
     const onWrap = () => { if (viewRef.current) toggleWordWrap(viewRef.current, docId); };
-    const onPreview = () => setPreview((p) => !p);
     window.addEventListener("spark:view:toggleWordWrap", onWrap);
-    window.addEventListener("spark:view:togglePreview", onPreview);
+    window.addEventListener("spark:view:togglePreview", togglePreview);
     return () => {
       window.removeEventListener("spark:view:toggleWordWrap", onWrap);
-      window.removeEventListener("spark:view:togglePreview", onPreview);
+      window.removeEventListener("spark:view:togglePreview", togglePreview);
     };
-  }, [docId]);
+  }, [docId, togglePreview]);
 
   /* Edit / Selection menu events. */
   useEffect(() => bindEditEvents(() => viewRef.current), []);
@@ -291,7 +296,7 @@ export function MarkdownEditor({ docId }: { docId: string }) {
           icon="split"
           className="md-editor__toggle"
           title={preview ? "Hide preview" : "Show preview"}
-          onClick={() => setPreview((v) => !v)}
+          onClick={togglePreview}
         >
           {preview ? "Hide preview" : "Show preview"}
         </Button>
@@ -302,7 +307,7 @@ export function MarkdownEditor({ docId }: { docId: string }) {
         {preview && (
           <motion.div
             className="md-editor__preview"
-            initial={{ opacity: 0, x: 8 }}
+            initial={toggled.current && { opacity: 0, x: 8 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ duration: 0.18, ease: [0.2, 0.6, 0.3, 1] }}
             onClick={(e) => followLink(e, doc?.path ?? null)}

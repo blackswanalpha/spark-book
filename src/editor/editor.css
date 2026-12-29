@@ -194,3 +194,18 @@
    it had its two halves the wrong way round. Not in a list, where WebKitGTK
    then leaves out the bullet. */
 :is(.md-rendered, .rich-editor .ProseMirror) :is(p:not(li p), h1, h2, h3, h4, h5, h6, td, th) { unicode-bidi: plaintext; }
+
+/* ---------- Movement ----------
+   What is opened comes from where it stands, and what was done or cannot be
+   done says so. Neither the text nor the caret moves. The rules are in
+   motion.css. */
+.cm-editor .find, .rich-editor .find { animation: m-rise var(--t-med) var(--ease-out); }
+.rich-bubble, .rich-slash { animation: m-pop var(--t-fast) var(--ease-out); }
+.code-editor__goto { animation: m-left var(--t-med) var(--ease-out); }
+
+/* The match that Next and Previous went to. */
+.cm-editor .cm-searchMatch-selected, .rich-editor .cm-searchMatch-selected { animation: m-fade var(--t-slow) var(--ease-out); }
+
+/* Put on by `play`. */
+.find__field.is-nudged, .code-editor__goto.is-nudged { animation: m-nudge var(--t-slow) var(--ease); }
+.task input.is-ticked { animation: m-tick var(--t-med) var(--ease-out); }
