@@ -7,6 +7,7 @@
   box-shadow: var(--shadow-2);
   padding: 4px;
   color: var(--text);
+  transform-origin: var(--radix-dropdown-menu-content-transform-origin);
 }
 .dd-item {
   display: flex;

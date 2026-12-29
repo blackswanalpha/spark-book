@@ -3,6 +3,7 @@
    The ways the open file can be shown, side by side in the top bar.
    ============================================================ */
 import { Icon } from "@ui/Icon";
+import { chosenMark, motion } from "@motion/index";
 import { MODE_LABELS } from "@ui/StatusBar";
 import { useDocs, viewsOf, type DocMode, type OpenDoc } from "@store/documents";
 import "./ViewSwitch.css";
@@ -33,6 +34,7 @@ export function ViewSwitch({ doc }: { doc: OpenDoc }) {
             title={label}
             onClick={() => useDocs.getState().setMode(doc.id, mode)}
           >
+            {mode === doc.mode && <motion.i className="views__mark" {...chosenMark(`view-${doc.id}`)} />}
             <Icon name={`mode-${mode}`} size={14} />
             <span>{label}</span>
           </button>

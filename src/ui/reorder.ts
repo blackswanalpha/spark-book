@@ -5,6 +5,9 @@
    in from the system.
    ============================================================ */
 
+import { flushSync } from "react-dom";
+import { glide } from "@motion/index";
+
 /** Pointer travel before a press becomes a drag. */
 const DRAG_START = 5;
 
@@ -34,16 +37,18 @@ export function startReorder(
     }
     const els = items();
     const from = els.findIndex((x) => x.dataset.id === id);
+    // Where each one belongs, not where it is on its way there.
     const spans = els.map((x) => {
       const r = x.getBoundingClientRect();
-      return axis === "x" ? { a: r.left, b: r.right } : { a: r.top, b: r.bottom };
+      const [dx = 0, dy = 0] = (getComputedStyle(x).translate ?? "").split(" ").map((n) => parseFloat(n) || 0);
+      return axis === "x" ? { a: r.left - dx, b: r.right - dx } : { a: r.top - dy, b: r.bottom - dy };
     });
     const over = spans.findIndex((r) => pos >= r.a && pos < r.b);
     if (over < 0 || over === from) return;
     // Past the middle of the neighbour, or a large one would swap back
     // and forth under a pointer that is standing still.
     const mid = (spans[over].a + spans[over].b) / 2;
-    if (over > from ? pos > mid : pos < mid) onMove(id, over);
+    if (over > from ? pos > mid : pos < mid) glide(els, () => flushSync(() => onMove(id, over)));
   };
   const stop = () => {
     el.classList.remove("is-dragging");

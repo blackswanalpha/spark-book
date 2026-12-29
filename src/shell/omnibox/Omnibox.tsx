@@ -2,8 +2,9 @@
    sparkBook · src/shell/omnibox/Omnibox.tsx
 
    Ctrl+K: one box for files, projects, commands and starting
-   something new. Ctrl+Shift+P opens it on commands alone. It appears
-   and goes without motion: it is used too often to wait for.
+   something new. Ctrl+Shift+P opens it on commands alone. It takes
+   keys from its first frame and goes without motion: it is used too
+   often to wait for.
    ============================================================ */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";

@@ -326,7 +326,7 @@
 .tree-item[aria-selected="true"],
 .tree-item.is-active { background: var(--surface-3); }
 .tree-item:focus-visible { box-shadow: var(--focus-ring); outline: none; }
-.tree-item__icon { width: 15px; height: 15px; color: var(--text-muted); flex: none; display: inline-flex; }
+.tree-item__icon { width: 15px; height: 15px; color: var(--text-muted); flex: none; display: inline-flex; transition: scale var(--t-med) var(--ease-spring); }
 .tree-item__chev {
   width: 14px; height: 14px; flex: none;
   color: var(--text-faint);
@@ -345,6 +345,7 @@
 .tree-item--root { font-weight: 600; }
 .tree-item--hidden .tree-item__name { color: var(--text-muted); font-style: italic; }
 .tree-item.is-cut { opacity: 0.5; }
+.tree-item.is-drop-target .tree-item__icon { scale: 1.2; }
 .tree-item.is-drop-target { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 .tree-item[draggable="true"] { -webkit-user-drag: element; }
 .tree-item__match { background: transparent; color: var(--accent); font-weight: 600; }
@@ -353,6 +354,7 @@
   flex: none; width: 7px; height: 7px; margin-right: 4px;
   border-radius: 50%;
   background: var(--text-muted);
+  animation: m-tick var(--t-med) var(--ease-out);
 }
 
 /* Inline create / rename row */
@@ -369,7 +371,7 @@
   font: inherit; font-size: var(--size-sm);
   outline: none;
 }
-.tree-edit__row.is-invalid .tree-edit__input { border-color: var(--danger); }
+.tree-edit__row.is-invalid .tree-edit__input { border-color: var(--danger); animation: m-nudge var(--t-slow) var(--ease); }
 .tree-edit__error {
   margin: 2px 0 4px 34px;
   padding: 4px 6px;
@@ -381,7 +383,8 @@
   line-height: 1.35;
 }
 
-.tree-group { min-width: 0; }
+/* What a folder holds slides out from under it, all of it at once. */
+.tree-group { min-width: 0; animation: m-drop var(--t-fast) var(--ease-out); }
 .tree-group[hidden] { display: none; }
 .tree-empty { padding: var(--sp-2); color: var(--text-muted); font-size: var(--size-sm); }
 

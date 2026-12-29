@@ -8,6 +8,7 @@
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--warning) 12%, var(--surface-1));
   font-size: var(--size-sm);
+  animation: m-drop var(--t-med) var(--ease-out);
 }
 .conflict > svg { flex: none; color: var(--warning); }
 .conflict p { flex: 1 1 220px; }

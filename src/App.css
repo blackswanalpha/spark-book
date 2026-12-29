@@ -42,7 +42,9 @@ body:has(.app__sidebar-resizer.is-dragging) iframe { pointer-events: none; }
 
 .app__main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface-1); }
 .app__work { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.app__editor, .app__surface { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.app__editor, /* Faded only: an editor that measures itself as it opens would measure a
+   place it is still moving away from. */
+.app__surface { flex: 1; min-height: 0; display: flex; flex-direction: column; animation: m-fade var(--t-fast) var(--ease); }
 /* A surface that has the keys as a whole. The shared ring is outside it,
    where two of its sides are cut off. */
 .app__surface > [data-takes-keys]:focus-visible { box-shadow: none; outline: 2px solid var(--accent); outline-offset: -2px; }

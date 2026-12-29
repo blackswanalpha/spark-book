@@ -95,6 +95,8 @@
   padding: var(--sp-2);
 }
 
+.pdfv__side > * { animation: m-left var(--t-med) var(--ease-out); }
+
 .pdfv__thumbs { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
 .pdfv__thumb {
   display: grid;
@@ -159,6 +161,9 @@
 /* The size of the page, not of the drawing: between two steps of the zoom the
    last drawing fills the new page. */
 .pdfv__canvas { display: block; width: 100%; height: 100%; }
+/* A page comes up out of the white when it is first drawn, and not again
+   while it is zoomed: it stays painted through that. */
+.pdfv__page[data-painted] .pdfv__canvas { animation: m-fade var(--t-med) var(--ease); }
 .pdfv__pagehint {
   position: absolute;
   inset: 0;

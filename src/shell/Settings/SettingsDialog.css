@@ -111,6 +111,8 @@
   padding: 14px 16px 20px;
 }
 
+.settings__pane > * { animation: m-rise var(--t-med) var(--ease-out); }
+
 .settings__sectionHead {
   display: flex;
   align-items: center;
@@ -198,10 +200,9 @@
 }
 .seg__item:hover { color: var(--text); }
 .seg__item:focus-visible { box-shadow: var(--focus-ring); outline: none; }
-.seg__item.is-active {
-  background: var(--surface-4);
-  color: var(--text);
-}
+.seg__item.is-active { color: var(--text); }
+.seg__item { position: relative; isolation: isolate; }
+.seg__mark { position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--surface-4); }
 
 /* ---------- Switch ---------- */
 

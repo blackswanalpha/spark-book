@@ -34,7 +34,7 @@
 }
 
 /* What every control does unless its own rules say otherwise. */
-:where(button, a, summary, [role="button"], [role="tab"], [role="treeitem"], [role="switch"], input, select, textarea) {
+:where(button, a, summary, [role="button"], [role="tab"], [role="switch"], input, select, textarea):where(:not([role="treeitem"], [role="option"], [role^="menuitem"])) {
   transition:
     background-color var(--t-fast) var(--ease),
     border-color var(--t-fast) var(--ease),
