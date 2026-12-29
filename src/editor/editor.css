@@ -79,6 +79,9 @@
 }
 .md-editor__split > .editor { min-width: 0; }
 .md-editor__preview {
+  /* The size of the page in it says nothing about the pane. Without this,
+     every key in the source lays the whole of a long page out again. */
+  contain: strict;
   border-left: 1px solid var(--border);
   background: var(--surface-1);
   overflow: auto;

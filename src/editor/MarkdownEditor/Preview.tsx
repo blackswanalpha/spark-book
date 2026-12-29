@@ -45,8 +45,8 @@ function nameBoxes(page: DocumentFragment): void {
 }
 
 /** What stands at the top of the pane: a block, and how much of it is
-    above. Pixels from the start of the page would not do: the height of a
-    block that has not been in view is a guess. */
+    above. Pixels from the start of the page would not do: the pictures
+    above it come in late, and so does their height. */
 interface Place { block: number; above: number }
 
 const topOf = (el: Element) => el.getBoundingClientRect().top;
@@ -138,7 +138,6 @@ export function Preview({ docId, raw, docPath, onTick, onUndo }: Props) {
       page.insertBefore(fresh.content, page.childNodes[head] ?? null);
       if (held >= 0) boxesIn(page)[held]?.focus({ preventScroll: true });
       (colours.current ??= new Colours()).add(code);
-      page.classList.toggle("md-rendered--long", now.length > 500);
       if (place) goTo(place, page.parentElement!, page);
     };
     if (raw.length <= AT_ONCE) return update();
