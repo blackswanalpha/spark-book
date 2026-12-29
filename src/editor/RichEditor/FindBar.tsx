@@ -1,6 +1,7 @@
 /* The find panel under the rich page. */
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { Editor } from "@tiptap/core";
+import { play } from "@editor/CodeEditor/play";
 import { findPanel, NO_QUERY, type FindField, type FindPanel } from "@editor/shared/text/findPanel";
 import { findStep, lastSearch, replaceEvery, replaceStep, selectedText, setSearch } from "./find";
 
@@ -22,6 +23,10 @@ export function FindBar({ editor, writable, asked, onClose }: Props) {
   useLayoutEffect(() => {
     const search = lastSearch(editor);
     const query = { ...NO_QUERY, search: search.text, caseSensitive: search.caseSensitive, replace: replacement.current };
+    /** Shakes the field when there is no match. */
+    const seek = (step: () => boolean) => () => {
+      if (!step()) play(made.dom.querySelector<HTMLElement>("[name=search]")!, "is-nudged");
+    };
     const made = findPanel({
       find: (q) => {
         replacement.current = q.replace;
@@ -30,12 +35,12 @@ export function FindBar({ editor, writable, asked, onClose }: Props) {
           setSearch(editor, { text: q.search, caseSensitive: q.caseSensitive }, true);
         }
       },
-      next: () => findStep(editor, "next"),
-      previous: () => findStep(editor, "previous"),
+      next: seek(() => findStep(editor, "next")),
+      previous: seek(() => findStep(editor, "previous")),
       close: () => close.current(),
       ...(writable && {
-        replace: () => replaceStep(editor, replacement.current),
-        replaceAll: () => replaceEvery(editor, replacement.current),
+        replace: seek(() => replaceStep(editor, replacement.current)),
+        replaceAll: seek(() => replaceEvery(editor, replacement.current)),
       }),
     }, query);
     panel.current = made;

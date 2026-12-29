@@ -61,6 +61,7 @@ import { LangLogo } from "@ui/LangLogo";
 import "../editor.css";
 import "./CodeEditor.css";
 import { caretStays, onRevealRequest, restoreViewState, trackScroll } from "./viewState";
+import { play } from "./play";
 import { bindEditEvents, findKeymap, findPanels } from "./editEvents";
 import { documentText } from "@editor/shared/text/documentText";
 import { withKey } from "@editor/shared/text/keys";
@@ -173,6 +174,7 @@ export function CodeEditor({ docId, onCursor }: Props) {
   const wrapped = useWordWrap(docId);
   const [gotoOpen, setGotoOpen] = useState(false);
   const [gotoValue, setGotoValue] = useState("");
+  const gotoRef = useRef<HTMLSpanElement>(null);
 
   // Remember the current language so the fallback comment-toggle
   // command can pick the right prefix.
@@ -280,14 +282,13 @@ export function CodeEditor({ docId, onCursor }: Props) {
 
   const submitGoTo = useCallback(() => {
     const n = parseInt(gotoValue, 10);
-    if (Number.isFinite(n) && n > 0) {
-      const v = viewRef.current;
-      v?.focus();
-      goToLineCmd(n)({
-        state: v!.state,
-        dispatch: v!.dispatch.bind(v!),
-      } as never);
-    }
+    if (!(n > 0)) return play(gotoRef.current!, "is-nudged");
+    const v = viewRef.current;
+    v?.focus();
+    goToLineCmd(n)({
+      state: v!.state,
+      dispatch: v!.dispatch.bind(v!),
+    } as never);
     setGotoOpen(false);
     setGotoValue("");
   }, [gotoValue]);
@@ -403,7 +404,7 @@ export function CodeEditor({ docId, onCursor }: Props) {
           onClick={formatAction}
         />
         {gotoOpen ? (
-          <span className="code-editor__goto">
+          <span className="code-editor__goto" ref={gotoRef}>
             <span className="code-editor__goto-label">Go to line:</span>
             <input
               autoFocus

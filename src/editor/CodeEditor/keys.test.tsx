@@ -56,6 +56,22 @@ describe.each([["Code", CodeEditor], ["Markdown", MarkdownEditor], ["HTML", Html
     expect(cmView().state.doc.toString()).toBe("one\nTwo\nThree");
   });
 
+  it("finds and replaces a backslash as it is written, unless it is a regular expression", () => {
+    const type = (name: string, value: string) =>
+      act(() => { fireEvent.input(document.querySelector(`.find input[name=${name}]`)!, { target: { value } }); });
+    act(() => cmView().dispatch({ changes: { from: 0, to: 13, insert: String.raw`a\nb` }, selection: { anchor: 0, head: 4 } }));
+    press(cmView().contentDOM, "f", { ctrlKey: true });
+    const all = () => act(() => { fireEvent.click(document.querySelector("[title='Replace every match']")!); });
+    type("replace", String.raw`C:\new`);
+    all();
+    expect(cmView().state.doc.toString()).toBe(String.raw`C:\new`);
+    type("search", ":");
+    type("replace", String.raw`\n`);
+    act(() => { fireEvent.click(document.querySelector(".find input[name=regexp]")!); });
+    all();
+    expect(cmView().state.doc.toString()).toBe("C\n\\new");
+  });
+
   it("answers Edit > Find and Edit > Replace", () => {
     const from = (command: string) => { act(() => { window.dispatchEvent(new CustomEvent(`spark:edit:${command}`)); }); return focused(); };
     expect([from("find"), from("replace")]).toEqual(["search", "search"]);
