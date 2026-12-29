@@ -14,7 +14,7 @@
    shell dialog. It wears the search box's classes, so the two
    read as one.
    ============================================================ */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import * as RD from "@radix-ui/react-dialog";
 import { Icon } from "@ui/Icon";
@@ -96,7 +96,7 @@ function markLiteral(text: string, needle: string, caseSensitive: boolean) {
   ].filter((r) => r.text);
 }
 
-export default function ProjectPicker() {
+export default memo(function ProjectPicker() {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<PickerMode>("files");
   const [query, setQuery] = useState("");
@@ -356,4 +356,4 @@ export default function ProjectPicker() {
       </RD.Portal>
     </RD.Root>
   );
-}
+});

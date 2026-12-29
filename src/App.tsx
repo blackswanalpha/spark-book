@@ -4,7 +4,7 @@
    editor for the active file, terminal drawer and status bar.
    Which project is in front is shell/projectSession's business.
    ============================================================ */
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TopBar } from "@shell/TopBar";
 import { ViewSwitch } from "@shell/ViewSwitch";
@@ -31,7 +31,7 @@ import { shortcutFor, YIELDS, isMac } from "@shell/shortcuts";
 import { useUnsavedGuard } from "@shell/useUnsavedGuard";
 import { ThemeProvider } from "@theme/ThemeProvider";
 import { ToastProvider, useToast } from "@ui/Toast";
-import { basename, docsOnlyIn, flushSurfaces, useDocs, type DocMode } from "@store/documents";
+import { basename, docsOnlyIn, flushSurfaces, useDocs, type DocMode, type OpenDoc } from "@store/documents";
 import { useTerminal } from "@store/terminal";
 import { tabsOfLive } from "@shell/Terminal/sessions";
 import { ptyList } from "@bridge/pty";
@@ -87,6 +87,23 @@ const SURFACES: Record<DocMode, ComponentType<{ docId: string }>> = {
   storyboard: Storyboard,
 };
 
+/** The editor of the file in front. */
+const DocSurface = memo(function DocSurface({ doc }: { doc: OpenDoc }) {
+  const Surface = SURFACES[doc.mode];
+  return (
+    <SurfaceBoundary doc={doc}>
+      <Suspense fallback={<div className="app__surface-loading">Opening {doc.name}…</div>}>
+        <Surface docId={doc.id} />
+      </Suspense>
+    </SurfaceBoundary>
+  );
+});
+
+const requestCloseTab = (id: string) =>
+  window.dispatchEvent(new CustomEvent("spark:tab:close:request", { detail: { id } }));
+const requestOpenFolder = () =>
+  window.dispatchEvent(new CustomEvent("spark:command", { detail: { id: "file.openFolder" } }));
+
 /* Module scope rather than a ref: StrictMode remounts the component,
    which would reset a ref and restore every tab twice. */
 let booted: Promise<void> | null = null;
@@ -107,6 +124,14 @@ function useWindowEvents(handlers: Record<string, Handler>) {
     names.forEach((n) => window.addEventListener(n, on));
     return () => names.forEach((n) => window.removeEventListener(n, on));
   }, []);
+}
+
+/** `value`, or the one from before if both say the same. A scroll or a key
+    changes the documents and not their tabs. */
+function useSteady<T>(value: T): T {
+  const kept = useRef(value);
+  if (kept.current !== value && JSON.stringify(kept.current) !== JSON.stringify(value)) kept.current = value;
+  return kept.current;
 }
 
 /** Files in the front project that have a copy on disk. */
@@ -373,7 +398,7 @@ function Shell() {
 
   /* ---------- View ---------- */
 
-  const tabList = useMemo(() => {
+  const tabList = useSteady(useMemo(() => {
     const names = order.map((id) => docs[id].name);
     return order.map((id, i) => {
       const d = docs[id];
@@ -387,14 +412,35 @@ function Shell() {
         closable: true,
       };
     });
-  }, [order, docs]);
+  }, [order, docs]));
 
   const root = activeProject?.rootPath ?? null;
   const folder = activeDoc?.path && root && isUnder(activeDoc.path, root)
     ? dirName(activeDoc.path).slice(root.replace(/\/$/, "").length + 1)
     : null;
-  const openFile = (path: string) => void openPath(path).catch((e) => toast.error("Could not open the file", hostErrorMessage(e)));
-  const Surface = activeDoc ? SURFACES[activeDoc.mode] : null;
+  /* Everything below that does not show what changed is memoized, so what it
+     is given has to stay the same: a click on an icon changes one thing, and
+     used to draw the whole window again. */
+  const openFile = useCallback(
+    (path: string) => void openPath(path).catch((e) => toast.error("Could not open the file", hostErrorMessage(e))),
+    [toast],
+  );
+  const say = useCallback((msg: string) => toast.info(msg), [toast]);
+  const { setCollapsed } = sidebar;
+  const hideSidebar = useCallback(() => setCollapsed(true), [setCollapsed]);
+  const showSidebar = useCallback(() => setCollapsed(false), [setCollapsed]);
+  const home = useMemo(() => (
+    <button
+      type="button"
+      className="tabs__home"
+      aria-label="Project home"
+      aria-pressed={active === null}
+      title="Project home (Alt+Home)"
+      onClick={useDocs.getState().showHome}
+    >
+      <Icon name="home" size={15} />
+    </button>
+  ), [active]);
 
   return (
     <div className={`app ${isMac && isTauri ? "app--mac" : ""}`}>
@@ -408,10 +454,10 @@ function Shell() {
         <SideBar
           onOpen={openFile}
           activePath={activeDoc?.path ?? undefined}
-          onRequestOpenFolder={() => runCommand("file.openFolder")}
-          onInfo={(msg) => toast.info(msg)}
-          onError={(title, detail) => toast.error(title, detail)}
-          onCollapse={() => sidebar.setCollapsed(true)}
+          onRequestOpenFolder={requestOpenFolder}
+          onInfo={say}
+          onError={toast.error}
+          onCollapse={hideSidebar}
         />
       </aside>
       <div
@@ -436,7 +482,7 @@ function Shell() {
           file={activeDoc?.name ?? null}
           dirty={activeDoc?.dirty ?? false}
           sidebarHidden={sidebar.collapsed}
-          onShowSidebar={() => sidebar.setCollapsed(false)}
+          onShowSidebar={showSidebar}
           commands={commands}
           >
             {activeDoc && <ViewSwitch doc={activeDoc} />}
@@ -448,32 +494,17 @@ function Shell() {
               tabs={tabList}
               activeId={active ?? ""}
               onSelect={useDocs.getState().setActive}
-              onClose={(id) => window.dispatchEvent(new CustomEvent("spark:tab:close:request", { detail: { id } }))}
+              onClose={requestCloseTab}
               onMove={useDocs.getState().moveTab}
-              before={(
-                <button
-                  type="button"
-                  className="tabs__home"
-                  aria-label="Project home"
-                  aria-pressed={active === null}
-                  title="Project home (Alt+Home)"
-                  onClick={useDocs.getState().showHome}
-                >
-                  <Icon name="home" size={15} />
-                </button>
-              )}
+              before={home}
             />
           )}
           <div className="app__editor">
-            {activeDoc && Surface ? (
+            {activeDoc ? (
               <>
                 {activeDoc.conflict && <ConflictBanner doc={activeDoc} />}
                 <div key={activeDoc.id + activeDoc.mode} className="app__surface" ref={surfaceRef}>
-                  <SurfaceBoundary doc={activeDoc}>
-                    <Suspense fallback={<div className="app__surface-loading">Opening {activeDoc.name}…</div>}>
-                      <Surface docId={activeDoc.id} />
-                    </Suspense>
-                  </SurfaceBoundary>
+                  <DocSurface doc={activeDoc} />
                 </div>
               </>
             ) : (

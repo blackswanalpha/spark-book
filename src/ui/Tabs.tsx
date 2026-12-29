@@ -3,7 +3,7 @@
    Document tab strip. Click selects, middle-click closes, dragging
    or Alt+Shift+arrows reorders, arrows move between tabs.
    ============================================================ */
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import { FileIcon } from "./FileIcon";
 import { Icon } from "./Icon";
 import { startReorder } from "./reorder";
@@ -21,7 +21,7 @@ export interface Tab {
   closable?: boolean;
 }
 
-export function Tabs({
+export const Tabs = memo(function Tabs({
   tabs, activeId, onSelect, onClose, onMove, onDoubleClick, before, children,
 }: {
   tabs: Tab[];
@@ -121,4 +121,4 @@ export function Tabs({
       {children}
     </div>
   );
-}
+});

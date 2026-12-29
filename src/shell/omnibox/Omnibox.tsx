@@ -6,7 +6,7 @@
    keys from its first frame and goes without motion: it is used too
    often to wait for.
    ============================================================ */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import * as RD from "@radix-ui/react-dialog";
 import { FileIcon } from "@ui/FileIcon";
@@ -29,7 +29,7 @@ export const OPEN_EVENT = "spark:omnibox:open";
 
 const NO_FILES: string[] = [];
 
-export function Omnibox({ commands }: { commands: CommandSpec[] }) {
+export const Omnibox = memo(function Omnibox({ commands }: { commands: CommandSpec[] }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
@@ -182,7 +182,7 @@ export function Omnibox({ commands }: { commands: CommandSpec[] }) {
       </RD.Portal>
     </RD.Root>
   );
-}
+});
 
 function RowIcon({ row }: { row: Row }) {
   if (row.action.do === "project" && row.action.project.rootPath) {

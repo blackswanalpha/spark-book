@@ -20,7 +20,7 @@
    sheet in JS gives the drag somewhere to start from and leaves
    `transform` entirely to the animation.
    ============================================================ */
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import * as RD from "@radix-ui/react-dialog";
 import { motion, AnimatePresence } from "@motion/index";
 import { chosenMark, overlayBackdropVariants, modalVariants } from "@motion/index";
@@ -85,7 +85,7 @@ const THEMES: { id: ThemeId; label: string }[] = [
   { id: "red", label: "Red" },
 ];
 
-export function SettingsDialog({
+export const SettingsDialog = memo(function SettingsDialog({
   open,
   onOpenChange,
 }: {
@@ -222,7 +222,7 @@ export function SettingsDialog({
       </AnimatePresence>
     </RD.Root>
   );
-}
+});
 
 /* ---------- Panes ---------- */
 

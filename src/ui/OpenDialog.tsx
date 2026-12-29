@@ -4,7 +4,7 @@
    for `spark:dialog:openFile` and `spark:dialog:saveFile` events
    dispatched by @bridge/commands when not running inside Tauri.
    ============================================================ */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Dialog, DialogFooter } from "./Dialog";
 import { Input } from "./Input";
 import { Button } from "./Button";
@@ -42,7 +42,7 @@ function basename(path: string): string {
   return idx >= 0 ? path.slice(idx + 1) : path;
 }
 
-export default function OpenDialog() {
+export default memo(function OpenDialog() {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<Mode>("file");
   const [pendingResolve, setPendingResolve] = useState<PendingResolve>(null);
@@ -232,4 +232,4 @@ export default function OpenDialog() {
       </DialogFooter>
     </Dialog>
   );
-}
+});
