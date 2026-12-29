@@ -104,6 +104,14 @@ it("an edit keeps the file's line endings", () => {
   expect(docOf(id).raw).toBe("one\r\n\r\ntwo!\r\n");
 });
 
+it("an edit in a file of mixed line endings keeps those around it", () => {
+  const id = show("a.md", "one\r\n\r\ntwo\n\nthree\r\n");
+  act(() => { editor().chain().insertContentAt(4, "!").run(); });
+  expect(docOf(id).raw).toBe("one!\r\n\r\ntwo\n\nthree\r\n");
+  type("!");
+  expect(docOf(id).raw).toBe("one!\r\n\r\ntwo\n\nthree!\r\n");
+});
+
 describe("undo after the surface has been away", () => {
   it("still undoes, including a step the file's text does not show", () => {
     const id = show("a.md", "one\n");
@@ -291,4 +299,95 @@ it("a file too large to edit here says so at once, and is left alone", () => {
   expect(docOf(id)).toMatchObject({ raw, dirty: false });
   fireEvent.click(screen.getByRole("button", { name: /switch to markdown/i }));
   expect(docOf(id).mode).toBe("markdown");
+});
+
+const say = (event: string) => act(() => { window.dispatchEvent(new CustomEvent(event)); });
+
+it("a format command leaves a read-only page as it is", () => {
+  show("a.md", "Title\n\n![alt](a.png)\n");
+  const before = surface().innerHTML;
+  for (const kind of ["bold", "italic", "inlineCode", "link", "headingDemote", "headingPromote", "listBullet", "listNumber", "quote"]) {
+    say("spark:selection:selectAll");
+    say(`spark:rich:format:${kind}`);
+  }
+  expect(surface().innerHTML).toBe(before);
+  expect(document.querySelector(".rich-linkpop")).toBeNull();
+});
+
+/** What a browser does with a key: it changes the page, and the editor reads
+    that back. */
+const typeInto = async (text: Text, more: string) => {
+  await act(async () => { text.data += more; await new Promise((done) => setTimeout(done, 30)); });
+};
+
+it("typing in a paragraph that is wrapped leaves the ends of its lines alone", async () => {
+  const id = show("a.md", "line one\nline *two*\nline three\n\n- a\n  b\n");
+  await typeInto(surface().querySelector("p")!.lastChild as Text, "!");
+  expect(docOf(id).raw).toBe("line one\nline *two*\nline three!\n\n- a\n  b\n");
+  await typeInto(surface().querySelector("li p")!.lastChild as Text, "!");
+  expect(docOf(id).raw).toBe("line one\nline *two*\nline three!\n\n- a\n  b!\n");
+});
+
+it("a wrapped paragraph that is copied and pasted keeps its lines, and one from another page is joined", () => {
+  const id = show("a.md", "one\ntwo\n");
+  act(() => { editor().commands.selectAll(); });
+  const { dom } = editor().view.serializeForClipboard(editor().state.selection.content());
+  act(() => { editor().commands.focus("end"); editor().commands.splitBlock(); });
+  const paste = (html: string) => act(() => { editor().view.pasteHTML(html, new Event("paste") as ClipboardEvent); });
+  paste(dom.innerHTML);
+  expect(docOf(id).raw).toBe("one\ntwo\n\none\ntwo\n");
+  act(() => { editor().commands.focus("end"); editor().commands.splitBlock(); });
+  paste("<p>three\n   four</p>");
+  expect(docOf(id).raw).toBe("one\ntwo\n\none\ntwo\n\nthree four\n");
+});
+
+describe("a pasted table", () => {
+  const paste = (html: string) => {
+    const id = show("a.md", "");
+    act(() => { editor().view.pasteHTML(html, new Event("paste") as ClipboardEvent); });
+    return docOf(id).raw;
+  };
+
+  it("of cells becomes a line for each row", () => {
+    expect(paste("<table><tr><th>Name</th><th>Age</th></tr>\n<tr><td><p>Ann <b>B</b></p></td><td>\n 41 </td></tr></table>"))
+      .toBe("Name | Age\n\nAnn **B** | 41\n");
+  });
+
+  it("that lays a page out keeps what is in it", () => {
+    expect(paste("<table><tr><td>Side</td><td><h2>News</h2><ul><li>one</li></ul></td></tr></table>")).toBe("Side\n\n## News\n\n- one\n");
+  });
+});
+
+it("text typed after a link is not part of it", () => {
+  const id = show("a.md", "see [two](https://a.b)\n");
+  act(() => { editor().commands.focus("end"); });
+  act(() => { editor().view.dispatch(editor().state.tr.insertText(" more")); });
+  expect(docOf(id).raw).toBe("see [two](https://a.b) more\n");
+});
+
+it("text typed over a link takes its place", () => {
+  const id = show("a.md", "see [two](https://a.b)\n");
+  act(() => { editor().commands.setTextSelection({ from: 5, to: 8 }); });
+  for (const letter of "new") act(() => { editor().view.dispatch(editor().state.tr.insertText(letter)); });
+  expect(docOf(id).raw).toBe("see [new](https://a.b)\n");
+});
+
+it("the toolbar shows what the caret is in", () => {
+  show("a.md", "# one **two**\n\n- three\n");
+  const pressed = () => [...document.querySelectorAll('.rich-toolbar [aria-pressed="true"]')].map((b) => b.getAttribute("aria-label") ?? b.getAttribute("title"));
+  act(() => { editor().commands.setTextSelection(7); });
+  expect(pressed()).toEqual([expect.stringMatching(/^Heading 1/), expect.stringMatching(/^Bold/)]);
+  act(() => { editor().commands.focus("end"); });
+  expect(pressed()).toEqual([expect.stringMatching(/^Bulleted list/)]);
+});
+
+it("the slash menu closes when the caret leaves the slash", () => {
+  show("a.md", "/\n");
+  act(() => { editor().commands.focus("end"); });
+  // jsdom has no layout to place the menu by.
+  editor().view.coordsAtPos = () => ({ left: 0, right: 0, top: 0, bottom: 0 });
+  act(() => { fireEvent.input(surface()); });
+  expect(screen.getByRole("listbox")).toBeTruthy();
+  act(() => { editor().commands.setTextSelection(1); });
+  expect(screen.queryByRole("listbox")).toBeNull();
 });
