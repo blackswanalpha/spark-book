@@ -69,13 +69,13 @@ export function rowsAsLines(html: string): string {
   const page = document.createElement("template");
   page.innerHTML = html;
   for (const table of page.content.querySelectorAll("table")) {
-    if (table.querySelector("table, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, hr, p + p, div + div")) continue;
-    table.replaceWith(...[...table.rows].map((row) => {
+    if (table.querySelector("table, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, hr, :is(p, div) + :is(p, div)")) continue;
+    // A block would end the line it is in.
+    for (const block of table.querySelectorAll("p, div")) block.replaceWith(" ", ...block.childNodes, " ");
+    const rows = [...table.rows].map((row) => [...row.cells]);
+    table.replaceWith(...[...(table.caption ? [[table.caption]] : []), ...rows].map((cells) => {
       const line = document.createElement("p");
-      [...row.cells].forEach((cell, i) => {
-        if (i) line.append(" | ");
-        line.append(...(cell.querySelector(":scope > p, :scope > div") ?? cell).childNodes);
-      });
+      cells.forEach((cell, i) => line.append(...(i ? [" | "] : []), ...cell.childNodes));
       return line;
     }));
   }

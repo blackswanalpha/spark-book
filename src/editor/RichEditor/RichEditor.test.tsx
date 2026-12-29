@@ -370,6 +370,7 @@ it("text typed over a link takes its place", () => {
   act(() => { editor().commands.setTextSelection({ from: 5, to: 8 }); });
   for (const letter of "new") act(() => { editor().view.dispatch(editor().state.tr.insertText(letter)); });
   expect(docOf(id).raw).toBe("see [new](https://a.b)\n");
+    cleanup(); resetDocs();
 });
 
 it("the toolbar shows what the caret is in", () => {
@@ -380,6 +381,12 @@ it("the toolbar shows what the caret is in", () => {
   act(() => { editor().commands.focus("end"); });
   expect(pressed()).toEqual([expect.stringMatching(/^Bulleted list/)]);
 });
+  it("keeps the words next to a block in its cell, and its caption", () => {
+    expect(paste("<table><caption>Staff</caption><tr><td>Name: <div>Ann</div></td><td><div>41</div> years</td></tr></table>"))
+      .toBe("Staff\n\nName: Ann | 41 years\n");
+    expect(paste("<table><tr><td><p>a</p><div>b</div></td><td>c</td></tr></table>")).toBe("a\n\nb\n\nc\n");
+  });
+
 
 it("the slash menu closes when the caret leaves the slash", () => {
   show("a.md", "/\n");
