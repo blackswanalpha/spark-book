@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
 import { countWords, formatLength, type Storyboard } from "@/content/shots";
-import { useClock } from "./clock";
+import { keepKeys, ownsSpace, useClock } from "./clock";
 import { heightAt, SIZE, within, wordsAt, WPM, type Mark } from "./pace";
 
 interface Settings { wpm: number; size: number; mirror: boolean }
@@ -98,14 +98,21 @@ export function Teleprompter({ board, from, onLeave }: {
   const pace = (by: 1 | -1) => change({ wpm: within(WPM, wpm + by * WPM.step) });
   const zoom = (by: 1 | -1) => change({ size: within(SIZE, size + by * SIZE.step) });
 
+  const back = () => {
+    // To the start of this paragraph first. One without words begins where
+    // the next does, and would hold the reader there.
+    const before = said.current > starts[line] + 1 ? said.current : starts[line];
+    goTo([...starts].reverse().find((s) => s < before) ?? 0);
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     switch (e.key) {
-      case " ": toggle(); break;
+      case " ": if (ownsSpace(e.target)) return; toggle(); break;
       case "Escape": leave(); break;
       case "ArrowUp": pace(1); break;
       case "ArrowDown": pace(-1); break;
-      case "ArrowLeft": goTo(starts[Math.max(0, said.current > starts[line] + 1 ? line : line - 1)] ?? 0); break;
+      case "ArrowLeft": back(); break;
       case "ArrowRight": goTo(starts[line + 1] ?? total); break;
       case "Home": goTo(0); break;
       case "+": case "=": zoom(1); break;
@@ -133,7 +140,7 @@ export function Teleprompter({ board, from, onLeave }: {
           <p className="shots-play__empty">There is no voiceover yet. Write what the voice says in a shot, and it shows up here.</p>
         )}
       </div>
-      <div className="shots-bar">
+      <div className="shots-bar" onMouseDown={keepKeys(rootRef)}>
         <Button variant="icon" icon={playing ? "pause" : "play"} aria-label={playing ? "Pause" : "Start"} title="Space"
           disabled={total === 0} onClick={toggle} />
         <span className="shots-bar__time"><span ref={leftRef} /> left</span>
@@ -156,13 +163,15 @@ export function Teleprompter({ board, from, onLeave }: {
 function Stepper({ label, value, short, keys, onLess, onMore }: {
   label: string; value: string; short: string; keys: string; onLess?: () => void; onMore?: () => void;
 }) {
+  // Not `disabled` at the end of the range: that takes the keyboard from the
+  // button, and with it every key of the teleprompter.
   return (
     <span className="shots-stepper" role="group" aria-label={`${label}: ${value}`} title={`${label} (${keys})`}>
-      <button type="button" className="shots__icon" aria-label={`Less, ${label.toLowerCase()}`} disabled={!onLess} onClick={onLess}>
+      <button type="button" className="shots__icon" aria-label={`Less, ${label.toLowerCase()}`} aria-disabled={!onLess} onClick={onLess}>
         <Icon name="minimize" size={14} />
       </button>
       <span className="shots-stepper__value" aria-live="polite">{short}</span>
-      <button type="button" className="shots__icon" aria-label={`More, ${label.toLowerCase()}`} disabled={!onMore} onClick={onMore}>
+      <button type="button" className="shots__icon" aria-label={`More, ${label.toLowerCase()}`} aria-disabled={!onMore} onClick={onMore}>
         <Icon name="plus" size={14} />
       </button>
     </span>

@@ -627,6 +627,17 @@ describe("animatic", () => {
   });
 });
 
+it("moves along the film only for a press that began on the bar", () => {
+  mount();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 24));
+  fireEvent.click(screen.getByRole("button", { name: "Play" }));
+  const bar = screen.getByRole("slider", { name: "Position" });
+  fireEvent.pointerMove(bar, { clientX: 50, buttons: 1 });
+  expect(bar.getAttribute("aria-valuenow")).toBe("0.0");
+  fireEvent.pointerDown(bar, { button: 0, clientX: 50 });
+  expect(bar.getAttribute("aria-valuenow")).toBe("4.1");
+});
+
 describe("animatic from the end", () => {
   it("plays from the start when the shot it was opened on has no length", () => {
     mount(`${FILE}\n## New\n`);
@@ -660,6 +671,36 @@ describe("teleprompter", () => {
     expect(prompter.getByRole("switch", { name: "Mirror" }).getAttribute("aria-checked")).toBe("true");
     key("Escape");
     expect(start().getByText("290 wpm")).toBeTruthy();
+  });
+
+  it("goes back past a paragraph without words", () => {
+    mount("## A\n\n> One two three.\n\n## B\n\n> ...\n\n## C\n\n> Four five six.\n");
+    const prompter = start();
+    key("ArrowRight"); key("ArrowRight");
+    expect(prompter.getByText("0s")).toBeTruthy();
+    key("ArrowLeft");
+    expect(prompter.getByText("2s")).toBeTruthy();
+    key("ArrowLeft");
+    expect(prompter.getByText("3s")).toBeTruthy();
+  });
+
+  it("leaves Space to a button that was reached with the keyboard", () => {
+    mount();
+    const prompter = start();
+    act(() => prompter.getByRole("switch", { name: "Mirror" }).focus());
+    expect(key(" ")).toBe(true);
+    expect(prompter.getByRole("button", { name: "Start" })).toBeTruthy();
+  });
+
+  it("keeps the keyboard on the speed button at the highest speed", () => {
+    mount();
+    const prompter = start();
+    const more = prompter.getByRole("button", { name: "More, speed" });
+    act(() => more.focus());
+    for (let i = 0; i < 40; i++) fireEvent.click(more);
+    expect(prompter.getByText("400 wpm")).toBeTruthy();
+    expect((more as HTMLButtonElement).disabled).toBe(false);
+    expect(more.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("stops its frame loop when it goes away", () => {
@@ -698,18 +739,6 @@ describe("where a dragged shot lands", () => {
   });
 });
 
-it("comes back from another tab at the shot it was left at", () => {
-  const { id, unmount } = mount();
-  const front = () => document.querySelector("[data-shot][aria-current]");
-  expect(front()?.getAttribute("data-shot")).toBe("0");
-  fireEvent.click(document.querySelector('[data-shot="2"]')!);
-  act(() => document.querySelector<HTMLElement>('[data-shot="2"]')!.focus());
-  expect(front()?.getAttribute("data-shot")).toBe("2");
-  unmount();
-  render(<Storyboard docId={id} />);
-  expect(front()?.getAttribute("data-shot")).toBe("2");
-  expect(document.activeElement).toBe(front());
-});
 describe("dragging a shot", () => {
   /** Shots of 100 by 100 pixels, `across` to a row. */
   const laid = (across: number) => vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function box(this: HTMLElement) {
@@ -743,3 +772,15 @@ describe("dragging a shot", () => {
   });
 });
 
+it("comes back from another tab at the shot it was left at", () => {
+  const { id, unmount } = mount();
+  const front = () => document.querySelector("[data-shot][aria-current]");
+  expect(front()?.getAttribute("data-shot")).toBe("0");
+  fireEvent.click(document.querySelector('[data-shot="2"]')!);
+  act(() => document.querySelector<HTMLElement>('[data-shot="2"]')!.focus());
+  expect(front()?.getAttribute("data-shot")).toBe("2");
+  unmount();
+  render(<Storyboard docId={id} />);
+  expect(front()?.getAttribute("data-shot")).toBe("2");
+  expect(document.activeElement).toBe(front());
+});

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Button } from "@ui/Button";
 import { cuesOf, formatLength, startTimes, totalSeconds, type Storyboard } from "@/content/shots";
-import { useClock } from "./clock";
+import { keepKeys, ownsSpace, useClock } from "./clock";
 import { Picture } from "./ShotParts";
 import { ratioOf } from "./sizes";
 
@@ -67,7 +67,7 @@ export function Animatic({ board, docPath, from, onLeave }: {
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     switch (e.key) {
-      case " ": toggle(); break;
+      case " ": if (ownsSpace(e.target)) return; toggle(); break;
       case "Escape": onLeave(now.shot); break;
       case "ArrowLeft": step(-1); break;
       case "ArrowRight": step(1); break;
@@ -100,7 +100,7 @@ export function Animatic({ board, docPath, from, onLeave }: {
       ) : (
         <p className="shots-play__empty">Nothing to play yet. Give a shot a length, or write its voiceover.</p>
       )}
-      <div className="shots-bar">
+      <div className="shots-bar" onMouseDown={keepKeys(rootRef)}>
         <Button variant="icon" icon={playing ? "pause" : "play"} aria-label={playing ? "Pause" : "Play"} title="Space"
           disabled={total === 0} onClick={toggle} />
         <span className="shots-bar__time">
@@ -122,7 +122,7 @@ export function Animatic({ board, docPath, from, onLeave }: {
             setPlaying(false);
             scrub(e);
           }}
-          onPointerMove={(e) => { if (e.buttons & 1) scrub(e); }}
+          onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture?.(e.pointerId)) scrub(e); }}
         >
           {starts.slice(1).map((s, i) => (
             <span key={i} className="shots-bar__cut" style={{ left: `${total ? (s / total) * 100 : 0}%` }} />

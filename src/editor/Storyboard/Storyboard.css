@@ -18,7 +18,7 @@
 
 /* ---------- Controls ---------- */
 .shots button { cursor: pointer; }
-.shots button:disabled { cursor: default; opacity: 0.45; }
+.shots button:is(:disabled, [aria-disabled="true"]) { cursor: default; opacity: 0.45; }
 
 .shots .btn { border-radius: var(--radius-md); }
 
@@ -81,14 +81,14 @@
   color: var(--text-muted);
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease-out);
 }
-.shots__icon:not(:disabled):active,
+.shots__icon:not(:disabled, [aria-disabled="true"]):active,
 .shots__pick:active,
 .shots__views button:active,
 .shots-switch:active { transform: scale(0.97); }
 .shots__icon[data-state="open"] { background: var(--surface-3); color: var(--text); }
 
 @media (hover: hover) and (pointer: fine) {
-  .shots__icon:not(:disabled):hover { background: var(--surface-3); color: var(--text); }
+  .shots__icon:not(:disabled, [aria-disabled="true"]):hover { background: var(--surface-3); color: var(--text); }
 }
 
 /* ---------- Head ---------- */
@@ -435,6 +435,7 @@
   line-height: 1.35;
   text-align: center;
   text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 .shots-play__empty { margin: auto; padding: var(--sp-5); max-width: 44ch; color: var(--text-muted); text-align: center; text-wrap: balance; }
 
