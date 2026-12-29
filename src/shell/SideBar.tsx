@@ -14,7 +14,7 @@
    ============================================================ */
 import {
   Component, Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
-  type ReactNode,
+  type ReactNode, memo,
 } from "react";
 import { Logo } from "@ui/Logo";
 import { Icon } from "@ui/Icon";
@@ -34,6 +34,8 @@ import {
 import { openTerminalAt } from "@store/terminal";
 import { ProjectNav } from "./ProjectNav";
 import { SideBarFooter } from "./SideBarFooter";
+import { ModeSwitch } from "./desk/ModeSwitch";
+import { ThreadList } from "./desk/ThreadList";
 import "./SideBar.css";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -56,6 +58,8 @@ class TreeErrorBoundary extends Component<{ children: ReactNode }, { hasError: b
 }
 
 export interface SideBarProps {
+  /** Desktop mode: the threads take the place of projects and files. */
+  desktop: boolean;
   onOpen: (path: string) => void;
   /** Path of the active document, so the file can be highlighted. */
   activePath?: string;
@@ -69,7 +73,7 @@ export interface SideBarProps {
 
 const run = (id: string) => window.dispatchEvent(new CustomEvent("spark:command", { detail: { id } }));
 
-export function SideBar({ onOpen, activePath, onRequestOpenFolder, onInfo, onError, onCollapse }: SideBarProps) {
+export const SideBar = memo(function SideBar({ desktop, onOpen, activePath, onRequestOpenFolder, onInfo, onError, onCollapse }: SideBarProps) {
   const hasTree = useExplorer((s) => s.root !== null);
   return (
     <div className="sidebar">
@@ -80,26 +84,30 @@ export function SideBar({ onOpen, activePath, onRequestOpenFolder, onInfo, onErr
           <Icon name="sidebar-toggle" size={15} />
         </button>
       </header>
-      <button type="button" className="sidebar__search" onClick={() => run("view.search")}>
-        <Icon name="search" size={14} />
-        <span>Search or create</span>
-        <kbd>{isMac ? "⌘K" : "Ctrl K"}</kbd>
-      </button>
-      <ProjectNav />
-      <div className="sidebar__files" hidden={!hasTree}>
-        <ExplorerPane
-          onOpen={onOpen}
-          activePath={activePath}
-          onRequestOpenFolder={onRequestOpenFolder}
-          onInfo={onInfo}
-          onError={onError}
-        />
+      <ModeSwitch place="side" />
+      {desktop && <ThreadList />}
+      <div className="sidebar__body" hidden={desktop}>
+        <button type="button" className="sidebar__search" onClick={() => run("view.search")}>
+          <Icon name="search" size={14} />
+          <span>Search or create</span>
+          <kbd>{isMac ? "⌘K" : "Ctrl K"}</kbd>
+        </button>
+        <ProjectNav />
+        <div className="sidebar__files" hidden={!hasTree}>
+          <ExplorerPane
+            onOpen={onOpen}
+            activePath={activePath}
+            onRequestOpenFolder={onRequestOpenFolder}
+            onInfo={onInfo}
+            onError={onError}
+          />
+        </div>
+        {!hasTree && <div className="sidebar__gap" />}
       </div>
-      {!hasTree && <div className="sidebar__gap" />}
       <SideBarFooter />
     </div>
   );
-}
+});
 
 /* ---------- Explorer pane ---------- */
 function ExplorerPane({
@@ -901,47 +909,10 @@ function TreeRow({
   setsize: number;
 }) {
   const { activePath, slice, dropDir, setDropDir } = useTree();
-  const actions = useContext(ExplorerActionsContext)!;
   const expanded = node.isDir && isOpen(slice, node.path, unfiltered);
   // Below a folder whose own name matched, the filter lets go.
   const childUnfiltered = unfiltered || Boolean(slice.view?.matched.has(node.path) && !slice.view.open.has(node.path));
-  const isActive = activePath === node.path;
-  const isSelected = slice.selectedPath === node.path;
-  const isHidden = node.name.startsWith(".");
-  const isDirty = !node.isDir && slice.dirty.has(node.path);
   const renaming = slice.edit?.kind === "rename" && slice.edit.path === node.path;
-  const dropTarget = node.isDir ? node.path : dirName(node.path);
-
-  const onClick = () => {
-    useExplorer.getState().setSelected(node.path);
-    if (node.isDir) {
-      void useExplorer.getState().setExpanded(node.path, !expanded);
-    } else {
-      actions.onOpen(node.path);
-    }
-  };
-
-  const onDragOver = (e: React.DragEvent) => {
-    const copy = e.ctrlKey || e.altKey;
-    // Stop here either way: letting a refused row fall through to the
-    // tree would offer the root folder as the target instead.
-    e.stopPropagation();
-    if (!acceptsDrop(dropTarget, copy)) {
-      if (dropDir !== null) setDropDir(null);
-      return;
-    }
-    e.preventDefault();
-    e.dataTransfer.dropEffect = copy ? "copy" : "move";
-    if (dropDir !== dropTarget) setDropDir(dropTarget);
-    // Hovering a closed folder while dragging opens it after a pause.
-    if (node.isDir && !expanded && hoverPath !== node.path) {
-      clearHover();
-      hoverPath = node.path;
-      hoverTimer = window.setTimeout(() => {
-        void useExplorer.getState().setExpanded(node.path, true);
-      }, 600);
-    }
-  };
 
   const row = renaming ? (
     <InlineEdit
@@ -953,34 +924,117 @@ function TreeRow({
       siblings={slice.children.get(dirName(node.path))?.map((n) => n.name) ?? []}
     />
   ) : (
-    <ExplorerContextMenu path={node.path} isDir={node.isDir}>
+    <TreeRowButton
+      path={node.path}
+      name={node.name}
+      isDir={node.isDir}
+      depth={depth}
+      expanded={expanded}
+      active={activePath === node.path}
+      selected={slice.selectedPath === node.path}
+      cut={slice.cutPath === node.path}
+      dropping={node.isDir && dropDir === node.path}
+      dirty={!node.isDir && slice.dirty.has(node.path)}
+      query={slice.query}
+      posinset={posinset}
+      setsize={setsize}
+      setDropDir={setDropDir}
+    />
+  );
+
+  return (
+    <>
+      {row}
+      {node.isDir && expanded && (
+        <div className="tree-group" role="group">
+          <TreeLevel dirPath={node.path} depth={depth + 1} unfiltered={childUnfiltered} />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** One entry, given only what it shows. The tree is walked again for every
+    change to it, and most changes are about one or two rows: a row holds a
+    menu of its own, so drawing all of them held up each click. */
+const TreeRowButton = memo(function TreeRowButton({
+  path, name, isDir, depth, expanded, active, selected, cut, dropping, dirty, query, posinset, setsize, setDropDir,
+}: {
+  path: string;
+  name: string;
+  isDir: boolean;
+  depth: number;
+  expanded: boolean;
+  active: boolean;
+  selected: boolean;
+  cut: boolean;
+  dropping: boolean;
+  dirty: boolean;
+  query: string;
+  posinset: number;
+  setsize: number;
+  setDropDir: (dir: string | null) => void;
+}) {
+  const actions = useContext(ExplorerActionsContext)!;
+  const dropTarget = isDir ? path : dirName(path);
+
+  const onClick = () => {
+    useExplorer.getState().setSelected(path);
+    if (isDir) void useExplorer.getState().setExpanded(path, !expanded);
+    else actions.onOpen(path);
+  };
+
+  const onDragOver = (e: React.DragEvent) => {
+    const copy = e.ctrlKey || e.altKey;
+    // Stop here either way: letting a refused row fall through to the
+    // tree would offer the root folder as the target instead.
+    e.stopPropagation();
+    if (!acceptsDrop(dropTarget, copy)) {
+      setDropDir(null);
+      return;
+    }
+    e.preventDefault();
+    e.dataTransfer.dropEffect = copy ? "copy" : "move";
+    setDropDir(dropTarget);
+    // Hovering a closed folder while dragging opens it after a pause.
+    if (isDir && !expanded && hoverPath !== path) {
+      clearHover();
+      hoverPath = path;
+      hoverTimer = window.setTimeout(() => {
+        void useExplorer.getState().setExpanded(path, true);
+      }, 600);
+    }
+  };
+
+  return (
+    <ExplorerContextMenu path={path} isDir={isDir}>
       <button
         type="button"
         className={[
           "tree-item",
-          isHidden ? "tree-item--hidden" : "",
-          isActive ? "is-active" : "",
-          slice.cutPath === node.path ? "is-cut" : "",
-          node.isDir && dropDir === node.path ? "is-drop-target" : "",
+          name.startsWith(".") ? "tree-item--hidden" : "",
+          active ? "is-active" : "",
+          cut ? "is-cut" : "",
+          dropping ? "is-drop-target" : "",
         ].filter(Boolean).join(" ")}
         role="treeitem"
         aria-level={depth}
-        aria-expanded={node.isDir ? expanded : undefined}
-        aria-selected={isSelected}
+        aria-expanded={isDir ? expanded : undefined}
+        aria-selected={selected}
         aria-posinset={posinset}
         aria-setsize={setsize}
-        data-path={node.path}
-        data-name={node.name}
-        data-dir={node.isDir ? "true" : "false"}
+        data-path={path}
+        data-name={name}
+        data-dir={isDir ? "true" : "false"}
         tabIndex={-1}
-        title={node.path}
+        title={path}
         style={{ paddingLeft: indentFor(depth) }}
         onClick={onClick}
         draggable
         onDragStart={(e) => {
-          dragSource = node.path;
+          dragSource = path;
           e.dataTransfer.effectAllowed = "copyMove";
-          e.dataTransfer.setData("text/plain", node.path);
+          e.dataTransfer.setData("text/plain", path);
         }}
         onDragEnd={() => { dragSource = null; clearHover(); setDropDir(null); }}
         onDragOver={onDragOver}
@@ -995,31 +1049,16 @@ function TreeRow({
           <Icon name="chevron-right" size={12} />
         </span>
         <span className="tree-item__icon" aria-hidden>
-          {node.isDir ? (
-            <Icon name={expanded ? "folder-open" : "folder"} size={14} />
-          ) : (
-            <FileIcon name={node.name} />
-          )}
+          {isDir ? <Icon name={expanded ? "folder-open" : "folder"} size={14} /> : <FileIcon name={name} />}
         </span>
         <span className="tree-item__name">
-          <Highlight text={node.name} query={slice.query} />
+          <Highlight text={name} query={query} />
         </span>
-        {isDirty && <span className="tree-item__dirty" aria-label="Unsaved changes" title="Unsaved changes" />}
+        {dirty && <span className="tree-item__dirty" aria-label="Unsaved changes" title="Unsaved changes" />}
       </button>
     </ExplorerContextMenu>
   );
-
-  return (
-    <>
-      {row}
-      {node.isDir && expanded && (
-        <div className="tree-group" role="group">
-          <TreeLevel dirPath={node.path} depth={depth + 1} unfiltered={childUnfiltered} />
-        </div>
-      )}
-    </>
-  );
-}
+});
 
 /** `text` with the first occurrence of `query` marked. */
 function Highlight({ text, query }: { text: string; query: string }) {

@@ -1,0 +1,40 @@
+.modes { flex: none; display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-md); background: var(--surface-3); }
+.modes--side { margin: 4px 8px 0; container-type: inline-size; }
+.modes svg { flex: none; }
+/* A slim sidebar has room for the words or the icons. */
+@container (max-width: 200px) { .modes--side svg { display: none; } }
+.modes--bar { margin: 0 4px; }
+.modes > button {
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: var(--size-sm);
+  cursor: pointer;
+}
+.modes > button[aria-pressed="true"] { color: var(--text); font-weight: 500; }
+.modes > button:active { transform: scale(0.98); }
+.modes__mark { position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--surface-1); box-shadow: var(--shadow-1); }
+.modes__count {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: var(--size-xs);
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+:where(.topbar:not([data-from~="721"])) .modes--bar > button > span { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .modes > button:hover { color: var(--text); }
+}

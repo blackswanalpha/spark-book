@@ -3,14 +3,14 @@
    New Project and Clone, opened by event from anywhere. The folder
    they make opens as a project beside the ones already open.
    ============================================================ */
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { useProjects } from "@store/projects";
 import { CloneDialog, NewProjectDialog } from "./projects/CreateDialogs";
 import { getHomeDir } from "./projects/homeDir";
 import { suggestedLocation } from "./projects/model";
 import { activateProject } from "./projectSession";
 
-export function ProjectDialogs() {
+export const ProjectDialogs = memo(function ProjectDialogs() {
   const [open, setOpen] = useState<"new" | "clone" | null>(null);
   const [location, setLocation] = useState("/");
 
@@ -37,4 +37,4 @@ export function ProjectDialogs() {
       <CloneDialog open={open === "clone"} onOpenChange={onOpenChange} defaultLocation={location} onCloned={done} />
     </>
   );
-}
+});

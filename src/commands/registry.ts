@@ -17,6 +17,8 @@ import { useProjects } from "@store/projects";
 import { mirrorProject } from "@shell/checkpointManager";
 import { projectRoot } from "@shell/project/ProjectPicker";
 import { lastTaskFor, runTask } from "@shell/project/tasks";
+import { mode, setMode, showNextInNeed, startThread, stepThread, toggleMode } from "@shell/desk/mode";
+import { needsYou, useThreads } from "@store/threads";
 
 export interface CommandSpec {
   id: string;
@@ -79,8 +81,24 @@ const canStep = (way: "past" | "future") => () => {
   return !shownAs("image", "pdf") || (useDocs.getState().history[doc.id]?.[way].length ?? 0) > 0;
 };
 
+/** What makes sense with threads in sight. Everything else is about a file or
+    a shell, and brings those back first. */
+const IN_BOTH = /^(thread\.|window\.|help\.|project\.(?!runTask|rerunTask)|view\.(mode|search|commandPalette|toggleSidebar|settings|zoom\w+)$|file\.openFolder$)/;
+
 export function buildCommands(): CommandSpec[] {
-  return allCommands().map((c) => ({ ...c, run: () => (c.enabled?.() === false ? undefined : c.run()) }));
+  return allCommands().map((c) => ({
+    ...c,
+    run: () => {
+      if (c.enabled?.() === false) return undefined;
+      const was = mode();
+      if (was === "desktop" && !IN_BOTH.test(c.id)) {
+        setMode("terminal");
+        // It is out of sight there, whether it is open or not.
+        if (c.id === "view.toggleTerminal") return useTerminal.getState().open();
+      }
+      return c.run();
+    },
+  }));
 }
 
 function allCommands(): CommandSpec[] {
@@ -125,6 +143,35 @@ function allCommands(): CommandSpec[] {
     {
       id: "view.toggleStatusBar", title: "Toggle Status Bar", category: "View",
       run: () => { window.dispatchEvent(new CustomEvent("spark:toggleStatusBar")); },
+    },
+    {
+      id: "view.mode", title: "Switch Between Terminal and Desktop", category: "View",
+      icon: "desktop", shortcut: mod("Shift+D"),
+      keywords: ["mode", "desktop", "terminal", "threads", "agents", "chat"],
+      run: toggleMode,
+    },
+    {
+      id: "thread.new", title: "New Thread", category: "View",
+      icon: "comment",
+      keywords: ["thread", "agent", "claude", "codex", "chat", "ask"],
+      run: startThread,
+    },
+    {
+      id: "thread.nextInNeed", title: "Go to the Next Thread That Needs You", category: "View",
+      icon: "shield-check", shortcut: mod("Shift+A"),
+      keywords: ["thread", "waiting", "approve", "question", "agent"],
+      enabled: () => useThreads.getState().threads.some((t) => !t.settled && needsYou(t)),
+      run: showNextInNeed,
+    },
+    {
+      id: "thread.next", title: "Next Thread", icon: "chevron-down",
+      enabled: () => useThreads.getState().threads.some((t) => !t.settled),
+      run: () => stepThread(1),
+    },
+    {
+      id: "thread.prev", title: "Previous Thread", icon: "chevron-up",
+      enabled: () => useThreads.getState().threads.some((t) => !t.settled),
+      run: () => stepThread(-1),
     },
     {
       id: "view.toggleTerminal", title: "Toggle Terminal", category: "View",

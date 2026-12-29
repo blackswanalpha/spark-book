@@ -753,13 +753,53 @@ fn root_method() -> &'static str {
     }
 }
 
-fn default_shell() -> String {
+pub(crate) fn default_shell() -> String {
     if cfg!(target_os = "windows") {
         std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".into())
     } else {
         std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into())
     }
 }
+
+/// What a program started from here must not inherit from the terminal, or
+/// the Claude Code session, that sparkBook itself was started from.
+pub(crate) const INHERITED: &[&str] = &[
+    "VTE_VERSION",
+    "KITTY_WINDOW_ID",
+    "KITTY_PID",
+    "KITTY_INSTALLATION_DIR",
+    "WEZTERM_EXECUTABLE",
+    "WEZTERM_PANE",
+    "WEZTERM_UNIX_SOCKET",
+    "ITERM_SESSION_ID",
+    "TERM_SESSION_ID",
+    "WT_SESSION",
+    "WT_PROFILE_ID",
+    "ALACRITTY_WINDOW_ID",
+    "ALACRITTY_SOCKET",
+    "GHOSTTY_RESOURCES_DIR",
+    "GHOSTTY_BIN_DIR",
+    "KONSOLE_VERSION",
+    "KONSOLE_DBUS_SESSION",
+    "TMUX",
+    "TMUX_PANE",
+    // Markers of the Claude Code session sparkBook may have been
+    // started from (`npm run tauri dev` run by an agent). Inherited,
+    // they make a `claude` started in this terminal think it is a
+    // child session and switch its transcripts off. User settings
+    // such as CLAUDE_CODE_USE_BEDROCK are left alone.
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_PID",
+    "CLAUDE_EFFORT",
+    "AI_AGENT",
+];
 
 /// Build the command for a session. For `Root` this wraps the shell in
 /// pkexec/sudo so the OS runs its own authentication; sparkBook never
@@ -825,43 +865,7 @@ fn build_command(
     // protocols (kitty graphics, VTE's OSC 7 hook) this terminal lacks.
     cmd.env("TERM_PROGRAM", "sparkBook");
     cmd.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
-    for inherited in [
-        "VTE_VERSION",
-        "KITTY_WINDOW_ID",
-        "KITTY_PID",
-        "KITTY_INSTALLATION_DIR",
-        "WEZTERM_EXECUTABLE",
-        "WEZTERM_PANE",
-        "WEZTERM_UNIX_SOCKET",
-        "ITERM_SESSION_ID",
-        "TERM_SESSION_ID",
-        "WT_SESSION",
-        "WT_PROFILE_ID",
-        "ALACRITTY_WINDOW_ID",
-        "ALACRITTY_SOCKET",
-        "GHOSTTY_RESOURCES_DIR",
-        "GHOSTTY_BIN_DIR",
-        "KONSOLE_VERSION",
-        "KONSOLE_DBUS_SESSION",
-        "TMUX",
-        "TMUX_PANE",
-        // Markers of the Claude Code session sparkBook may have been
-        // started from (`npm run tauri dev` run by an agent). Inherited,
-        // they make a `claude` started in this terminal think it is a
-        // child session and switch its transcripts off. User settings
-        // such as CLAUDE_CODE_USE_BEDROCK are left alone.
-        "CLAUDECODE",
-        "CLAUDE_CODE_ENTRYPOINT",
-        "CLAUDE_CODE_CHILD_SESSION",
-        "CLAUDE_CODE_SESSION_ID",
-        "CLAUDE_CODE_SESSION_ATTENDED",
-        "CLAUDE_CODE_MESSAGING_SOCKET",
-        "CLAUDE_CODE_MESSAGING_TOKEN",
-        "CLAUDE_CODE_EXECPATH",
-        "CLAUDE_PID",
-        "CLAUDE_EFFORT",
-        "AI_AGENT",
-    ] {
+    for inherited in INHERITED {
         cmd.env_remove(inherited);
     }
     Ok(cmd)

@@ -6,7 +6,7 @@
    and see the posts, storyboards and clips it holds. Without one it
    is where a project is opened.
    ============================================================ */
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, memo, Suspense, useRef, useState } from "react";
 import { DropdownContent, DropdownRoot, DropdownTrigger } from "@ui/Dropdown";
 import { FileIcon } from "@ui/FileIcon";
 import { Icon } from "@ui/Icon";
@@ -38,11 +38,11 @@ const openFile = (path: string) => void openPath(path).catch((e) => window.dispa
 
 const MAX = { recents: 7, tasks: 7, boards: 6, clips: 8, projects: 8 };
 
-export function Home({ project }: { project: Project | null }) {
+export const Home = memo(function Home({ project }: { project: Project | null }) {
   return project?.rootPath
     ? <ProjectHome key={project.id} project={project} root={project.rootPath} />
     : <Start />;
-}
+});
 
 /* ---------- Pieces ---------- */
 

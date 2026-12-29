@@ -2,7 +2,7 @@
    sparkBook · src/shell/SideBarFooter.tsx
    Settings, theme, and the restart that finishes an update.
    ============================================================ */
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Icon } from "@ui/Icon";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/Popover";
 import { useTheme } from "@theme/ThemeProvider";
@@ -17,7 +17,7 @@ const THEMES = [
   { id: "system", label: "System" },
 ] as const;
 
-export function SideBarFooter() {
+export const SideBarFooter = memo(function SideBarFooter() {
   const { theme, setTheme, resolved } = useTheme();
   const [update, setUpdate] = useState<string | null>(null);
 
@@ -73,4 +73,4 @@ export function SideBarFooter() {
       </Popover>
     </footer>
   );
-}
+});

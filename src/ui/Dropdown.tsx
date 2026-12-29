@@ -18,6 +18,10 @@ export interface DropdownItemSpec {
   shortcut?: string;
   destructive?: boolean;
   disabled?: boolean;
+  /** What choosing it means, on a line of its own. */
+  hint?: string;
+  /** The one that is in force. */
+  checked?: boolean;
   separator?: false;
 }
 export interface DropdownSeparator { separator: true; id: string; }
@@ -52,12 +56,17 @@ export function DropdownContent({
             ) : (
               <RD.Item
                 key={e.id}
-                className={`dd-item ${e.destructive ? "is-danger" : ""}`}
+                className={`dd-item ${e.destructive ? "is-danger" : ""} ${e.hint ? "has-hint" : ""}`}
+                aria-current={e.checked || undefined}
                 disabled={e.disabled}
                 onSelect={() => onSelect(e.id)}
               >
                 {e.icon && <Icon name={e.icon} size={14} className="dd-item__icon" />}
-                <span className="dd-item__label">{e.label}</span>
+                <span className="dd-item__label">
+                  {e.label}
+                  {e.hint && <small>{e.hint}</small>}
+                </span>
+                {e.checked && <Icon name="check" size={14} className="dd-item__icon" />}
                 {e.shortcut && <span className="dd-item__kbd">{e.shortcut}</span>}
               </RD.Item>
             ),

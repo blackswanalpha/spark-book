@@ -6,7 +6,7 @@
    each project are its shells and open files, so a file in another
    project, or the agent waiting there, is one click away too.
    ============================================================ */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import { DropdownContent, DropdownRoot, DropdownTrigger, type DropdownEntry } from "@ui/Dropdown";
@@ -327,7 +327,7 @@ const ADD: DropdownEntry[] = [
   { id: "project.switch", label: "All projects…", icon: "projects", shortcut: "Ctrl+Shift+E" },
 ];
 
-export function ProjectNav() {
+export const ProjectNav = memo(function ProjectNav() {
   const projects = useProjects((s) => s.projects);
   const openIds = useProjects((s) => s.openIds);
   const front = useProjects((s) => s.activeId);
@@ -390,4 +390,4 @@ export function ProjectNav() {
       )}
     </nav>
   );
-}
+});

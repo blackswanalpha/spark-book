@@ -159,6 +159,14 @@ import {
   Hash,
   Paragraph,
   SquareSplitHorizontal,
+  ShieldCheck,
+  Stop,
+  Globe,
+  Robot,
+  Wrench,
+  Archive,
+  Question,
+  WarningCircle,
 } from "@phosphor-icons/react";
 import { DartIcon } from "./DartIcon";
 
@@ -313,6 +321,14 @@ const PHOSPHOR_MAP: Record<string, PhosphorComp> = {
   Hash,
   Paragraph,
   SquareSplitHorizontal,
+  ShieldCheck,
+  Stop,
+  Globe,
+  Robot,
+  Wrench,
+  Archive,
+  Question,
+  WarningCircle,
 };
 
 const CUSTOM_MAP: Record<string, PhosphorComp> = {

@@ -8,7 +8,9 @@ export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(
 
 /** Ctrl (Cmd on a Mac) + Shift + key. */
 const SHIFTED: Record<string, string> = {
+  a: "thread.nextInNeed",
   b: "project.runTask",
+  d: "view.mode",
   e: "project.switch",
   f: "project.findInFiles",
   n: "project.new",
@@ -62,6 +64,20 @@ export function shortcutFor(e: KeyboardEvent): string | null {
   if (key === "k" && hasSelection(e.target) && (e.target as Element | null)?.closest?.(".md-editor, .rich-editor, .ProseMirror")) return null;
   return PLAIN[key] ?? null;
 }
+
+/** What a key does in Desktop mode. No file is in sight there, so the keys
+    of tabs are the threads', and a key that has nothing to do does nothing. */
+const ON_DESK: Record<string, string | null> = {
+  "file.new": "thread.new",
+  "tab.next": "thread.next",
+  "tab.prev": "thread.prev",
+  "tab.close": null,
+  "tab.reopen": null,
+  "file.save": null,
+  "file.saveAs": null,
+  "view.home": null,
+};
+export const onDesk = (id: string): string | null => (id in ON_DESK ? ON_DESK[id] : id);
 
 /** Keys an editor may want first. They run only when nothing took them. */
 export const YIELDS: ReadonlySet<string> = new Set(["view.toggleSidebar"]);
