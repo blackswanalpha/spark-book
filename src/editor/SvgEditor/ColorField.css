@@ -1,0 +1,26 @@
+/* sparkBook · ColorField.css — swatch and hex value on one row */
+.colorfield { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.colorfield input { height: 22px; }
+.colorfield input[type="color"] {
+  flex: none;
+  width: 28px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  cursor: pointer;
+}
+.colorfield input[type="color"]:hover { border-color: var(--border-strong); }
+.colorfield input[type="text"] {
+  width: 68px;
+  min-width: 0;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--size-xs);
+  font-variant-numeric: tabular-nums;
+}
+.colorfield input[type="text"]:hover { border-color: var(--border-strong); }

@@ -37,6 +37,7 @@ import {
   ptyScroll,
   ptySearch,
   ptySetPalette,
+  ptySetVisible,
   ptySpawn,
   ptyWrite,
   PtyUnavailable,
@@ -50,6 +51,7 @@ import {
 import { readClipboardText, writeClipboardText } from "@bridge/clipboard";
 import { ContextMenu, type ContextMenuEntry } from "@ui/ContextMenu";
 import { Icon } from "@ui/Icon";
+import { shortcutFor } from "@shell/shortcuts";
 import { useSettings } from "@store/settings";
 import { isTauri, openUrl } from "@bridge/commands";
 import { linkAt } from "./links";
@@ -57,8 +59,10 @@ import { initialMatch, offsetForLine, stepMatch, visibleMatches } from "./search
 import { useCellMetrics } from "./useCellMetrics";
 import { applyFrame as reduceFrame, emptyGrid, isFresh, type Grid } from "./grid";
 import {
+  followOutput,
   isEmpty as selectionIsEmpty,
   lineAt,
+  moveUp,
   pointFromPixels,
   rowSegments,
   selectAll,
@@ -169,6 +173,10 @@ export function TerminalView({
     kittyFlags: 0,
   });
   const seqRef = useRef(-1);
+  /** The screen as of the last frame, and the buffer line at its top.
+      Several frames can land before a render, so state is too old here. */
+  const gridRef = useRef(grid);
+  const topRef = useRef(0);
   /** Size the host has actually been told about, to avoid redundant IPC. */
   const sentSizeRef = useRef({ rows: 0, cols: 0 });
   /** Coalesced scroll intent — see the viewport scrolling section below. */
@@ -190,6 +198,8 @@ export function TerminalView({
      runs its command again; the session drops the command when the
      privilege flips, so a task is never re-run as root. */
   const initialInputRef = useRef(initialInput);
+  /** What was typed before the shell was up, or null once it is. */
+  const typedAheadRef = useRef<string | null>(null);
   useEffect(() => {
     onStatusRef.current = onStatus;
     onTitleRef.current = onTitle;
@@ -207,6 +217,7 @@ export function TerminalView({
 
   /** Whether the box had a size last time it was measured. */
   const visibleRef = useRef(false);
+  const [visible, setVisible] = useState(false);
 
   const recomputeSize = useCallback(() => {
     const el = hostRef.current;
@@ -216,6 +227,7 @@ export function TerminalView({
     const usableH = box.height - PADDING * 2;
     if (usableW <= 0 || usableH <= 0) {
       visibleRef.current = false;
+      setVisible(false);
       return;
     }
     // Inactive tabs are `hidden`, so a box going from nothing to
@@ -224,6 +236,7 @@ export function TerminalView({
     // terminal looks dead.
     if (!visibleRef.current) {
       visibleRef.current = true;
+      setVisible(true);
       if (focusOnShowRef.current) screenRef.current?.focus({ preventScroll: true });
     }
     const cols = Math.max(2, Math.floor(usableW / cell.width));
@@ -264,10 +277,27 @@ export function TerminalView({
     setScrolledBack(frame.scrollback);
     // A host that predates `scrollbackMax` (a dev build mid-rebuild)
     // would otherwise poison the scrollbar geometry with NaN.
-    setScrollMax(Number.isFinite(frame.scrollbackMax) ? frame.scrollbackMax : 0);
+    const max = Number.isFinite(frame.scrollbackMax) ? frame.scrollbackMax : 0;
+    setScrollMax(max);
     onTitleRef.current?.(frame.title ?? null);
     if (frame.cwd) onCwdRef.current?.(frame.cwd);
-    setGrid((prev) => reduceFrame(prev, frame));
+
+    const before = gridRef.current;
+    const after = reduceFrame(before, frame);
+    const scrolled = max - frame.scrollback - topRef.current;
+    gridRef.current = after;
+    topRef.current += scrolled;
+    setGrid(after);
+    if (after === before && scrolled === 0) return;
+    // A drag still going on covers whatever is under it now, so output
+    // that repaints those rows is no reason to end it.
+    const dragging = selectingRef.current;
+    setSelection(
+      (prev) =>
+        prev &&
+        (followOutput(prev, before, after, scrolled, frame.cols) ??
+          (dragging ? moveUp(prev, scrolled) : null)),
+    );
   }, []);
 
   /* ---------- Session lifecycle ----------
@@ -285,12 +315,15 @@ export function TerminalView({
 
     seqRef.current = -1;
     sentSizeRef.current = { rows: 0, cols: 0 };
-    setGrid(emptyGrid(size.rows));
+    gridRef.current = emptyGrid(size.rows);
+    topRef.current = 0;
+    setGrid(gridRef.current);
     setScrolledBack(0);
     setScrollMax(0);
     setSelection(null);
     scrollRef.current = { pending: 0, absolute: null, busy: false };
     publishStatus({ phase: "starting" });
+    typedAheadRef.current = "";
 
     (async () => {
       try {
@@ -365,6 +398,9 @@ export function TerminalView({
           initialInputRef.current = undefined;
           void ptyWrite(session.id, pending).catch(() => {});
         }
+        const typed = typedAheadRef.current;
+        typedAheadRef.current = null;
+        if (typed) void ptyWrite(session.id, typed).catch(() => {});
 
         /* A shell that died before the listener attached — a bad login
            shell, a pkexec the user cancelled — would otherwise sit on
@@ -376,6 +412,7 @@ export function TerminalView({
         }
       } catch (err) {
         if (disposed) return;
+        typedAheadRef.current = null;
         const message =
           err instanceof PtyUnavailable
             ? err.message
@@ -386,6 +423,7 @@ export function TerminalView({
 
     return () => {
       disposed = true;
+      typedAheadRef.current = null;
       unlistenFrame?.();
       unlistenExit?.();
       unlistenExtras?.();
@@ -413,12 +451,26 @@ export function TerminalView({
     void ptyResize(id, size.rows, size.cols).catch(() => {});
   }, [size.rows, size.cols, status.phase]);
 
+  /* A hidden terminal needs no frames, and the shells of every project in
+     the back would otherwise keep the window busy. Said again whenever a
+     session starts running: it may have started out of sight, or been
+     adopted from a window that had it hidden. */
+  useEffect(() => {
+    const id = sessionRef.current;
+    if (!id || status.phase !== "running") return;
+    void ptySetVisible(id, visible).catch(() => {});
+  }, [visible, status.phase]);
+
   /* ---------- Input ----------
 
      `send` sits above the scrolling section because a wheel is input
      too whenever a full-screen program owns the screen. */
 
   const send = useCallback((data: string) => {
+    if (typedAheadRef.current !== null) {
+      typedAheadRef.current += data;
+      return;
+    }
     const id = sessionRef.current;
     if (!id) return;
     void ptyWrite(id, data).catch(() => {});
@@ -443,7 +495,7 @@ export function TerminalView({
       `ctrlVBytes` for why that is what makes image paste work. */
   const pasteClipboard = useCallback(
     async (forwardKey = false) => {
-      if (!sessionRef.current) return;
+      if (!sessionRef.current && typedAheadRef.current === null) return;
       const text = await readClipboardText();
       if (text) send(encodePaste(text, modesRef.current.bracketedPaste));
       else if (forwardKey) send(ctrlVBytes(modesRef.current.kittyFlags));
@@ -895,7 +947,8 @@ export function TerminalView({
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (status.phase !== "running") return;
+      // What is typed at a shell on its way up waits for it, see `send`.
+      if (status.phase !== "running" && status.phase !== "starting") return;
 
       // Ctrl+Shift+F searches the scrollback. Plain Ctrl+F stays the
       // shell's (readline's forward-char).
@@ -905,6 +958,8 @@ export function TerminalView({
         openFind();
         return;
       }
+
+      if (isProjectOrTabChord(e.nativeEvent)) return;
 
       // Panel toggles, the palette and tab switching belong to the app.
       const app = appShortcut(e.nativeEvent);
@@ -1365,6 +1420,17 @@ export function TerminalView({
       </div>
     </ContextMenu>
   );
+}
+
+/**
+ * Whether a press switches project (Ctrl/Cmd+1 to 9) or editor tab
+ * (Ctrl+Tab, Ctrl+Shift+Tab). The window gets those even while a shell has
+ * the keyboard. Its other keys, Ctrl+K and Ctrl+J among them, mean
+ * something to a shell and stay with it.
+ */
+export function isProjectOrTabChord(e: KeyboardEvent): boolean {
+  const command = shortcutFor(e);
+  return command === "tab.next" || command === "tab.prev" || /^project:\d$/.test(command ?? "");
 }
 
 /** Quote a path for a POSIX shell, leaving plain ones readable. */

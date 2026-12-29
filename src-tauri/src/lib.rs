@@ -1,8 +1,13 @@
 mod checkpoint;
+#[cfg(target_os = "linux")]
+mod media;
+mod drafts;
 mod project;
 mod project_new;
 mod pty;
+mod pty_io;
 mod pty_sink;
+mod save;
 mod update_env;
 mod watch;
 
@@ -31,11 +36,35 @@ pub enum HostError {
     Internal { message: String },
 }
 
+impl HostError {
+    /// The error `e` met on `path`, as the kind the UI has words for.
+    fn at(path: impl AsRef<std::path::Path>, e: std::io::Error) -> Self {
+        use std::io::ErrorKind;
+        let path = path.as_ref().to_string_lossy().into_owned();
+        match e.kind() {
+            ErrorKind::NotFound => HostError::NotFound { path },
+            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => {
+                HostError::PermissionDenied { path }
+            }
+            ErrorKind::AlreadyExists => HostError::AlreadyExists { path },
+            ErrorKind::IsADirectory => HostError::IsADirectory { path },
+            ErrorKind::NotADirectory | ErrorKind::InvalidInput | ErrorKind::InvalidFilename => {
+                HostError::InvalidPath {
+                    path,
+                    reason: e.to_string(),
+                }
+            }
+            _ => HostError::Internal {
+                message: e.to_string(),
+            },
+        }
+    }
+}
+
+/// For a call that has no one path to name. Prefer `HostError::at`.
 impl From<std::io::Error> for HostError {
     fn from(e: std::io::Error) -> Self {
-        HostError::Internal {
-            message: e.to_string(),
-        }
+        HostError::at("", e)
     }
 }
 
@@ -46,6 +75,29 @@ pub struct WriteReceipt {
     pub mtime: String,
     pub device: u64,
     pub inode: u64,
+}
+
+impl WriteReceipt {
+    fn of(path: String, bytes: usize) -> Result<Self, HostError> {
+        let meta = std::fs::metadata(&path).map_err(|e| HostError::at(&path, e))?;
+        Ok(Self {
+            path,
+            bytes,
+            mtime: mtime_iso(&meta),
+            device: 0,
+            inode: 0,
+        })
+    }
+}
+
+/// Basic ISO 8601 UTC, or nothing where the filesystem keeps no time.
+fn mtime_iso(meta: &std::fs::Metadata) -> String {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|d| chrono::DateTime::<chrono::Utc>::from_timestamp(d.as_secs() as i64, 0))
+        .map(|dt| dt.to_rfc3339())
+        .unwrap_or_default()
 }
 
 /// Run filesystem work on the blocking pool. A plain command runs on the
@@ -73,13 +125,7 @@ const MAX_BINARY_READ: u64 = 256 << 20;
 /// The bytes of the regular file at `path`, refusing anything past `limit`.
 fn read_bounded(path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
     use std::io::Read;
-    let io_err = |e: std::io::Error| match e.kind() {
-        std::io::ErrorKind::NotFound => HostError::NotFound { path: path.into() },
-        std::io::ErrorKind::PermissionDenied => HostError::PermissionDenied { path: path.into() },
-        _ => HostError::Internal {
-            message: e.to_string(),
-        },
-    };
+    let io_err = |e: std::io::Error| HostError::at(path, e);
     // metadata() follows symlinks, so a link to a file still opens. A
     // device, FIFO or socket does not: `/dev/zero` never ends and a FIFO
     // blocks the open until a writer appears.
@@ -118,44 +164,30 @@ async fn read_file(path: String) -> Result<String, HostError> {
 }
 
 #[tauri::command]
-fn write_file(path: String, contents: String) -> Result<WriteReceipt, HostError> {
-    std::fs::write(&path, &contents)?;
-    let meta = std::fs::metadata(&path)?;
-    let mtime = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| {
-            let secs = d.as_secs() as i64;
-            // basic ISO 8601 UTC
-            chrono::DateTime::<chrono::Utc>::from_timestamp(secs, 0)
-                .map(|dt| dt.to_rfc3339())
-                .unwrap_or_default()
-        })
-        .unwrap_or_default();
-    Ok(WriteReceipt {
-        path,
-        bytes: contents.len(),
-        mtime,
-        device: 0,
-        inode: 0,
-    })
-}
-
-#[tauri::command]
 async fn read_dir(path: String) -> Result<Vec<DirEntry>, HostError> {
     blocking(move || read_dir_blocking(&path)).await
 }
 
 fn read_dir_blocking(path: &str) -> Result<Vec<DirEntry>, HostError> {
     let mut out = vec![];
-    for entry in std::fs::read_dir(path)? {
-        let entry = entry?;
-        let meta = entry.metadata().ok();
+    for entry in std::fs::read_dir(path).map_err(|e| HostError::at(path, e))? {
+        let entry = entry.map_err(|e| HostError::at(path, e))?;
+        if save::is_temp(&entry.path()) {
+            continue;
+        }
+        let is_symlink = entry.file_type().is_ok_and(|t| t.is_symlink());
+        // DirEntry::metadata describes the link itself, and then a linked
+        // folder is neither a file nor a folder. A broken link is neither.
+        let meta = if is_symlink {
+            std::fs::metadata(entry.path()).ok()
+        } else {
+            entry.metadata().ok()
+        };
         out.push(DirEntry {
             name: entry.file_name().to_string_lossy().to_string(),
             is_file: meta.as_ref().map(|m| m.is_file()).unwrap_or(false),
             is_dir: meta.as_ref().map(|m| m.is_dir()).unwrap_or(false),
+            is_symlink,
         });
     }
     out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
@@ -166,8 +198,10 @@ fn read_dir_blocking(path: &str) -> Result<Vec<DirEntry>, HostError> {
 #[serde(rename_all = "camelCase")]
 pub struct DirEntry {
     pub name: String,
+    /// Of what a link points at. Both are false when that is missing.
     pub is_file: bool,
     pub is_dir: bool,
+    pub is_symlink: bool,
 }
 
 #[tauri::command]
@@ -176,21 +210,13 @@ async fn stat(path: String) -> Result<FileStat, HostError> {
 }
 
 fn stat_blocking(path: String) -> Result<FileStat, HostError> {
-    let meta = std::fs::metadata(&path)?;
+    let meta = std::fs::metadata(&path).map_err(|e| HostError::at(&path, e))?;
     Ok(FileStat {
-        path: path.clone(),
+        path,
         is_file: meta.is_file(),
         is_dir: meta.is_dir(),
         size: meta.len(),
-        mtime: meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .and_then(|d| {
-                chrono::DateTime::<chrono::Utc>::from_timestamp(d.as_secs() as i64, 0)
-                    .map(|dt| dt.to_rfc3339())
-            })
-            .unwrap_or_default(),
+        mtime: mtime_iso(&meta),
     })
 }
 
@@ -214,41 +240,13 @@ fn create_file_blocking(path: String, contents: Option<String>) -> Result<FileSt
         .write(true)
         .create_new(true)
         .open(&path)
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::AlreadyExists => HostError::AlreadyExists { path: path.clone() },
-            std::io::ErrorKind::NotFound => HostError::NotFound { path: path.clone() },
-            std::io::ErrorKind::PermissionDenied => {
-                HostError::PermissionDenied { path: path.clone() }
-            }
-            std::io::ErrorKind::IsADirectory => HostError::IsADirectory { path: path.clone() },
-            _ => HostError::Internal {
-                message: e.to_string(),
-            },
-        })?;
+        .map_err(|e| HostError::at(&path, e))?;
     if let Some(contents) = contents.as_deref() {
-        std::io::Write::write_all(&mut &file, contents.as_bytes()).map_err(|e| {
-            HostError::Internal {
-                message: e.to_string(),
-            }
-        })?;
+        std::io::Write::write_all(&mut &file, contents.as_bytes())
+            .map_err(|e| HostError::at(&path, e))?;
     }
     drop(file);
-    let meta = std::fs::metadata(&path)?;
-    Ok(FileStat {
-        path,
-        is_file: meta.is_file(),
-        is_dir: meta.is_dir(),
-        size: meta.len(),
-        mtime: meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .and_then(|d| {
-                chrono::DateTime::<chrono::Utc>::from_timestamp(d.as_secs() as i64, 0)
-                    .map(|dt| dt.to_rfc3339())
-            })
-            .unwrap_or_default(),
-    })
+    stat_blocking(path)
 }
 
 #[tauri::command]
@@ -257,16 +255,18 @@ async fn mkdir(path: String) -> Result<(), HostError> {
 }
 
 fn mkdir_blocking(path: String) -> Result<(), HostError> {
-    match std::fs::create_dir_all(&path) {
-        Ok(()) => Ok(()),
-        Err(e) => match e.kind() {
-            std::io::ErrorKind::PermissionDenied => {
-                Err(HostError::PermissionDenied { path: path.clone() })
-            }
-            _ => Err(HostError::Internal {
-                message: e.to_string(),
-            }),
-        },
+    std::fs::create_dir_all(&path).map_err(|e| HostError::at(&path, e))
+}
+
+/// Whether something has this name, a broken link included.
+fn taken(path: &str) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
+fn make_parent(path: &str) -> Result<(), HostError> {
+    match std::path::Path::new(path).parent() {
+        Some(parent) => std::fs::create_dir_all(parent).map_err(|e| HostError::at(parent, e)),
+        None => Ok(()),
     }
 }
 
@@ -276,14 +276,11 @@ async fn rename(from: String, to: String) -> Result<(), HostError> {
 }
 
 fn rename_blocking(from: String, to: String) -> Result<(), HostError> {
-    if std::fs::metadata(&to).is_ok() {
+    if taken(&to) {
         return Err(HostError::AlreadyExists { path: to });
     }
-    if let Some(parent) = std::path::Path::new(&to).parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::rename(&from, &to)?;
-    Ok(())
+    make_parent(&to)?;
+    std::fs::rename(&from, &to).map_err(|e| HostError::at(&from, e))
 }
 
 /// Remove `path`. By default it goes to the OS trash so the user can
@@ -296,18 +293,30 @@ async fn delete(path: String, permanent: Option<bool>) -> Result<(), HostError> 
 }
 
 fn delete_blocking(path: String, permanent: Option<bool>) -> Result<(), HostError> {
-    let meta = std::fs::metadata(&path)?;
+    // Of the link itself: what it points at may be gone, and is never what
+    // is being deleted.
+    let meta = std::fs::symlink_metadata(&path).map_err(|e| HostError::at(&path, e))?;
     if !permanent.unwrap_or(false) {
         return trash::delete(&path).map_err(|e| HostError::Internal {
             message: format!("could not move to trash: {e}"),
         });
     }
-    if meta.is_dir() {
-        std::fs::remove_dir_all(&path)?;
+    let removed = if meta.is_dir() {
+        std::fs::remove_dir_all(&path)
     } else {
-        std::fs::remove_file(&path)?;
+        remove_leaf(&path)
+    };
+    removed.map_err(|e| HostError::at(&path, e))
+}
+
+/// Windows removes a link to a folder the way it removes a folder.
+fn remove_leaf(path: &str) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(_) if cfg!(windows) && std::fs::metadata(path).is_ok_and(|m| m.is_dir()) => {
+            std::fs::remove_dir(path)
+        }
+        done => done,
     }
-    Ok(())
 }
 
 #[tauri::command]
@@ -316,27 +325,49 @@ async fn copy(from: String, to: String) -> Result<(), HostError> {
 }
 
 fn copy_blocking(from: String, to: String) -> Result<(), HostError> {
-    if std::fs::metadata(&to).is_ok() {
+    use std::path::Path;
+    if taken(&to) {
         return Err(HostError::AlreadyExists { path: to });
     }
-    let meta = std::fs::metadata(&from)?;
+    let link = std::fs::symlink_metadata(&from)
+        .map_err(|e| HostError::at(&from, e))?
+        .is_symlink();
+    let meta = std::fs::metadata(&from);
+    let dir = !link && meta.as_ref().is_ok_and(|m| m.is_dir());
     // The copy is created before the source is listed, so a copy inside
     // the source finds itself and recurses until the path is too long.
-    if meta.is_dir() && lands_inside(std::path::Path::new(&from), std::path::Path::new(&to)) {
+    if dir && lands_inside(Path::new(&from), Path::new(&to)) {
         return Err(HostError::InvalidPath {
             path: to,
             reason: "a folder cannot be copied into itself".into(),
         });
     }
-    if let Some(parent) = std::path::Path::new(&to).parent() {
-        std::fs::create_dir_all(parent)?;
+    make_parent(&to)?;
+    if dir {
+        return copy_dir_recursive(Path::new(&from), Path::new(&to));
     }
-    if meta.is_dir() {
-        copy_dir_recursive(std::path::Path::new(&from), std::path::Path::new(&to))?;
+    // A link to a file is copied as the file: Save As on a document opened
+    // through one ends up here, and wants a second file.
+    if link && !meta.is_ok_and(|m| m.is_file()) {
+        return copy_link(Path::new(&from), Path::new(&to)).map_err(|e| HostError::at(&from, e));
+    }
+    std::fs::copy(&from, &to)
+        .map(|_| ())
+        .map_err(|e| HostError::at(&from, e))
+}
+
+/// Make `to` a link to what `from` links to, whether that exists or not.
+fn copy_link(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    let target = std::fs::read_link(from)?;
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(target, to);
+    // Windows keeps a link to a folder apart from a link to a file.
+    #[cfg(windows)]
+    return if std::fs::metadata(from).is_ok_and(|m| m.is_dir()) {
+        std::os::windows::fs::symlink_dir(target, to)
     } else {
-        std::fs::copy(&from, &to)?;
-    }
-    Ok(())
+        std::os::windows::fs::symlink_file(target, to)
+    };
 }
 
 /// Whether `to` would sit inside the directory `from`. Both sides are
@@ -364,18 +395,25 @@ fn lands_inside(from: &std::path::Path, to: &std::path::Path) -> bool {
     }
 }
 
-fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dst)?;
-    for entry in std::fs::read_dir(src)? {
-        let entry = entry?;
-        let ty = entry.file_type()?;
+/// Links inside are recreated rather than followed: one can lead out of
+/// the folder, back into it, or nowhere.
+fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> Result<(), HostError> {
+    std::fs::create_dir_all(dst).map_err(|e| HostError::at(dst, e))?;
+    for entry in std::fs::read_dir(src).map_err(|e| HostError::at(src, e))? {
+        let entry = entry.map_err(|e| HostError::at(src, e))?;
         let from = entry.path();
         let to = dst.join(entry.file_name());
+        let ty = entry.file_type().map_err(|e| HostError::at(&from, e))?;
         if ty.is_dir() {
             copy_dir_recursive(&from, &to)?;
-        } else {
-            std::fs::copy(&from, &to)?;
+            continue;
         }
+        let copied = if ty.is_symlink() {
+            copy_link(&from, &to)
+        } else {
+            std::fs::copy(&from, &to).map(|_| ())
+        };
+        copied.map_err(|e| HostError::at(&from, e))?;
     }
     Ok(())
 }
@@ -443,55 +481,84 @@ fn reveal_in_folder(path: String) -> Result<(), HostError> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_with_os(path: String) -> Result<(), HostError> {
-    use std::process::Command;
-    if cfg!(target_os = "macos") {
-        Command::new("open").arg(&path).spawn().map(|_| ()).map_err(|e| HostError::Internal { message: e.to_string() })
-    } else if cfg!(target_os = "windows") {
-        Command::new("cmd").args(["/C", "start", "", &path]).spawn().map(|_| ()).map_err(|e| HostError::Internal { message: e.to_string() })
-    } else {
-        Command::new("xdg-open").arg(&path).spawn().map(|_| ()).map_err(|e| HostError::Internal { message: e.to_string() })
-    }
+    hand_to_os(&path)
 }
 
-/// Whether a link from terminal output may be handed to the OS.
+/// Have the OS open `target`, a path or an address, with whatever is
+/// registered for it. It is passed on as one value that no shell reads,
+/// because a file name or an address may hold an `&`.
+#[cfg(not(windows))]
+fn hand_to_os(target: &str) -> Result<(), HostError> {
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    std::process::Command::new(opener).arg(target).spawn().map(|_| ()).map_err(|e| HostError::Internal {
+        message: e.to_string(),
+    })
+}
+
+#[cfg(windows)]
+fn hand_to_os(target: &str) -> Result<(), HostError> {
+    use windows_sys::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    if target.contains('\0') {
+        return Err(HostError::InvalidPath {
+            path: target.to_string(),
+            reason: "it holds a null character".into(),
+        });
+    }
+    let file: Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: a zeroed SHELLEXECUTEINFOW is its documented empty value, and
+    // `file` ends in a null and outlives the call that reads it.
+    let opened = unsafe {
+        // Some of what the shell loads to open a file needs COM. This
+        // thread runs no message loop, which NOASYNC tells the shell.
+        let com = CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
+        let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        info.fMask = SEE_MASK_NOASYNC;
+        info.lpFile = file.as_ptr();
+        info.nShow = SW_SHOWNORMAL;
+        let opened = if ShellExecuteExW(&mut info) == 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        };
+        if com >= 0 {
+            CoUninitialize();
+        }
+        opened
+    };
+    opened.map_err(|e| HostError::at(target, e))
+}
+
+/// Whether a link from a terminal or a document may be handed to the OS.
 ///
-/// Terminal output is untrusted text. Only web links pass, and nothing
-/// that a shell would split or that `cmd /C start` would treat as a
-/// second command.
+/// Both are untrusted text. Only web and mail links pass, written the way
+/// a browser would send them: no spaces, quotes or control characters.
 fn safe_url(url: &str) -> bool {
-    (url.starts_with("https://") || url.starts_with("http://"))
+    let has_scheme = |scheme: &str| url.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme));
+    ["https://", "http://", "mailto:"].into_iter().any(has_scheme)
         && url.len() <= 4096
         && !url
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '`' | '<' | '>'))
 }
 
-/// Open a web link clicked in the terminal in the default browser.
-#[tauri::command]
+/// Open a web link in the default browser, or a mail link in the mail app.
+#[tauri::command(async)]
 fn open_url(url: String) -> Result<(), HostError> {
-    use std::process::Command;
     if !safe_url(&url) {
         return Err(HostError::InvalidPath {
             path: url,
-            reason: "only http(s) links can be opened".into(),
+            reason: "only http(s) and mailto links can be opened".into(),
         });
     }
-    let spawned = if cfg!(target_os = "macos") {
-        Command::new("open").arg(&url).spawn()
-    } else if cfg!(target_os = "windows") {
-        // No shell in between: `cmd /C start` would run whatever follows
-        // an `&` in the query string.
-        Command::new("rundll32")
-            .args(["url.dll,FileProtocolHandler", &url])
-            .spawn()
-    } else {
-        Command::new("xdg-open").arg(&url).spawn()
-    };
-    spawned.map(|_| ()).map_err(|e| HostError::Internal {
-        message: e.to_string(),
-    })
+    hand_to_os(&url)
 }
 
 /// Let the webview stream one file through the asset protocol. The
@@ -510,6 +577,28 @@ fn media_allow(app: tauri::AppHandle, path: String) -> Result<(), HostError> {
         })
 }
 
+/// Where the webview plays the film or sound at `path` from, or nothing where
+/// it can play the asset protocol. That one is opened up either way, because
+/// the page reads the file's header through it.
+#[tauri::command]
+async fn media_url(app: tauri::AppHandle, path: String) -> Result<Option<String>, HostError> {
+    blocking(move || {
+        media_allow(app.clone(), path.clone())?;
+        #[cfg(target_os = "linux")]
+        let url = app
+            .state::<media::MediaServer>()
+            .address(std::path::Path::new(&path))
+            .map(Some)
+            .map_err(|e| HostError::Internal {
+                message: e.to_string(),
+            });
+        #[cfg(not(target_os = "linux"))]
+        let url = Ok(None);
+        url
+    })
+    .await
+}
+
 #[tauri::command]
 async fn read_file_base64(path: String) -> Result<String, HostError> {
     blocking(move || {
@@ -520,29 +609,6 @@ async fn read_file_base64(path: String) -> Result<String, HostError> {
         Ok(encode_base64(&bytes))
     })
     .await
-}
-
-#[tauri::command]
-fn write_file_base64(path: String, contents: String) -> Result<WriteReceipt, HostError> {
-    let bytes = decode_base64(&contents).ok_or_else(|| HostError::Internal {
-        message: "contents is not valid base64".to_string(),
-    })?;
-    std::fs::write(&path, &bytes)?;
-    let meta = std::fs::metadata(&path)?;
-    let mtime = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|d| chrono::DateTime::<chrono::Utc>::from_timestamp(d.as_secs() as i64, 0))
-        .map(|dt| dt.to_rfc3339())
-        .unwrap_or_default();
-    Ok(WriteReceipt {
-        path,
-        bytes: bytes.len(),
-        mtime,
-        device: 0,
-        inode: 0,
-    })
 }
 
 /// Decode standard base64 (with or without `=` padding). Whitespace and
@@ -663,29 +729,92 @@ fn recents_clear(app: tauri::AppHandle) -> Result<(), HostError> {
     Ok(())
 }
 
-/// Labels the checkpoint may open. Fixed rather than derived so the
-/// window-state plugin's denylist can be built before any window exists.
-const CHECKPOINT_LABELS: [&str; checkpoint::MAX_WINDOWS] = [
-    "editor-1", "editor-2", "editor-3", "editor-4", "editor-5", "editor-6", "editor-7", "editor-8",
-];
+/// The single-instance plugin unwraps the session bus address, so one it
+/// cannot parse, like the `disabled:` that some launchers set, would keep
+/// the app from starting at all. Such a session goes without the guard.
+fn bus_is_usable(address: Option<&str>) -> bool {
+    !cfg!(target_os = "linux")
+        || address.is_none_or(|a| a.starts_with("unix:path=") || a.starts_with("unix:abstract="))
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // First, so that a second launch ends before it has opened anything. A
+    // second process would write its own table over this one's checkpoint.
+    let bus = std::env::var("DBUS_SESSION_BUS_ADDRESS").ok();
+    if bus_is_usable(bus.as_deref()) {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window(checkpoint::MAIN_LABEL) {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }));
+    }
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+        read_file,
+        read_file_base64,
+        media_allow,
+        media_url,
+        read_dir,
+        stat,
+        create_file,
+        mkdir,
+        rename,
+        delete,
+        copy,
+        open_in_terminal,
+        reveal_in_folder,
+        open_with_os,
+        open_url,
+        recents_get,
+        recents_add,
+        recents_clear,
+        checkpoint::checkpoint_load,
+        checkpoint::checkpoint_claim_restore,
+        checkpoint::checkpoint_save_window,
+        checkpoint::checkpoint_save_project,
+        checkpoint::checkpoint_remove_project,
+        drafts::draft_save,
+        drafts::draft_remove,
+        drafts::drafts_load,
+        pty::pty_spawn,
+        pty::pty_write,
+        pty::pty_resize,
+        pty::pty_refresh,
+        pty::pty_set_visible,
+        pty::pty_scroll,
+        pty::pty_kill,
+        pty::pty_adopt,
+        pty::pty_list,
+        pty::pty_root_support,
+        pty::pty_default_shell,
+        pty::pty_set_palette,
+        pty::pty_search,
+        project::list_project_files,
+        project::search_project,
+        project_new::project_create,
+        project_new::project_clone,
+        project_new::project_clone_cancel,
+        project_new::project_git_branches,
+        update_env::update_environment,
+        update_env::restart_app,
+        watch::watch_path,
+        watch::unwatch_path,
+    ];
+
+    #[cfg(target_os = "linux")]
+    {
+        builder = builder.manage(media::MediaServer::default());
+    }
+    builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_os::init())
-        // The checkpoint owns the geometry of the windows it reopens, so
-        // the window-state plugin is kept off those labels: two authorities
-        // for one window's position is how a window ends up somewhere
-        // neither of them chose.
-        .plugin(
-            tauri_plugin_window_state::Builder::default()
-                .with_denylist(&CHECKPOINT_LABELS)
-                .build(),
-        )
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_process::init())
         // Trace is far too loud for a shipped app: notify alone logs a
@@ -714,58 +843,10 @@ pub fn run() {
         .manage(pty::PtyManager::default())
         .manage(watch::WatchManager::default())
         .manage(project_new::CloneManager::default())
-        .invoke_handler(tauri::generate_handler![
-            read_file,
-            read_file_base64,
-            media_allow,
-            write_file,
-            write_file_base64,
-            read_dir,
-            stat,
-            create_file,
-            mkdir,
-            rename,
-            delete,
-            copy,
-            open_in_terminal,
-            reveal_in_folder,
-            open_with_os,
-            open_url,
-            recents_get,
-            recents_add,
-            recents_clear,
-            checkpoint::checkpoint_load,
-            checkpoint::checkpoint_claim_restore,
-            checkpoint::checkpoint_save_window,
-            checkpoint::checkpoint_save_project,
-            checkpoint::checkpoint_remove_project,
-            checkpoint::checkpoint_open_window,
-            pty::pty_spawn,
-            pty::pty_write,
-            pty::pty_resize,
-            pty::pty_refresh,
-            pty::pty_scroll,
-            pty::pty_kill,
-            pty::pty_adopt,
-            pty::pty_list,
-            pty::pty_root_support,
-            pty::pty_default_shell,
-            pty::pty_set_palette,
-            pty::pty_search,
-            project::list_project_files,
-            project::search_project,
-            project_new::project_create,
-            project_new::project_clone,
-            project_new::project_clone_cancel,
-            project_new::project_git_branches,
-            project_new::projects_window_open,
-            project_new::window_labels,
-            project_new::window_focus,
-            update_env::update_environment,
-            update_env::restart_app,
-            watch::watch_path,
-            watch::unwatch_path,
-        ])
+        .invoke_handler(move |invoke| match save::command(invoke) {
+            Some(invoke) => commands(invoke),
+            None => true,
+        })
         .setup(|app| {
             let handle = app.handle().clone();
             let manager = app.state::<checkpoint::CheckpointManager>();
@@ -773,14 +854,17 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // A closing window takes its own resources and nothing else.
-            // It used to be that "main" closing tore down every shell and
-            // every watcher in the process, which was right when main was
-            // the only editor window and is a way to kill three other
-            // windows' terminals now that it is not.
             if let tauri::WindowEvent::Destroyed = event {
                 let handle = window.app_handle();
                 let label = window.label();
+                // The editor is the app. A popped out terminal would keep
+                // the process running with nothing to open a file in. Its
+                // shells and everything else end in the exit event below.
+                if label == checkpoint::MAIN_LABEL {
+                    handle.exit(0);
+                    return;
+                }
+                // Any other window takes its own resources and nothing else.
                 if let Some(manager) = handle.try_state::<pty::PtyManager>() {
                     pty::shutdown_window(&manager, label);
                 }
@@ -790,20 +874,12 @@ pub fn run() {
                 if let Some(manager) = handle.try_state::<project_new::CloneManager>() {
                     project_new::shutdown_window(&manager, label);
                 }
-                if checkpoint::tracks_window(label) {
-                    if let Some(manager) = handle.try_state::<checkpoint::CheckpointManager>() {
-                        checkpoint::on_window_destroyed(&manager, label);
-                    }
-                }
             }
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
             match event {
-                // Windows are destroyed after this, and a window
-                // destroyed on the way out must keep its row: that table
-                // is the session the next launch reopens.
                 tauri::RunEvent::ExitRequested { .. } => {
                     if let Some(manager) = app.try_state::<checkpoint::CheckpointManager>() {
                         checkpoint::mark_exiting(&manager);
@@ -812,6 +888,9 @@ pub fn run() {
                 tauri::RunEvent::Exit => {
                     if let Some(manager) = app.try_state::<checkpoint::CheckpointManager>() {
                         checkpoint::mark_exiting(&manager);
+                    }
+                    if !save::SAVES.drain(save::EXIT_WAIT) {
+                        log::warn!("exiting with a file still being saved");
                     }
                     if let Some(manager) = app.try_state::<pty::PtyManager>() {
                         pty::shutdown_all(&manager);
@@ -833,7 +912,7 @@ mod url_tests {
     use super::safe_url;
 
     #[test]
-    fn only_plain_web_links_pass() {
+    fn only_plain_links_pass() {
         assert!(safe_url("https://example.com/a?b=1&c=2#x"));
         assert!(safe_url("http://localhost:1420/"));
         assert!(!safe_url("file:///etc/passwd"));
@@ -841,6 +920,39 @@ mod url_tests {
         assert!(!safe_url("https://a.com/ x"));
         assert!(!safe_url("https://a.com/\"&calc"));
         assert!(!safe_url("https://a.com/\ncalc"));
+    }
+
+    #[test]
+    fn mail_links_pass_whole_and_under_the_same_rules() {
+        assert!(safe_url("mailto:a@example.com?subject=Hi%20there&body=one%0Atwo"));
+        assert!(!safe_url("mailto:a@example.com?subject=Hi there"));
+        assert!(!safe_url("mailto:a@example.com\"&calc"));
+        assert!(!safe_url("mailto:a@example.com\ncalc"));
+    }
+
+    #[test]
+    fn a_scheme_counts_in_any_case_and_only_at_the_start() {
+        assert!(safe_url("HTTPS://example.com/"));
+        assert!(safe_url("Mailto:a@example.com"));
+        assert!(!safe_url("mailto"));
+        assert!(!safe_url("https:example.com"));
+        assert!(!safe_url("file:///etc/passwd?mailto:a@example.com"));
+        assert!(!safe_url("ms-msdt:/id?https://example.com"));
+        assert!(!safe_url("é"));
+    }
+}
+
+#[cfg(test)]
+mod bus_tests {
+    use super::bus_is_usable;
+
+    #[test]
+    fn an_address_the_plugin_cannot_parse_turns_the_guard_off() {
+        assert!(bus_is_usable(None));
+        assert!(bus_is_usable(Some("unix:path=/run/user/1000/bus")));
+        assert!(bus_is_usable(Some("unix:abstract=/tmp/dbus-x,guid=0a")));
+        assert_eq!(bus_is_usable(Some("disabled:")), !cfg!(target_os = "linux"));
+        assert_eq!(bus_is_usable(Some("")), !cfg!(target_os = "linux"));
     }
 }
 
@@ -922,5 +1034,127 @@ mod copy_tests {
         );
         assert!(matches!(res, Err(HostError::InvalidPath { .. })));
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod link_tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::path::{Path, PathBuf};
+
+    /// `tree` holds a folder, a file, and one link of each sort.
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("spark-links-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("tree/folder")).unwrap();
+        fs::write(dir.join("tree/folder/in.txt"), "in").unwrap();
+        fs::write(dir.join("tree/file.txt"), "text").unwrap();
+        symlink("folder", dir.join("tree/a-dir-link")).unwrap();
+        symlink("file.txt", dir.join("tree/b-file-link")).unwrap();
+        symlink("nowhere", dir.join("tree/c-broken")).unwrap();
+        fs::write(dir.join("tree/z-last.txt"), "last").unwrap();
+        dir
+    }
+
+    fn s(p: impl AsRef<Path>) -> String {
+        p.as_ref().to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_link_is_listed_as_what_it_points_at() {
+        let dir = scratch("list");
+        let list = read_dir_blocking(&s(dir.join("tree"))).unwrap();
+        let kind = |n: &str| {
+            let e = list.iter().find(|e| e.name == n).unwrap();
+            (e.is_dir, e.is_file, e.is_symlink)
+        };
+        assert_eq!(kind("folder"), (true, false, false));
+        assert_eq!(kind("a-dir-link"), (true, false, true));
+        assert_eq!(kind("b-file-link"), (false, true, true));
+        assert_eq!(kind("c-broken"), (false, false, true));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn copying_a_tree_recreates_its_links() {
+        let dir = scratch("copy");
+        copy_blocking(s(dir.join("tree")), s(dir.join("twin"))).unwrap();
+        let twin = dir.join("twin");
+        for (link, to) in [("a-dir-link", "folder"), ("b-file-link", "file.txt"), ("c-broken", "nowhere")] {
+            assert_eq!(fs::read_link(twin.join(link)).unwrap(), Path::new(to));
+        }
+        assert_eq!(fs::read(twin.join("folder/in.txt")).unwrap(), b"in");
+        assert_eq!(fs::read(twin.join("z-last.txt")).unwrap(), b"last");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn copying_a_link_itself_copies_a_files_text_and_a_folders_link() {
+        let dir = scratch("single");
+        let tree = dir.join("tree");
+        // Save As of a document opened through a link is this copy, and
+        // the new file must not be the old one under another name.
+        copy_blocking(s(tree.join("b-file-link")), s(tree.join("own.txt"))).unwrap();
+        assert!(fs::symlink_metadata(tree.join("own.txt")).unwrap().is_file());
+        copy_blocking(s(tree.join("a-dir-link")), s(tree.join("dir2"))).unwrap();
+        assert_eq!(fs::read_link(tree.join("dir2")).unwrap(), Path::new("folder"));
+        copy_blocking(s(tree.join("c-broken")), s(tree.join("broken2"))).unwrap();
+        assert_eq!(fs::read_link(tree.join("broken2")).unwrap(), Path::new("nowhere"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn deleting_a_link_leaves_what_it_points_at() {
+        let dir = scratch("delete");
+        let tree = dir.join("tree");
+        for link in ["a-dir-link", "b-file-link", "c-broken"] {
+            delete_blocking(s(tree.join(link)), Some(true)).unwrap_or_else(|e| panic!("{link}: {e}"));
+            assert!(fs::symlink_metadata(tree.join(link)).is_err(), "{link} is gone");
+        }
+        assert!(tree.join("folder/in.txt").exists() && tree.join("file.txt").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_broken_link_counts_as_a_name_already_taken() {
+        let dir = scratch("taken");
+        let tree = dir.join("tree");
+        let to = s(tree.join("c-broken"));
+        for res in [
+            rename_blocking(s(tree.join("file.txt")), to.clone()),
+            copy_blocking(s(tree.join("file.txt")), to.clone()),
+        ] {
+            assert!(matches!(res, Err(HostError::AlreadyExists { .. })), "{res:?}");
+        }
+        assert!(tree.join("file.txt").exists() && !tree.join("nowhere").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_failed_call_names_the_problem_and_the_path() {
+        let dir = scratch("errors");
+        let gone = s(dir.join("gone"));
+        assert!(matches!(read_dir_blocking(&gone), Err(HostError::NotFound { path }) if path == gone));
+        assert!(matches!(stat_blocking(gone.clone()), Err(HostError::NotFound { path }) if path == gone));
+        assert!(matches!(
+            delete_blocking(gone.clone(), Some(true)),
+            Err(HostError::NotFound { path }) if path == gone
+        ));
+        assert!(matches!(
+            copy_blocking(gone.clone(), s(dir.join("x"))),
+            Err(HostError::NotFound { path }) if path == gone
+        ));
+        for (kind, want) in [
+            (std::io::ErrorKind::NotFound, "NotFound"),
+            (std::io::ErrorKind::PermissionDenied, "PermissionDenied"),
+            (std::io::ErrorKind::AlreadyExists, "AlreadyExists"),
+            (std::io::ErrorKind::IsADirectory, "IsADirectory"),
+        ] {
+            let wire = serde_json::to_value(HostError::from(std::io::Error::from(kind))).unwrap();
+            assert_eq!(wire["kind"], want);
+        }
+        let _ = fs::remove_dir_all(dir);
     }
 }

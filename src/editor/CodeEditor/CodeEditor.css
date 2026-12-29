@@ -2,7 +2,7 @@
    sparkBook · src/editor/CodeEditor/CodeEditor.css
    Local styles for the CodeEditor surface:
      • .code-editor__toolbar  – top icon row (32px)
-     • .code-editor__langchip – language label in the toolbar status
+     • .code-editor__lang – language of the document, in the toolbar
    Matches the visual language of .md-editor__toolbar
    (var(--surface-2) bg, var(--border) bottom border).
    ============================================================ */
@@ -26,32 +26,18 @@
   flex: 0 0 auto;
 }
 
-.code-editor__divider {
-  width: 1px;
-  height: 18px;
-  background: var(--border);
-  margin: 0 4px;
-}
-
 .code-editor__spacer {
   flex: 1;
 }
 
-.code-editor__status {
+.code-editor__lang {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  padding: 0 6px;
   font-size: var(--size-sm, 12px);
   color: var(--text-muted);
-  padding: 0 6px;
-  font-variant-numeric: tabular-nums;
   user-select: none;
-}
-
-.code-editor__status-sep {
-  width: 1px;
-  height: 12px;
-  background: var(--border);
 }
 
 .code-editor__goto {
@@ -90,34 +76,6 @@
 
 .code-editor__body .editor--code {
   height: 100%;
-}
-
-/* In the toolbar, not over the text: absolutely positioned at the
-   top-left it was wider than the line-number gutter and hid the first
-   characters of line 1. */
-.code-editor__langchip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 18px;
-  padding: 0 8px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--accent);
-  background: var(--accent-soft);
-  border: 1px solid var(--border);
-  pointer-events: none;
-  user-select: none;
-}
-
-.code-editor__langchip .lang-logo {
-  display: inline-flex;
-  align-items: center;
-  line-height: 0;
-  opacity: 0.95;
 }
 
 .lang-logo {

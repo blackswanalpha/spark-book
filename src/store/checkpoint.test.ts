@@ -8,7 +8,6 @@ import {
   MAX_CHECKPOINT_PROJECTS,
   MAX_WINDOWS,
   MAX_WORKSPACE_BYTES,
-  allocateLabel,
   claimRestore,
   coerceCheckpoint,
   forgetWindow,
@@ -213,19 +212,10 @@ describe("window rows", () => {
 
   it("drops the last closed window's row once a new window registers", () => {
     let s = saveWindow(fresh(), win("main", "/a", 1), T).session;
-    // Closed while the Projects window keeps the app running.
     s = forgetWindow(s, "main", T);
     expect(toDisk(s).windows).toHaveLength(1);
-    const { session, label } = allocateLabel(s);
-    s = saveWindow(session, win(label, "/b", 0), T).session;
-    expect(toDisk(s).windows.map((w) => w.label)).toEqual([label]);
-  });
-
-  it("hands out a fresh label every time", () => {
-    const a = allocateLabel(fresh());
-    const b = allocateLabel(a.session);
-    expect(a.label).not.toBe(b.label);
-    expect(a.label).toMatch(/^editor-\d+$/);
+    s = saveWindow(s, win("editor-9", "/b", 0), T).session;
+    expect(toDisk(s).windows.map((w) => w.label)).toEqual(["editor-9"]);
   });
 });
 

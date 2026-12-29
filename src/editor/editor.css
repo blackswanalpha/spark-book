@@ -2,12 +2,14 @@
    sparkBook · src/editor/editor.css
    Common styles for all three editor surfaces.
    ============================================================ */
-.editor, .editor * {
+/* Inherited, never set on every element: that beat the code font on each
+   highlighted span. */
+.editor, .editor .cm-scroller {
   font-family: var(--font-ui);
   font-size: var(--size-md);
   line-height: var(--lh-base);
 }
-.editor--code, .editor--code .cm-editor, .editor--code .cm-content {
+.editor--code, .editor--code .cm-scroller {
   font-family: var(--font-code);
   font-size: var(--size-md);
   line-height: 1.6;
@@ -28,11 +30,6 @@
 /* CodeMirror 6 */
 .cm-editor { height: 100%; }
 .cm-editor.cm-focused { outline: none; }
-.cm-scroller {
-  font-family: var(--font-code);
-  font-variant-ligatures: var(--font-code-ligatures);
-  font-feature-settings: var(--font-code-features);
-}
 .cm-gutters {
   background: var(--surface-2) !important;
   color: var(--text-faint) !important;

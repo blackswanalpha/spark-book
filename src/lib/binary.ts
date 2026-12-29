@@ -72,11 +72,6 @@ export function formatBytes(n: number): string {
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
 }
 
-/** Pull the base64 payload out of a canvas `toDataURL` result. */
-export function canvasToBase64(canvas: HTMLCanvasElement, mime: string, quality?: number): string {
-  return stripDataUri(canvas.toDataURL(mime, quality));
-}
-
 /** Load an HTMLImageElement from a URL, resolving once it has decoded. */
 export function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {

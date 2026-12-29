@@ -8,14 +8,88 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+One window with every open project beside the others, and three new surfaces: social posts, storyboards and a video desk. Every editor was gone through for lost edits, wrong files and controls that did nothing.
+
 ### Added
-- Nothing yet.
+
+- **Projects open side by side in one window.** The sidebar lists every open project with its terminals and open files. Switching keeps tabs, undo, terminals and the file tree of the others as they are. `Ctrl+1` to `Ctrl+9` pick a project.
+- **Search or create (Ctrl+K).** One box finds files, projects and commands, and makes new work: `post Launch day` writes the post into the project and opens it.
+- **Project home (Alt+Home).** Recent files, tasks, posts, storyboards and clips of the project, and buttons to start each kind of work.
+- **Social posts.** A post is one `.post.md` file. The composer counts characters the way each platform does, marks what is over, splits threads, previews X, LinkedIn, Instagram, Threads, Bluesky, TikTok, YouTube and Facebook, and copies the text or opens the platform's own page. It holds no accounts or passwords.
+- **Posts board and calendar.** Dragging a card changes the status or the date in its file.
+- **Storyboards.** A `.shots.md` file as a board or a list, with a timing strip, framing guides, pictures by paste or drop, an animatic, a teleprompter, and exports to CSV, subtitles and a voiceover script.
+- **Video desk.** Marks, notes with their time, crop guides and exports beside the player. Exports run ffmpeg in a terminal and never overwrite a file. Notes are kept in a Markdown file next to the clip.
+- **Reopen closed tab (Ctrl+Shift+T)**, tabs that can be dragged and middle-clicked, and Next and Previous Tab with Ctrl+Tab.
+- **The terminal sits under the editor** and can fill the window. A shell can move to a window of its own and keeps running.
+- **Unsaved text comes back after a crash or a power cut**, named or not, in the tab it was in. It is kept in the app's own folder, readable by you only, and removed when you save or let it go.
+- **Files changed on disk are noticed.** An open file without edits is loaded again. One with edits asks.
+- **Pictures can be pasted or dropped into Markdown.** They are written beside the file.
+- **Find and replace in Rich text**, with the same panel as the other text editors.
+- **Colours in fenced code**, in Markdown and its preview.
 
 ### Changed
-- Nothing yet.
+
+- **The Projects window and one window per project are gone.** The sidebar replaces them.
+- **The ways to show a file sit side by side in the top bar**, and only those that suit the file.
+- **The menu greys out what would do nothing**, and Ctrl+K leaves it out. Both go by the file and the view in front.
+- **Ctrl+K puts a file or project of the name you typed before making a new one.**
+- **Closing a tab, a project or the window goes through one check for unsaved changes** that covers every open project. It waits for notes and cards still being written.
+- **No welcome steps before the first file.** The start page offers the same choices.
+- **The opening screen lasts as long as loading does**, not a fixed second.
+- **An update waits for you before it restarts the app.**
 
 ### Fixed
-- Nothing yet.
+
+- **A failed save is never reported as saved**, and a save cannot be cut short: the new file is written in full before it takes the old one's place.
+- **Saving never replaces a file the app can no longer read as text.** It asks, as with any other change on disk.
+- **Saving, renaming and closing at the same moment keep the edit in one file.** A rename during a save left it under the old name.
+- **Save As changes the file in the project you are in.** Another project that showed the same file was moved along.
+- **An answer to "Save changes?" counts for the file it named only**, and shortcuts wait while a dialog is open.
+- **A project comes back with all its tabs.** Those past the twentieth were dropped, and files opened without a folder were forgotten.
+- **Rich text keeps everything it opens.** Bold or a link on inline code was lost, and bold across a line break could delete text. A file that Rich cannot hold opens read-only.
+- **The Markdown preview no longer hangs on common code fences**, and a link in it no longer takes the window away from the app.
+- **Editing a file with Windows line endings keeps them.** Every line was rewritten.
+- **Ctrl+Z also takes back a version loaded from disk**, in every editor. The text you had is one step away.
+- **Undo survives a tab switch, and Edit > Undo undoes the last edit.** It used to bring back what Ctrl+Z had removed.
+- **Code is shown in the code font.** It was drawn in the interface font.
+- **A 5 MB text file opens in under a second.** It took 14.
+- **Opening an SVG or an image no longer rewrites it.** SVG edits change only the text they concern, and nothing in the file runs or is fetched.
+- **An edited image is written in the type its name says.** A type that cannot hold the edits says so.
+- **An animation keeps what the builder does not know.** One edit removed titles, audio, notes, shadows and unknown layers from the file. A file that cannot be read at all is left alone.
+- **The last key on the animation timeline can be reached.**
+- **Films of any size play on Linux.** One over 256 MB did not play at all, and a smaller one was read into memory first. They are streamed from disk, also in posts.
+- **A film exported again while it is open is loaded again**, at the same place.
+- **A film that loops goes on after its last frame.** On Linux it stopped there.
+- **A film that does not play says why:** still being written, incomplete, too large, or a codec that is missing.
+- **PDF pages respect their own rotation.**
+- **A failed save into a linked or protected file puts the old text back.** The file was emptied before the new text was written.
+- **A save keeps a file's access list and extended attributes** on Linux and macOS.
+- **Closing a terminal ends the dev server in it.** Background jobs often lived on and kept their port. What was started with `nohup`, `setsid` or `disown` stays.
+- **Closing a shell no longer runs a half typed command**, and closing ten takes as long as closing one.
+- **Keys typed while a shell starts reach it.** They were dropped.
+- **Copying or deleting a link leaves its target alone.**
+- **A file or folder that moves keeps its open tabs.**
+- **The keyboard stays in the text** after a menu, a dialog, a date or a switch of view. Save As followed by Escape also lost the selection.
+- **Renaming a project from its menu works.** The name field closed as soon as it opened.
+- **Menus, the search box and Settings stay inside the window** when it is narrow or zoomed in.
+- **A new project's terminal opens at 300 pixels, not 440**, so the file above it stays readable.
+- **Task lists have boxes you can tick**, in the Markdown preview and in rich text. A tick changes one character of the file and is one step to undo. Rich text used to turn some of them into `\[ \]` at the first edit.
+- **The Markdown preview reads what GitHub reads:** tables, bare addresses, `_italic_` and `__bold__`, reference links, underlined headings, hard line breaks, code by indentation and lists inside lists. Comments are hidden, front matter is shown as code.
+- **Ctrl+H starts in the Find field when there is nothing to find yet.**
+- **The Word wrap button shows whether it is on**, and only the marks of a Markdown list are coloured, not its text.
+- **A picture larger than the window opens in the middle of it.** Half of it was outside the view. Made smaller to fit, a photo is smooth.
+- **After a click on a tab, a view or a file in the sidebar, the next key goes into the file.** It went to the tab, where an arrow key switched files and Delete closed one. PDF, image, SVG and animation keys work without a click inside first.
+- **Coming back to a tab finds it as it was left:** the shot, the platform and the caret of a post, the page and zoom of a PDF, the view of a web page, the playhead of an animation, the month of the calendar.
+- **The file in front and unsaved files are never behind "Show more"** in the sidebar.
+- **The notice that unsaved changes are back stays for eight seconds** after a crash. It was gone in three.
+- **The stage of an animation stays still when it starts to play.**
+- **Going to a page of a PDF shows the top of that page.** Its first lines were cut off.
+- **Today in the calendar leads to today**, also when its month is already on show.
+- **Menus and dialogs are there at once**, and what still moves follows the system's reduced motion setting.
+- **A project whose folder is gone says so.** Starting a file in it made the whole folder anew, for example in place of a drive that was not connected.
+- **Post cards on the board are as tall as what is in them.** On Linux the platform icons could hang out below the card.
+- **A storyboard reads `image:` and `picture:` as the frame of a shot**, and shows the whole word in the size field.
+- **Layouts fit at every text size on Linux.** With larger desktop text a narrow window got the wide layout and cut controls off.
 
 ---
 

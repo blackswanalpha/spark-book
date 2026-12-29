@@ -86,50 +86,22 @@ export const popVariants: Variants = {
 /* ----------------------------------------------------------------
    3. Presets — composed for common patterns
    ---------------------------------------------------------------- */
-export const overlayBackdropVariants: Variants = {
-  initial: { opacity: 0 },
-  animate: { opacity: 1, transition: { duration: duration.med, ease: ease.standard } },
-  exit:    { opacity: 0, transition: { duration: duration.fast, ease: ease.standard } },
+/* Dialogs, menus and popovers are there at once and gone at once. Most are
+   opened by a key, many times a day, and the next key is already on its
+   way: movement would only make it wait. */
+const atOnce: Variants = {
+  initial: { opacity: 1 },
+  animate: { opacity: 1, transition: { duration: 0 } },
+  exit:    { opacity: 0, transition: { duration: 0 } },
 };
-
-export const modalVariants: Variants = {
-  initial: { opacity: 0, scale: 0.96, y: 8 },
-  animate: { opacity: 1, scale: 1, y: 0, transition: transition.spring },
-  exit:    { opacity: 0, scale: 0.97, y: 4, transition: transition.fast },
-};
-
-export const popoverVariants: Variants = {
-  initial: { opacity: 0, scale: 0.95, y: -4 },
-  animate: { opacity: 1, scale: 1, y: 0, transition: transition.med },
-  exit:    { opacity: 0, scale: 0.97, y: -2, transition: transition.fast },
-};
+export const overlayBackdropVariants = atOnce;
+export const modalVariants = atOnce;
+export const popoverVariants = atOnce;
 
 export const toastVariants: Variants = {
   initial: { opacity: 0, y: 16, scale: 0.95 },
   animate: { opacity: 1, y: 0, scale: 1, transition: transition.springSoft },
   exit:    { opacity: 0, y: 8, scale: 0.95, transition: transition.fast },
-};
-
-export const splashVariants: Variants = {
-  initial: { opacity: 1 },
-  animate: { opacity: 1 },
-  exit:    { opacity: 0, transition: { duration: duration.slower, ease: ease.out } },
-};
-
-export const splashLogoVariants: Variants = {
-  initial: { opacity: 0, scale: 0.6, rotate: -8 },
-  animate: {
-    opacity: 1,
-    scale: 1,
-    rotate: 0,
-    transition: { type: "spring", stiffness: 180, damping: 16, mass: 1.1 },
-  },
-  exit: { opacity: 0, scale: 0.85, transition: { duration: duration.slow, ease: ease.out } },
-};
-
-export const splashBarVariants: Variants = {
-  initial: { scaleX: 0 },
-  animate: { scaleX: 1, transition: { duration: duration.slower, ease: ease.out } },
 };
 
 /* ----------------------------------------------------------------
@@ -159,6 +131,7 @@ export const staggerItem: Variants = {
    ---------------------------------------------------------------- */
 export {
   motion,
+  MotionConfig,
   AnimatePresence,
   useReducedMotion,
   useAnimation,

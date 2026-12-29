@@ -6,6 +6,7 @@ import * as RD from "@radix-ui/react-dialog";
 import { motion, AnimatePresence } from "@motion/index";
 import { overlayBackdropVariants, modalVariants } from "@motion/index";
 import { Icon } from "./Icon";
+import { useFocusReturn } from "./useFocusReturn";
 import "./Dialog.css";
 
 export interface DialogProps {
@@ -18,6 +19,7 @@ export interface DialogProps {
 }
 
 export function Dialog({ open, onOpenChange, title, description, children, size = "md" }: DialogProps) {
+  const returnFocus = useFocusReturn(open);
   return (
     <RD.Root open={open} onOpenChange={onOpenChange}>
       <AnimatePresence>
@@ -32,7 +34,7 @@ export function Dialog({ open, onOpenChange, title, description, children, size 
                 exit="exit"
               />
             </RD.Overlay>
-            <RD.Content asChild>
+            <RD.Content asChild onCloseAutoFocus={returnFocus}>
               <motion.div
                 className={`dialog dialog--${size}`}
                 variants={modalVariants}

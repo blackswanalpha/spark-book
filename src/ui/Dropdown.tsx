@@ -25,16 +25,20 @@ export interface DropdownSeparator { separator: true; id: string; }
 export type DropdownEntry = DropdownItemSpec | DropdownSeparator;
 
 export function DropdownContent({
-  entries, onSelect, align = "start", sideOffset = 4,
+  entries, onSelect, align = "start", sideOffset = 4, onCloseAutoFocus,
 }: {
   entries: DropdownEntry[];
   onSelect: (id: string) => void;
   align?: "start" | "center" | "end";
   sideOffset?: number;
+  /** The menu has gone and is about to give the keyboard to its trigger,
+      unless this prevents it. A choice that takes the keyboard waits for
+      it: until then the menu takes it back. */
+  onCloseAutoFocus?: (e: Event) => void;
 }) {
   return (
     <RD.Portal>
-      <RD.Content asChild align={align} sideOffset={sideOffset}>
+      <RD.Content asChild align={align} sideOffset={sideOffset} onCloseAutoFocus={onCloseAutoFocus}>
         <motion.div
           className="dd-menu"
           variants={popoverVariants}

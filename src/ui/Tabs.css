@@ -1,44 +1,98 @@
 .tabs {
+  flex: none;
   display: flex;
-  align-items: stretch;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+.tabs__home {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.tabs__home[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
+@media (hover: hover) and (pointer: fine) {
+  .tabs__home:hover { background: var(--surface-3); color: var(--text); }
+}
+.tabs__list {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 0;
   overflow-x: auto;
   overflow-y: hidden;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--border);
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
-.tabs::-webkit-scrollbar { height: 4px; }
+.tabs__list::-webkit-scrollbar { display: none; }
+
 .tab {
   position: relative;
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 10px 0 10px;
-  font-size: var(--size-sm);
+  max-width: 220px;
+  height: 28px;
+  padding: 0 4px 0 9px;
+  border-radius: var(--radius-md);
   color: var(--text-muted);
-  background: transparent;
-  border-right: 1px solid var(--border);
+  font-size: var(--size-sm);
   cursor: pointer;
+  user-select: none;
   white-space: nowrap;
-  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
-.tab:hover { color: var(--text); background: var(--surface-3); }
-.tab.is-active { color: var(--text); background: var(--surface-1); }
-.tab__label { display: inline-flex; align-items: center; gap: 4px; }
-.tab__dot { color: var(--accent); font-size: 14px; line-height: 1; }
+.tab.is-active { background: var(--surface-3); color: var(--text); }
+.tab.is-dragging { background: var(--surface-4); cursor: grabbing; z-index: 1; }
+.tab__icon { flex: none; display: inline-flex; }
+.tab__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tab__hint { flex: none; color: var(--text-faint); font-size: var(--size-xs); }
+.tab.is-active .tab__hint { color: var(--text-muted); }
+
+/* One slot holds the unsaved dot and the close button, so neither moves
+   the label when it appears. */
 .tab__close {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 16px; height: 16px;
-  border-radius: 3px;
-  color: var(--text-faint);
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
   cursor: pointer;
 }
-.tab__close:hover { background: var(--surface-3); color: var(--text); }
-.tab__underline {
-  position: absolute;
-  left: 0; right: 0; bottom: -1px;
-  height: 2px;
-  background: var(--accent);
-  border-radius: 1px 1px 0 0;
+.tab__close > * { grid-area: 1 / 1; }
+.tab__close > svg { opacity: 0; }
+.tab__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text); opacity: 0; }
+.tab.is-dirty .tab__dot { opacity: 1; }
+.tab.is-active:not(.is-dirty) .tab__close > svg,
+.tab__close:focus-visible > svg { opacity: 1; }
+.tab__close:active { transform: scale(0.94); }
+
+@media (hover: hover) and (pointer: fine) {
+  .tab:hover { background: var(--surface-2); color: var(--text); }
+  .tab.is-active:hover { background: var(--surface-3); }
+  .tab:hover .tab__close > svg { opacity: 1; }
+  .tab:hover .tab__dot { opacity: 0; }
+  .tab__close:hover { background: var(--surface-4); color: var(--text); }
 }
+
+.tabs__add {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.tabs__add:hover,
+.tabs__add[data-state="open"] { background: var(--surface-3); color: var(--text); }

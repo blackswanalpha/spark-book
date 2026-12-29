@@ -47,15 +47,18 @@ export interface TerminalSession {
  * treats as pure — a `useState` initialiser runs twice under StrictMode,
  * and the first window's first tab came up named "Terminal 2".
  *
- * Ordinals are never reused, so two live tabs cannot share a name.
+ * Ordinals are never reused, so two live tabs of a project cannot share
+ * a name. Projects each count from 1, so a list that spans projects also
+ * passes `idNumber`, which must be unique across all of them.
  */
 export function createSession(
   cwd: string,
   privilege: PtyPrivilege,
   ordinal: number,
+  idNumber = ordinal,
 ): TerminalSession {
   return {
-    id: `term-${ordinal}`,
+    id: `term-${idNumber}`,
     label: `Terminal ${ordinal}`,
     cwd,
     privilege,

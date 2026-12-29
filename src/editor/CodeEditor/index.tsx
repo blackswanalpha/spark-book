@@ -14,7 +14,6 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import {
   EditorView,
-  lineNumbers,
   highlightActiveLine,
   keymap,
   type ViewUpdate,
@@ -25,17 +24,15 @@ import {
   StateCommand,
   EditorSelection,
   type ChangeSpec,
-  type Extension,
 } from "@codemirror/state";
 import {
   defaultKeymap,
-  history,
   historyKeymap,
   indentWithTab,
   toggleComment,
   isolateHistory,
 } from "@codemirror/commands";
-import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
+import { highlightSelectionMatches } from "@codemirror/search";
 import {
   bracketMatching,
   indentOnInput,
@@ -43,11 +40,10 @@ import {
   foldKeymap,
   syntaxHighlighting,
   defaultHighlightStyle,
-  HighlightStyle,
 } from "@codemirror/language";
 import { autocompletion } from "@codemirror/autocomplete";
 import { lintGutter } from "@codemirror/lint";
-import { tagExtension } from "./highlightBridge";
+import { codeHighlight } from "./highlightBridge";
 import {
   LANG_LOADERS,
   LANG_LABELS,
@@ -57,7 +53,6 @@ import {
   langFor,
   langIdOf,
 } from "./languages";
-import { indentUnit } from "@codemirror/language";
 import { useDocs } from "@store/documents";
 import { useSettings } from "@store/settings";
 import { useTheme } from "@theme/ThemeProvider";
@@ -66,16 +61,15 @@ import { LangLogo } from "@ui/LangLogo";
 import "../editor.css";
 import "./CodeEditor.css";
 import { onRevealRequest, restoreViewState, trackScroll } from "./viewState";
-import { bindEditEvents } from "./editEvents";
+import { bindEditEvents, findKeymap, findPanels } from "./editEvents";
+import { documentText } from "@editor/shared/text/documentText";
+import { withKey } from "@editor/shared/text/keys";
+import { useFileDrop } from "@editor/shared/text/fileDrop";
+import { editorSettings, toggleWordWrap, useWordWrap } from "@editor/shared/text/editorSettings";
 import { canFormat, formatErrorMessage, formatSource } from "./format";
 
-/* ----------------------------------------------------------------
-   Per-doc word-wrap preference (module-level ref)
-   Stores word-wrap prefs by docId, plus a "current language"
-   key used by the fallback comment-toggle command.
-   ---------------------------------------------------------------- */
-type WrapMapValue = boolean | string;
-const wordWrapByDoc: Map<string, WrapMapValue> = new Map();
+/* The language on screen, for the fallback comment-toggle command. */
+let activeLangId = "";
 
 /* ----------------------------------------------------------------
    Comment-toggle helper (uses CodeMirror's toggleComment when
@@ -88,9 +82,7 @@ type LineEditSpec = { from: number; to: number; insert: string };
 const lineCommentCmd: StateCommand = ({ state, dispatch }) => {
   if (toggleComment({ state, dispatch })) return true;
 
-  const lang = wordWrapByDoc.get("__lang__");
-  const langId = typeof lang === "string" ? lang : "js";
-  const prefix = LANG_COMMENT[langId] || "// ";
+  const prefix = LANG_COMMENT[activeLangId] || "// ";
   const sel = state.selection.main;
   const fromLine = state.doc.lineAt(sel.from);
   const toLine = state.doc.lineAt(sel.to);
@@ -137,16 +129,6 @@ const goToLineCmd = (line: number): StateCommand => ({ state, dispatch }) => {
   return true;
 };
 
-/* Font size has to reach the scroller and the gutter together, or the
-   line numbers stop lining up with the lines they number. */
-function typeTheme(fontSize: number): Extension {
-  return EditorView.theme({
-    "&": { fontSize: `${fontSize}px` },
-    ".cm-scroller": { fontSize: `${fontSize}px`, lineHeight: "1.55" },
-    ".cm-gutters": { fontSize: `${fontSize}px` },
-  });
-}
-
 /* ----------------------------------------------------------------
    Component
    ---------------------------------------------------------------- */
@@ -161,42 +143,34 @@ function requestFormat(): boolean {
   return true;
 }
 
+/** Key binding → the same event the Go to Line command sends. */
+function requestGoToLine(): boolean {
+  window.dispatchEvent(new CustomEvent("spark:code:gotoLine"));
+  return true;
+}
+
 export function CodeEditor({ docId, onCursor }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useFileDrop(rootRef);
   const langComp = useRef(new Compartment()).current;
   const themeComp = useRef(new Compartment()).current;
-  const wrapComp = useRef(new Compartment()).current;
-  /* Settings-driven extensions get their own compartments so a
-     preference change reconfigures the running view instead of
-     rebuilding the editor and losing history and cursor. */
-  const typeComp = useRef(new Compartment()).current;
-  const gutterComp = useRef(new Compartment()).current;
-  const indentComp = useRef(new Compartment()).current;
 
   const doc = useDocs((s) => s.docs[docId]);
-  const setRaw = useDocs((s) => s.setRaw);
   const setCursor = useDocs((s) => s.setCursor);
   const setScroll = useDocs((s) => s.setScroll);
   const { isDark } = useTheme();
 
-  const fontSize = useSettings((s) => s.settings.editor.fontSize);
   const tabSize = useSettings((s) => s.settings.editor.tabSize);
-  const showLineNumbers = useSettings((s) => s.settings.editor.lineNumbers);
-  const defaultWrap = useSettings((s) => s.settings.editor.wordWrap);
 
-  /* The build effect below runs only on docId, so it must not close over
-     a stale settings snapshot; the refs give it today's values without
-     making it a dependency. */
-  const initialRef = useRef({ fontSize, tabSize, showLineNumbers, defaultWrap });
-  initialRef.current = { fontSize, tabSize, showLineNumbers, defaultWrap };
-
-  /* Persisted caret and scroll for this doc, read through a ref for the
-     same reason: depending on doc.cursor would rebuild the whole view on
-     every keystroke. */
+  /* Persisted caret and scroll for this doc, read through a ref: the
+     build effect below runs only on docId, and depending on doc.cursor
+     would rebuild the whole view on every keystroke. */
   const restoreRef = useRef({ cursor: doc?.cursor, scrollTop: doc?.scrollTop });
   restoreRef.current = { cursor: doc?.cursor, scrollTop: doc?.scrollTop };
 
+  const wrapped = useWordWrap(docId);
   const [gotoOpen, setGotoOpen] = useState(false);
   const [gotoValue, setGotoValue] = useState("");
 
@@ -210,76 +184,45 @@ export function CodeEditor({ docId, onCursor }: Props) {
     [doc?.name, doc?.language],
   );
   useEffect(() => {
-    wordWrapByDoc.set("__lang__", currentLangId);
+    activeLangId = currentLangId;
   }, [currentLangId]);
 
   /* -- Build the editor once per docId ------------------------ */
   useEffect(() => {
     if (!ref.current || !doc) return;
-    const init = initialRef.current;
-    const initialWrap = wordWrapByDoc.get(docId) ?? init.defaultWrap;
+    const text = documentText(docId);
     const state = EditorState.create({
-      doc: doc.raw,
+      doc: text.doc,
       extensions: [
-        gutterComp.of(init.showLineNumbers ? lineNumbers() : []),
-        typeComp.of(typeTheme(init.fontSize)),
-        indentComp.of([EditorState.tabSize.of(init.tabSize), indentUnit.of(" ".repeat(init.tabSize))]),
+        editorSettings(docId),
+        text.extensions,
+        findPanels,
         highlightActiveLine(),
         highlightSelectionMatches(),
-        history(),
         bracketMatching(),
         indentOnInput(),
         foldGutter(),
         autocompletion(),
         lintGutter(),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-        syntaxHighlighting(HighlightStyle.define([
-          { tag: tagExtension.keyword, color: "var(--syn-keyword)", fontWeight: "600" },
-          { tag: tagExtension.string,  color: "var(--syn-string)" },
-          { tag: tagExtension.number,  color: "var(--syn-number)" },
-          { tag: tagExtension.comment, color: "var(--syn-comment)", fontStyle: "italic" },
-          { tag: tagExtension.variableName, color: "var(--syn-func)" },
-          { tag: tagExtension.typeName, color: "var(--syn-type)" },
-          { tag: tagExtension.tagName, color: "var(--syn-tag)" },
-          { tag: tagExtension.attributeName, color: "var(--syn-attr)" },
-          { tag: tagExtension.atom, color: "var(--syn-keyword)" },
-          { tag: tagExtension.operator, color: "var(--syn-tag)" },
-          { tag: tagExtension.punctuation, color: "var(--text)" },
-          { tag: tagExtension.meta, color: "var(--syn-comment)", fontStyle: "italic" },
-          { tag: tagExtension.invalid, color: "var(--danger)", textDecoration: "underline wavy" },
-          { tag: tagExtension.heading, color: "var(--syn-keyword)", fontWeight: "700" },
-          { tag: tagExtension.propertyName, color: "var(--syn-attr)" },
-          { tag: tagExtension.modifier, color: "var(--syn-keyword)" },
-          { tag: tagExtension.bool, color: "var(--syn-keyword)" },
-          { tag: tagExtension.null, color: "var(--syn-keyword)" },
-          { tag: tagExtension.regexp, color: "var(--syn-regex)" },
-          { tag: tagExtension.escape, color: "var(--syn-regex)" },
-          { tag: tagExtension.url, color: "var(--syn-func)", textDecoration: "underline" },
-          { tag: tagExtension.emphasis, fontStyle: "italic" },
-          { tag: tagExtension.strong, fontWeight: "700" },
-          { tag: tagExtension.link, color: "var(--syn-func)", textDecoration: "underline" },
-          { tag: tagExtension.strikethrough, textDecoration: "line-through" },
-          { tag: tagExtension.inserted, color: "var(--syn-string)" },
-          { tag: tagExtension.deleted, color: "var(--syn-tag)" },
-          { tag: tagExtension.changed, color: "var(--syn-keyword)" },
-        ])),
+        syntaxHighlighting(codeHighlight),
         keymap.of([
           // Format Code: the chord the menu shows, and VS Code's Windows
           // one. Only the menu reached it before; the keys did nothing.
           { key: "Mod-Shift-i", run: requestFormat, preventDefault: true },
           { key: "Shift-Alt-f", run: requestFormat, preventDefault: true },
+          // Ahead of the find keys, where Ctrl+G is Find Next.
+          { key: "Mod-g", run: requestGoToLine, preventDefault: true },
           ...defaultKeymap,
           ...historyKeymap,
-          ...searchKeymap,
+          ...findKeymap,
           ...foldKeymap,
           indentWithTab,
           { key: "Mod-/", run: lineCommentCmd },
         ]),
         langComp.of(langFor(doc.name, doc.language, doc.raw)),
         themeComp.of(EditorView.theme({}, { dark: isDark })),
-        wrapComp.of(initialWrap ? EditorView.lineWrapping : []),
         EditorView.updateListener.of((v: ViewUpdate) => {
-          if (v.docChanged) setRaw(docId, v.state.doc.toString());
           if (v.selectionSet || v.docChanged) {
             const pos = v.state.selection.main.head;
             const line = v.state.doc.lineAt(pos);
@@ -322,23 +265,6 @@ export function CodeEditor({ docId, onCursor }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc?.language, doc?.name]);
 
-  /* -- Adopt changes the store made behind the editor's back --
-     undo/redo, Revert File, and any future external reload write to the
-     store; without this the view kept showing the old text and the next
-     keystroke wrote it straight back. */
-  useEffect(() => {
-    const v = viewRef.current;
-    if (!v || doc?.raw == null) return;
-    const current = v.state.doc.toString();
-    if (current === doc.raw) return;
-    // Hold the cursor where it was, clamped to the new length.
-    const anchor = Math.min(v.state.selection.main.anchor, doc.raw.length);
-    v.dispatch({
-      changes: { from: 0, to: current.length, insert: doc.raw },
-      selection: { anchor },
-    });
-  }, [doc?.raw]);
-
   /* -- Theme swap -------------------------------------------- */
   useEffect(() => {
     const v = viewRef.current;
@@ -348,35 +274,10 @@ export function CodeEditor({ docId, onCursor }: Props) {
     });
   }, [isDark]);
 
-  /* -- Settings swaps ---------------------------------------- */
-  useEffect(() => {
-    viewRef.current?.dispatch({ effects: typeComp.reconfigure(typeTheme(fontSize)) });
-  }, [fontSize, typeComp]);
-
-  useEffect(() => {
-    viewRef.current?.dispatch({
-      effects: gutterComp.reconfigure(showLineNumbers ? lineNumbers() : []),
-    });
-  }, [showLineNumbers, gutterComp]);
-
-  useEffect(() => {
-    viewRef.current?.dispatch({
-      effects: indentComp.reconfigure([
-        EditorState.tabSize.of(tabSize),
-        indentUnit.of(" ".repeat(tabSize)),
-      ]),
-    });
-  }, [tabSize, indentComp]);
-
   /* -- Toolbar handlers -------------------------------------- */
   const openGoTo = useCallback(() => {
     setGotoOpen(true);
     setGotoValue("");
-    requestAnimationFrame(() => {
-      const el = ref.current?.querySelector<HTMLInputElement>(".code-editor__goto input");
-      el?.focus();
-      el?.select();
-    });
   }, []);
 
   const submitGoTo = useCallback(() => {
@@ -407,14 +308,7 @@ export function CodeEditor({ docId, onCursor }: Props) {
   }, []);
 
   const toggleWrapAction = useCallback(() => {
-    const v = viewRef.current;
-    if (!v) return;
-    const cur = wordWrapByDoc.get(docId);
-    const next = typeof cur === "boolean" ? !cur : false;
-    wordWrapByDoc.set(docId, next);
-    v.dispatch({
-      effects: wrapComp.reconfigure(next ? EditorView.lineWrapping : []),
-    });
+    if (viewRef.current) toggleWordWrap(viewRef.current, docId);
   }, [docId]);
 
   const formatAction = useCallback(() => {
@@ -476,49 +370,45 @@ export function CodeEditor({ docId, onCursor }: Props) {
 
   if (!doc) return null;
 
-  const langLabel = LANG_LABELS[currentLangId] || (currentLangId ? currentLangId.toUpperCase() : "Plain");
-  const cursor = doc.cursor;
+  const langLabel = LANG_LABELS[currentLangId] || (currentLangId ? currentLangId[0].toUpperCase() + currentLangId.slice(1) : "Plain");
 
   return (
-    <div className="code-editor">
+    <div className="code-editor" ref={rootRef}>
       <div className="code-editor__toolbar" role="toolbar" aria-label="Code editor toolbar">
         <Button
           size="sm"
           variant="ghost"
-          icon="search"
-          aria-label="Go to line"
-          title="Go to line (Ctrl+G)"
+          icon="go-to-line"
+          title={withKey("Go to line", "G")}
           onClick={openGoTo}
         />
         <Button
           size="sm"
           variant="ghost"
-          icon="quote"
-          aria-label="Toggle line comment"
-          title="Toggle line comment (Ctrl+/)"
+          icon="comment"
+          title={withKey("Comment the line", "/")}
           onClick={toggleCommentAction}
         />
         <Button
           size="sm"
-          variant="ghost"
-          icon="mode-rich"
-          aria-label="Toggle word wrap"
-          title="Toggle word wrap"
+          variant={wrapped ? "secondary" : "ghost"}
+          icon="wrap"
+          title="Word wrap"
+          aria-pressed={wrapped}
           onClick={toggleWrapAction}
         />
         <Button
           size="sm"
           variant="ghost"
-          icon="code"
-          aria-label="Format document"
-          title="Format document"
+          icon="format"
+          title={withKey("Format code", "Shift+I")}
           onClick={formatAction}
         />
-        <span className="code-editor__divider" />
         {gotoOpen ? (
           <span className="code-editor__goto">
             <span className="code-editor__goto-label">Go to line:</span>
             <input
+              autoFocus
               type="text"
               inputMode="numeric"
               value={gotoValue}
@@ -538,15 +428,9 @@ export function CodeEditor({ docId, onCursor }: Props) {
           </span>
         ) : null}
         <span className="code-editor__spacer" />
-        <span className="code-editor__status" aria-live="polite">
-          <span className="code-editor__langchip">
-            {currentLangId ? <LangLogo langId={currentLangId} size={14} /> : null}
-            <span>{langLabel}</span>
-          </span>
-          <span className="code-editor__status-sep" />
-          <span>Ln {cursor.line}, Col {cursor.col}</span>
-          <span className="code-editor__status-sep" />
-          <span>UTF-8</span>
+        <span className="code-editor__lang">
+          {currentLangId ? <LangLogo langId={currentLangId} size={14} /> : null}
+          <span>{langLabel}</span>
         </span>
       </div>
       <div className="code-editor__body">

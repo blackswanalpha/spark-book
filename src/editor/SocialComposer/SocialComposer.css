@@ -1,0 +1,307 @@
+/* ============================================================
+   sparkBook · SocialComposer.css
+   Writing on the left, previews on the right, one column when narrow.
+   ============================================================ */
+.soc {
+  height: 100%;
+  min-height: 0;
+  background: var(--surface-1);
+  color: var(--text);
+  font-size: var(--size-md);
+}
+.soc__panes { height: 100%; overflow-y: auto; }
+.soc__write { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); }
+.soc__look { display: flex; flex-direction: column; gap: var(--sp-5); padding: var(--sp-4); border-top: 1px solid var(--border); background: var(--surface-2); }
+
+:where(.soc[data-from~="860"]) .soc__panes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 44%); overflow: hidden; }
+:where(.soc[data-from~="860"]) .soc__write, :where(.soc[data-from~="860"]) .soc__look { overflow-y: auto; min-height: 0; }
+:where(.soc[data-from~="860"]) .soc__write { padding: var(--sp-5); }
+:where(.soc[data-from~="860"]) .soc__look { padding: var(--sp-4) var(--sp-5); border-top: 0; border-left: 1px solid var(--border); }
+:where(.soc[data-from~="860"]) .soc__write > * { width: 100%; max-width: 720px; margin-inline: auto; }
+
+/* ---------- Title and controls ---------- */
+.soc__title {
+  height: 36px;
+  padding: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  font-size: var(--size-xl);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.soc__title::placeholder { color: var(--text-faint); }
+.soc__title:focus-visible { box-shadow: none; border-radius: 0; border-bottom-color: var(--accent); }
+
+.soc__controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.soc__platforms { display: flex; flex-wrap: wrap; gap: 2px; }
+
+.soc-chip {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--text-faint);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease-out);
+}
+.soc-chip[aria-pressed="true"] { background: var(--surface-3); border-color: var(--border); color: var(--text); }
+.soc-chip:active { transform: scale(0.97); }
+
+/* ---------- Tabs ---------- */
+.soc-tabs { display: flex; flex-wrap: wrap; gap: 2px; margin-top: var(--sp-2); }
+.soc-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  font-size: var(--size-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease-out);
+}
+.soc-tab:active, .pv__more:active { transform: scale(0.97); }
+.soc-tab[aria-selected="true"] { background: var(--surface-3); color: var(--text); }
+.soc-tab__own { color: var(--text-muted); }
+.soc-tab__count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.soc-tab__count[data-tone="over"] { color: var(--danger); font-weight: 600; }
+.soc-tab__count[data-tone="split"] { color: var(--warning); font-weight: 600; }
+.soc-tab__limit { font-weight: 400; }
+:where(.soc:not([data-from~="1241"])) .soc-tab__name { display: none; }
+
+/* ---------- Text ----------
+   The painted copy and the field share a cell and every measure that
+   moves a line break, so the copy gives the field its height. */
+.soc-box {
+  display: grid;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  transition: border-color var(--t-fast) var(--ease);
+}
+.soc-box:focus-within { border-color: var(--accent); }
+.soc-box__paint,
+.soc-box__text {
+  grid-area: 1 / 1;
+  min-width: 0;
+  min-height: 168px;
+  margin: 0;
+  padding: var(--sp-3);
+  font: 400 var(--size-lg) / 1.55 var(--font-ui);
+  letter-spacing: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  tab-size: 4;
+}
+.soc-box__paint { color: transparent; user-select: none; pointer-events: none; }
+/* A field with dir="auto" sets each line by its own first letter. Any other
+   element goes by the first letter of the whole text, unless told. */
+.soc-box__paint { unicode-bidi: plaintext; }
+.soc-box__paint mark { color: transparent; border-radius: 2px; }
+.soc-box__text { display: block; width: 100%; height: 100%; overflow: hidden; resize: none; caret-color: var(--accent); }
+.soc-box__text::placeholder { color: var(--text-faint); }
+.soc-box__text:focus-visible { box-shadow: none; }
+.soc-box__paint .is-over { background: color-mix(in srgb, var(--danger) 26%, transparent); }
+.soc-box__paint .is-split { background: color-mix(in srgb, var(--warning) 22%, transparent); }
+
+.soc__own { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); min-height: 22px; color: var(--text-muted); font-size: var(--size-sm); }
+
+/* ---------- Media ---------- */
+.soc-media { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); border-radius: var(--radius-md); }
+.soc-media[data-dropping] { outline: 1px dashed var(--accent); outline-offset: 4px; }
+.soc-media__row { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: 0; list-style: none; }
+.soc-media__hint { color: var(--text-faint); font-size: var(--size-sm); }
+.soc-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: transform var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease);
+}
+.soc-thumb:active { transform: scale(0.97); }
+.soc-thumb:focus-visible { border-radius: var(--radius-md); }
+.soc-thumb[data-failed] { color: var(--danger); }
+.soc-thumb img, .soc-thumb video { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.soc-thumb__kind {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--term-bg);
+  color: var(--term-fg);
+}
+
+/* ---------- Notes ---------- */
+.soc__notes { display: grid; gap: 6px; padding: 0; list-style: none; font-size: var(--size-sm); line-height: 1.45; }
+.soc__notes li { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: var(--sp-2); color: var(--text-muted); }
+.soc__notes .icon { margin-top: 2px; }
+.soc__notes [data-tone="danger"] { color: var(--danger); }
+.soc__notes [data-tone="warning"] { color: var(--warning); }
+
+/* ---------- Previews ---------- */
+.soc__lookbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.soc__lookbar:empty { display: none; }
+.soc__lookbar > .btn { margin-left: auto; }
+.soc__pick { display: flex; flex-wrap: wrap; gap: 2px; }
+.soc__none { margin: auto; padding: var(--sp-6) var(--sp-4); max-width: 36ch; color: var(--text-muted); text-align: center; text-wrap: balance; }
+
+.pv { display: grid; gap: var(--sp-3); }
+.pv__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.pv__head h3 { font-size: var(--size-md); font-weight: 600; }
+.pv__count { color: var(--text-muted); font-size: var(--size-sm); font-variant-numeric: tabular-nums; }
+.pv__count[data-tone="over"] { color: var(--danger); font-weight: 600; }
+.pv__count[data-tone="split"] { color: var(--warning); font-weight: 600; }
+.pv__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); margin-left: auto; }
+.pv__key { display: none; }
+:where(.soc[data-from~="1240"]) .pv__key { display: inline-flex; }
+
+.pv__post {
+  position: relative;
+  width: 100%;
+  max-width: var(--pv-width, 560px);
+  justify-self: center;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+}
+/* `start` again here: a post of a thread is a list item, and WebKit gives those
+   the side of the list. */
+.pv__text { padding: var(--sp-3) var(--sp-4); text-align: start; font-size: 15px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pv__mark { color: var(--accent); }
+.pv__text .is-over { background: var(--danger-soft); color: var(--danger); border-radius: 2px; }
+.pv__more { padding: 0; color: var(--text-muted); cursor: pointer; }
+
+.pv__thread { display: grid; gap: var(--sp-2); justify-items: center; padding: 0; list-style: none; }
+.pv__part { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.pv__part .btn { margin: var(--sp-2) var(--sp-2) 0 0; }
+
+.pv__media { display: grid; gap: 2px; aspect-ratio: var(--ratio); max-height: 620px; background: var(--surface-3); overflow: hidden; }
+.pv__media[data-count="2"] { grid-template-columns: 1fr 1fr; }
+.pv__media[data-count="3"], .pv__media[data-count="4"] { grid-template: 1fr 1fr / 1fr 1fr; }
+.pv__media[data-count="3"] > :first-child { grid-row: span 2; }
+.pv__media[data-swipes] {
+  display: flex;
+  aspect-ratio: auto;
+  max-height: none;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+}
+.pv__media[data-swipes] > * { flex: 0 0 88%; aspect-ratio: var(--ratio); scroll-snap-align: start; }
+.pv__shot { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; overflow: hidden; }
+.pv__shot img, .pv__shot video { width: 100%; height: 100%; min-height: 0; object-fit: cover; }
+.pv__gone { padding: var(--sp-3); color: var(--text-muted); font-size: var(--size-sm); text-align: center; overflow-wrap: anywhere; }
+.pv__rest {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--term-bg) 62%, transparent);
+  color: var(--term-fg);
+  font-size: var(--size-lg);
+  font-weight: 600;
+}
+.pv__empty { display: grid; place-items: center; width: 100%; background: var(--surface-2); }
+
+/* X, Threads and Bluesky inset the media. LinkedIn and Facebook run it to the edge. */
+.pv--x .pv__media, .pv--threads .pv__media, .pv--bluesky .pv__media {
+  margin: 0 var(--sp-4) var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.pv--linkedin .pv__post { --pv-width: 552px; }
+.pv--linkedin .pv__text { font-size: 14px; }
+.pv--facebook .pv__post { --pv-width: 500px; }
+.pv--instagram .pv__post { --pv-width: 420px; }
+.pv--instagram .pv__text { font-size: 14px; }
+.pv--instagram .pv__media[data-swipes] > * { flex-basis: 100%; }
+
+.pv--tiktok .pv__post { --pv-width: 300px; background: var(--term-bg); }
+.pv--tiktok .pv__media, .pv--tiktok .pv__empty { max-height: none; background: var(--term-bg); }
+.pv--tiktok .pv__media[data-swipes] > * { flex-basis: 100%; }
+.pv--tiktok .pv__gone { color: var(--term-fg); }
+.pv--tiktok .pv__shot img, .pv--tiktok .pv__shot video { object-fit: contain; }
+.pv--tiktok .pv__empty .btn { --btn-fg: var(--term-fg); --btn-hover-bg: color-mix(in srgb, var(--term-fg) 14%, transparent); }
+.pv--tiktok .pv__over {
+  position: absolute;
+  inset: auto 0 0;
+  max-height: 60%;
+  overflow-y: auto;
+  padding: var(--sp-5) 0 var(--sp-4);
+  background: linear-gradient(transparent, color-mix(in srgb, var(--term-bg) 88%, transparent) 28px);
+  color: var(--term-fg);
+}
+.pv--tiktok .pv__over:empty { display: none; }
+.pv--tiktok .pv__text { padding-block: 0; font-size: 14px; }
+.pv--tiktok .pv__mark { color: inherit; font-weight: 600; }
+.pv--tiktok .pv__more { color: inherit; font-weight: 600; }
+
+.pv--youtube .pv__post { --pv-width: 560px; }
+.pv--youtube .pv__shot img, .pv--youtube .pv__shot video { object-fit: contain; }
+.pv__title { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2); align-items: start; padding: var(--sp-3) var(--sp-4) 0; }
+.pv__title p { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: var(--size-lg); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.pv__desc { margin: var(--sp-3) var(--sp-4) var(--sp-4); border-radius: var(--radius-md); background: var(--surface-2); }
+.pv__desc:empty { display: none; }
+.pv__desc .pv__text { padding: var(--sp-3); font-size: 14px; }
+
+/* ---------- Date ---------- */
+.soc-datepop { min-width: 0; padding: var(--sp-3); }
+.soc-cal { display: grid; gap: var(--sp-2); }
+.soc-cal__head { display: flex; align-items: center; gap: 4px; }
+.soc-cal__month { flex: 1; font-size: var(--size-md); font-weight: 600; }
+.soc-cal__row { display: grid; grid-template-columns: repeat(7, 32px); }
+.soc-cal__weekday { height: 24px; color: var(--text-muted); font-size: var(--size-xs); line-height: 24px; text-align: center; }
+.soc-cal__day {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  font-size: var(--size-sm);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.soc-cal__day[data-out] { color: var(--text-faint); }
+.soc-cal__day[data-today] { border-color: var(--border-strong); }
+.soc-cal__day[data-chosen] { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+.soc-cal__day:active { transform: scale(0.97); }
+.soc-cal__foot { display: flex; align-items: center; justify-content: space-between; padding-top: var(--sp-2); border-top: 1px solid var(--border); }
+.soc-cal__time { display: flex; align-items: center; gap: var(--sp-2); color: var(--text-muted); font-size: var(--size-sm); }
+.soc-cal__time input {
+  width: 96px;
+  height: 26px;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text);
+}
+.soc-cal__time input::placeholder { color: var(--text-faint); }
+.soc-cal__time input:focus-visible { box-shadow: none; border-color: var(--accent); }
+.soc-cal__time input[aria-invalid="true"] { border-color: var(--danger); }
+
+@media (hover: hover) and (pointer: fine) {
+  .soc-chip:hover, .soc-tab:hover { background: var(--surface-3); color: var(--text); }
+  .soc-thumb:hover { border-color: var(--border-strong); }
+  .soc-cal__day:not([data-chosen]):hover { background: var(--surface-3); }
+  .pv__more:hover { color: var(--text); text-decoration: underline; }
+  .pv--tiktok .pv__more:hover { color: inherit; }
+}

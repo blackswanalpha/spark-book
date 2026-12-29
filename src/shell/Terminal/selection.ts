@@ -15,7 +15,9 @@
    Everything is viewport-relative: row 0 is the top visible row.
    Scrolling the viewport therefore invalidates a selection, which is
    why the component drops it on scroll rather than trying to track
-   rows through the host's scrollback.
+   rows through the host's scrollback. Output is different: it moves the
+   text under a view that stays put, and `followOutput` moves the
+   selection along with it.
    ============================================================ */
 import type { PtyRow } from "@bridge/pty";
 import type { Grid } from "./grid";
@@ -93,28 +95,57 @@ export function rowSegments(sel: Selection | null, cols: number, rows: number): 
   return out;
 }
 
+/* The host packs neighbouring cells into one span only when every
+   character in it is Latin, box drawing or Braille, one per cell. Any
+   other text is exactly one cell: a CJK glyph, an emoji, a letter with a
+   combining mark (`row_spans` in pty.rs). */
+const ONE_CELL = /[\u0250-\u24ff\u25a0-\u27ff\u2900-\uffff]/;
+
+/* Glyphs two columns wide. Only asked about the last glyph on a row, which
+   has no next span to show how much room it took. */
+const WIDE =
+  /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]|\p{Emoji_Presentation}/u;
+
 /**
- * One row of the grid as a flat `cols`-wide string.
+ * One row of the grid as `cols` cells, each holding the text painted in it.
  *
  * Spans carry their starting column and the host drops trailing blank
  * runs, so a row is a sparse thing: splat each span at its column into a
- * blank line rather than concatenating them.
+ * blank line rather than concatenating them. The second cell of a wide
+ * glyph is an empty string: it is not a blank, and an index into this
+ * array stays a column, which an offset into the joined text is not.
  */
-export function rowText(row: PtyRow | null | undefined, cols: number): string {
+export function rowCells(row: PtyRow | null | undefined, cols: number): string[] {
   const cells = new Array<string>(cols).fill(" ");
-  if (row) {
-    for (const span of row.spans) {
-      let x = span.col;
-      // Iterating the string (not indexing it) keeps astral characters
-      // and combining marks in one cell, where the host put them.
-      for (const ch of span.text) {
-        if (x >= cols) break;
-        if (x >= 0) cells[x] = ch;
-        x += 1;
-      }
+  const put = (x: number, text: string) => {
+    if (x >= 0 && x < cols) cells[x] = text;
+  };
+  row?.spans.forEach((span, i) => {
+    if (!ONE_CELL.test(span.text)) {
+      [...span.text].forEach((ch, n) => put(span.col + n, ch));
+      return;
     }
-  }
-  return cells.join("");
+    put(span.col, span.text);
+    const next = row.spans[i + 1];
+    if (next ? next.col === span.col + 2 : WIDE.test(span.text)) put(span.col + 1, "");
+  });
+  return cells;
+}
+
+/** The first cell of the glyph that covers `col`. */
+function glyphStart(cells: string[], col: number): number {
+  return cells[col] === "" ? col - 1 : col;
+}
+
+/** The text painted in columns `from` up to `to` of a row. */
+export function rowText(
+  row: PtyRow | null | undefined,
+  cols: number,
+  from = 0,
+  to = cols,
+): string {
+  const cells = rowCells(row, cols);
+  return cells.slice(glyphStart(cells, from), Math.max(from, to)).join("");
 }
 
 /**
@@ -135,12 +166,49 @@ export function selectionText(
   const lines: string[] = [];
 
   for (let y = Math.max(0, start.row); y <= Math.min(grid.length - 1, end.row); y++) {
-    const full = rowText(grid[y], cols);
     const from = y === start.row ? Math.max(0, start.col) : 0;
     const to = y === end.row ? Math.min(cols, end.col) : cols;
-    lines.push(full.slice(from, Math.max(from, to)).replace(/\s+$/, ""));
+    lines.push(rowText(grid[y], cols, from, to).replace(/\s+$/, ""));
   }
   return lines.join("\n");
+}
+
+/** `sel` moved `rows` rows towards the top of the screen. */
+export function moveUp(sel: Selection, rows: number): Selection {
+  return {
+    ...sel,
+    anchor: { ...sel.anchor, row: sel.anchor.row - rows },
+    focus: { ...sel.focus, row: sel.focus.row - rows },
+  };
+}
+
+/**
+ * `sel` once a frame has turned `before` into `after`: moved with the text
+ * it covers, or null when that text is no longer all on screen. Copy reads
+ * the screen, so a selection left behind would copy something else.
+ *
+ * `scrolled` is how far down its buffer the host says the view moved, and
+ * only a first guess. Once the history is full its length stops growing,
+ * so a live view reports 0 while the text moves up, and a view held on
+ * older text reports a move when nothing on it moved.
+ */
+export function followOutput(
+  sel: Selection,
+  before: Grid,
+  after: Grid,
+  scrolled: number,
+  cols: number,
+): Selection | null {
+  const { start, end } = ordered(sel, cols);
+  const text = selectionText(before, sel, cols);
+  // A drag can have started on a row that has since left the screen.
+  const rowsAbove = Math.max(0, start.row);
+  for (const up of [scrolled, ...Array(rowsAbove + 1).keys()]) {
+    if (start.row - up < 0 || end.row - up >= after.length) continue;
+    const moved = moveUp(sel, up);
+    if (selectionText(after, moved, cols) === text) return moved;
+  }
+  return null;
 }
 
 /** Whole visible screen, for "Select all". */
@@ -179,26 +247,21 @@ export function pointFromPixels(
 const WORD_CHARS = /[A-Za-z0-9_.\-+~@:/\\%?=&#$]/;
 
 /**
- * The word under `point`, or a single cell when it lands on whitespace.
+ * The word under `point`, or a single glyph when it lands on anything else.
  * Used by double click, and by the triple click that widens to the line.
  */
 export function wordAt(grid: Grid, point: Point, cols: number): Selection {
-  const line = rowText(grid[point.row], cols);
-  const at = Math.max(0, Math.min(cols - 1, point.col));
-  const char = line[at] ?? " ";
-
-  if (!WORD_CHARS.test(char)) {
-    return {
-      anchor: { row: point.row, col: at },
-      focus: { row: point.row, col: at + 1 },
-      mode: "word",
-    };
-  }
+  const cells = rowCells(grid[point.row], cols);
+  const at = glyphStart(cells, Math.max(0, Math.min(cols - 1, point.col)));
 
   let from = at;
-  while (from > 0 && WORD_CHARS.test(line[from - 1])) from -= 1;
   let to = at + 1;
-  while (to < cols && WORD_CHARS.test(line[to])) to += 1;
+  if (WORD_CHARS.test(cells[at])) {
+    while (from > 0 && WORD_CHARS.test(cells[from - 1])) from -= 1;
+    while (to < cols && WORD_CHARS.test(cells[to])) to += 1;
+  } else if (cells[to] === "") {
+    to += 1;
+  }
 
   return {
     anchor: { row: point.row, col: from },

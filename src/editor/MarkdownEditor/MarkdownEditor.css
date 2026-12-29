@@ -1,0 +1,17 @@
+/* ============================================================
+   sparkBook · src/editor/MarkdownEditor/MarkdownEditor.css
+   ============================================================ */
+
+/* The toolbar at the widths index.tsx names in STEPS. It wraps only where
+   even the narrowest form does not fit. */
+.md-editor__toolbar { flex-wrap: wrap; }
+.md-editor__toolbar .btn { flex: none; }
+.md-editor__spacer { flex: 1; }
+:where(.md-editor:not([data-from~="660"])) .md-editor__toolbar .btn { --btn-px: 4px; }
+:where(.md-editor:not([data-from~="540"])) .md-editor__toggle .btn__label { display: none; }
+
+.md-code-line {
+  font-family: var(--font-code);
+  font-variant-ligatures: var(--font-code-ligatures);
+  font-feature-settings: var(--font-code-features);
+}

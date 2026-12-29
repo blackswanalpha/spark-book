@@ -12,8 +12,8 @@
 <h3 align="center">One window for everything you write.</h3>
 
 <p align="center">
-  Notes, documents, and code live in the same place — and every one of them stays<br>
-  an ordinary file on your own computer.
+  Notes, code, posts, storyboards and video live in the same place, and every one of them<br>
+  stays an ordinary file on your own computer.
 </p>
 
 ---
@@ -42,14 +42,15 @@ beside you as you write, so the thing you are making and the thing you are looki
 out of step.
 
 <p align="center">
-  <img src="screenshots/02-workspace-side-by-side.png" alt="Notes, research and code open in one window" width="900">
+  <img src="screenshots/02-workspace-side-by-side.png" alt="A web page beside its code" width="900">
+  <br><em>A web page does the same beside its code.</em>
 </p>
 
 ### The same file, however you prefer to work
 
 Some days you want to see the raw text. Some days you want clean prose with a toolbar. Some days
-it is code and you want line numbers and colour. sparkBook gives you nine ways to look at a
-document and lets you change your mind at any moment:
+it is code and you want line numbers and colour. The ways to look at a file sit side by side above
+it, and you can change your mind at any moment:
 
 | | |
 |---|---|
@@ -62,6 +63,9 @@ document and lets you change your mind at any moment:
 | **Image editor** | Layers, brushes, shapes, selections and adjustments — the useful half of Photoshop |
 | **Animation** | A keyframe timeline over a plain-JSON scene, with a standalone HTML export |
 | **PDF** | Read, search and select text in a PDF, with thumbnails and bookmarks |
+| **Social post** | Write once, see it as each platform shows it, and plan it on a board or a calendar |
+| **Storyboard** | Shots with pictures, timing and voiceover, played as an animatic or read from a teleprompter |
+| **Video and audio** | Play a clip, mark it, take notes with their time, and export a cut or a crop with ffmpeg |
 
 ### Pictures, motion and PDFs, in the same window
 
@@ -81,23 +85,58 @@ which pages hold what you are looking for.
   <br><em>Rich text, for the moments when structure matters more than syntax.</em>
 </p>
 
+### Posts, storyboards and footage
+
+Write a post once and see it as X, LinkedIn, Instagram and the others show it, with the length each
+one allows. Tune the text for one platform without touching the rest, then copy it and open the
+page to post it. sparkBook asks for no account and never posts by itself.
+
+<p align="center">
+  <img src="screenshots/12-social-post.png" alt="A post and its preview for X" width="900">
+</p>
+
+A storyboard is a list of shots with a picture, a length and the words spoken over it. Play it as an
+animatic, or read it from the teleprompter.
+
+<p align="center">
+  <img src="screenshots/13-storyboard.png" alt="A storyboard with four shots" width="900">
+</p>
+
+A clip opens with the keys of an editing program: <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> to play,
+<kbd>I</kbd> and <kbd>O</kbd> to mark. Notes carry their time, and an export runs ffmpeg in a terminal
+you can see. It never writes over a file.
+
+<p align="center">
+  <img src="screenshots/14-video-desk.png" alt="A clip with marks and notes" width="900">
+</p>
+
+Posts, storyboards and the notes on a clip are Markdown files, so any other editor can open them.
+
 ### Everything is one keystroke away
 
-Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> and start typing what you want. Open a file,
-change modes, split the view, jump to a line, start a terminal — the whole application answers to
-a search box, so you never have to hunt through menus for something you already know the name of.
+Press <kbd>Ctrl</kbd>+<kbd>K</kbd> and start typing what you want. A file, a project, a command, or
+something new: `post Launch day` writes the post into your project and opens it. You never have to
+hunt through menus for something you already know the name of.
 
 <p align="center">
   <img src="screenshots/06-command-palette.png" alt="The command palette" width="900">
 </p>
 
-### Your project, on the left, exactly where you left it
+### Every project, on the left, exactly where you left it
 
-Folders, tabs, recent files, and a working terminal at the bottom of the window. Close the app and
-reopen it tomorrow — the window comes back the size you left it, with your recent files waiting.
+Open as many projects as you like in the same window. Each keeps its own tabs, files and terminals,
+and its shells keep running while you work in another one. Close the app and reopen it tomorrow, and
+they are all back where you left them.
 
 <p align="center">
-  <img src="screenshots/05-tabs-and-explorer.png" alt="File explorer with several tabs open" width="900">
+  <img src="screenshots/05-tabs-and-explorer.png" alt="Three projects in the sidebar, code in front and its terminal below" width="900">
+</p>
+
+A project also has a page of its own: its recent files, its tasks, its posts on a board or a
+calendar, its storyboards and its clips. New work starts there with one click.
+
+<p align="center">
+  <img src="screenshots/11-project-home.png" alt="The page of a project" width="900">
 </p>
 
 ### Find anything. Change everything.
@@ -163,8 +202,8 @@ Download the installer for your platform from the
 | Linux | `.AppImage`, `.deb` or `.rpm` |
 
 Updates arrive on their own. When a new version is published the app notices it shortly after
-launch, downloads and installs it in the background, and restarts into the new version. You can
-also check whenever you like from **Help → Check for Updates**.
+launch, downloads and installs it in the background, and waits for you to restart. You can also
+check whenever you like from **Help → Check for Updates**.
 
 ---
 
@@ -172,14 +211,16 @@ also check whenever you like from **Help → Check for Updates**.
 
 | | |
 |---|---|
-| Command palette | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd> |
+| Search or create | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>K</kbd> |
+| Go to project 1 to 9 | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>1</kbd> to <kbd>9</kbd> |
+| Project home | <kbd>Alt</kbd> + <kbd>Home</kbd> |
 | New document | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>N</kbd> |
 | Open | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>O</kbd> |
 | Save | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>S</kbd> |
 | Find / replace | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>F</kbd> / <kbd>H</kbd> |
 | Show or hide the sidebar | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>B</kbd> |
 | Show or hide the terminal | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>`</kbd> |
-| Close tab | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>W</kbd> |
+| Close tab / bring it back | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>W</kbd> / <kbd>Shift</kbd> + <kbd>T</kbd> |
 
 ---
 

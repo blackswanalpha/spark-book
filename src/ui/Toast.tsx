@@ -30,6 +30,8 @@ let counter = 1;
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<Toast[]>([]);
+  /** `items`, readable between renders. */
+  const itemsRef = useRef<Toast[]>([]);
   /* Auto-dismiss timers, so unmounting cannot leave them firing setState
      on a gone component — and so dismissing a toast by hand cancels its
      timer instead of leaving it to expire against a recycled id. */
@@ -41,17 +43,29 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       window.clearTimeout(timer);
       timersRef.current.delete(id);
     }
-    setItems((xs) => xs.filter((x) => x.id !== id));
+    itemsRef.current = itemsRef.current.filter((x) => x.id !== id);
+    setItems(itemsRef.current);
   }, []);
 
-  const show = useCallback<ToastApi["show"]>((t) => {
-    const id = counter++;
-    const item: Toast = { id, duration: 3200, ...t };
-    setItems((xs) => [...xs, item]);
-    if (item.duration && item.duration > 0) {
-      timersRef.current.set(id, window.setTimeout(() => remove(id), item.duration));
-    }
+  const expire = useCallback((t: Toast) => {
+    window.clearTimeout(timersRef.current.get(t.id));
+    if (t.duration) timersRef.current.set(t.id, window.setTimeout(() => remove(t.id), t.duration));
   }, [remove]);
+
+  const show = useCallback<ToastApi["show"]>((t) => {
+    // Saying the same thing again keeps the first one up instead.
+    const same = itemsRef.current.find((x) => x.kind === t.kind && x.title === t.title && x.body === t.body);
+    const item: Toast = same ?? { id: counter++, duration: 3200, ...t };
+    if (!same) {
+      itemsRef.current = [...itemsRef.current, item];
+      setItems(itemsRef.current);
+    }
+    expire(item);
+  }, [expire]);
+
+  /* A message being read, or reached for, does not leave. */
+  const hold = () => { for (const timer of timersRef.current.values()) window.clearTimeout(timer); };
+  const release = () => itemsRef.current.forEach(expire);
 
   useEffect(() => {
     const timers = timersRef.current;
@@ -64,8 +78,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const api = useMemo<ToastApi>(() => ({
     show,
     success: (title, body) => show({ kind: "success", title, body }),
-    error:   (title, body) => show({ kind: "error",   title, body, duration: 5000 }),
-    info:    (title, body) => show({ kind: "info",    title, body }),
+    error:   (title, body) => show({ kind: "error",   title, body, duration: 10_000 }),
+    // With more to read, and nobody asked for it.
+    info:    (title, body) => show({ kind: "info",    title, body, duration: body ? 8_000 : 3200 }),
     warning: (title, body) => show({ kind: "warning", title, body }),
   }), [show]);
 
@@ -73,7 +88,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     <Ctx.Provider value={api}>
       {children}
       <div className="toast-region" role="region" aria-label="Notifications">
-        <div className="toast-stack" role="status" aria-live="polite">
+        <div
+          className="toast-stack"
+          role="status"
+          aria-live="polite"
+          onPointerEnter={hold}
+          onPointerLeave={release}
+          onFocus={hold}
+          onBlur={release}
+        >
           <AnimatePresence>
             {items.map((t) => (
               <motion.div
@@ -110,7 +133,7 @@ function kindIcon(k: ToastKind): string {
     case "error":   return "alert";
     case "warning": return "alert";
     case "info":
-    default:        return "dot";
+    default:        return "info";
   }
 }
 

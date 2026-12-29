@@ -32,9 +32,20 @@
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
-.imged__optionbar { background: var(--surface-1); min-height: 34px; }
+.imged__optionbar { background: var(--surface-1); min-height: 32px; }
 .imged__resizebar { background: var(--accent-soft); }
 
+.imged__notice {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 4px var(--sp-3);
+  background: var(--accent-soft);
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--size-xs);
+}
+.imged__notice > span { flex: 1; min-width: 0; }
 .imged__group { display: flex; align-items: center; gap: 2px; }
 .imged__sep {
   width: 1px;
@@ -62,7 +73,6 @@
   color: var(--text-muted);
   white-space: nowrap;
 }
-.imged__field--grow { flex: 1; min-width: 140px; }
 .imged__field > span { user-select: none; }
 .imged__field > b {
   min-width: 34px;
@@ -72,21 +82,33 @@
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
-.imged__field input[type="range"] { width: 96px; accent-color: var(--accent); }
-.imged__field input[type="number"] { width: 68px; }
-.imged__field input[type="text"] { flex: 1; min-width: 100px; }
+.imged__field input[type="range"] { width: 96px; min-width: 0; accent-color: var(--accent); }
+.imged__field input[type="number"] { width: 60px; }
+.imged__field input[type="text"] { flex: 1; min-width: 0; width: 100%; }
+/* These give way before the bar wraps. */
+.imged__optionbar .imged__field { flex: 0 1 auto; min-width: 0; }
+.imged__optionbar .imged__field:has(input[type="range"]) { flex: 1 1 110px; max-width: 200px; }
+.imged__optionbar .imged__field:has(input[type="range"]) input { flex: 1; }
+.imged__optionbar .imged__field--grow { flex: 1 1 80px; }
+.imged__optionbar .imged__field--font { flex: 0 1 90px; }
+.imged__optionbar .imged__field--font select { min-width: 0; width: 100%; }
 .imged__field input[type="text"],
 .imged__field input[type="number"],
 .imged__field select,
 .imged__layername {
+  height: 22px;
   background: var(--surface-1);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 3px 6px;
+  padding: 0 6px;
   font-size: var(--size-xs);
   font-family: inherit;
+  font-variant-numeric: tabular-nums;
 }
+.imged__field input:hover,
+.imged__field select:hover,
+.imged__layername:hover { border-color: var(--border-strong); }
 .imged__field select { max-width: 130px; }
 
 .imged__check {
@@ -99,31 +121,10 @@
 }
 .imged__check input { accent-color: var(--accent); }
 
-/* ---------- Colour swatches ---------- */
-.imged__swatches { position: relative; display: flex; align-items: center; }
-.imged__swatch {
-  width: 22px;
-  height: 22px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  padding: 0;
-}
-.imged__swatch--alt { margin-left: -8px; margin-top: 8px; }
-/* The native colour input is the picker; the square above is the target
-   people actually click, so the input is kept out of the layout. */
-.imged__colorinput {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-}
-
 /* ---------- Body ---------- */
 .imged__body {
   display: grid;
-  grid-template-columns: 40px 1fr 260px;
+  grid-template: minmax(0, 1fr) / 40px minmax(0, 1fr) 260px;
   flex: 1;
   min-height: 0;
 }
@@ -218,14 +219,11 @@
   justify-content: space-between;
   gap: var(--sp-2);
   margin-bottom: var(--sp-2);
-  flex-wrap: wrap;
 }
 .imged__sectionhead h3 {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--size-sm);
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-muted);
 }
 .imged__note {
@@ -261,6 +259,7 @@
   place-items: center;
   width: 20px;
   height: 20px;
+  padding: 0;
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -302,6 +301,18 @@
 .imged__dot { opacity: 0.5; }
 .imged__pos { font-family: var(--font-code); }
 
-@media (max-width: 900px) {
-  .imged__body { grid-template-columns: 40px 1fr 210px; }
-}
+/* ---------- Narrow ---------- */
+.imged:not([data-room="wide"]) .imged__body { grid-template-columns: 40px minmax(0, 1fr) 210px; }
+.imged:not([data-room="wide"]) .imged__topbar .imged__field > span { display: none; }
+.imged:not([data-room="wide"]) .imged__layeractions .btn { --btn-px: 3px; }
+.imged:not([data-room="wide"]) .imged__optionbar .imged__field:is(.imged__field--grow, .imged__field--font) > span { display: none; }
+.imged[data-room="tight"] .imged__topbar,
+.imged[data-room="tight"] .imged__optionbar { gap: 4px; padding-inline: 4px; }
+.imged[data-room="tight"] .imged__topbar .btn,
+.imged[data-room="tight"] .imged__optionbar .btn { --btn-px: 6px; }
+.imged[data-room="tight"] .imged__zoom { min-width: 38px; }
+.imged[data-room="tight"] .imged__topbar .imged__field input[type="range"] { width: 50px; }
+.imged[data-room="tight"] .imged__optionbar .colorfield input[type="text"] { display: none; }
+.imged[data-room="tight"] .imged__optionbar .imged__field { gap: 4px; }
+.imged[data-room="tight"] .imged__optionbar .imged__field input[type="number"] { width: 48px; }
+.imged[data-room="tight"] .imged__optionbar .imged__field:has(input[type="range"]) { flex-basis: 90px; }

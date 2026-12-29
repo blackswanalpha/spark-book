@@ -1,0 +1,19 @@
+.views { flex: none; display: flex; gap: 2px; margin: 0 6px; }
+.views > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  font-size: var(--size-sm);
+  cursor: pointer;
+}
+.views > button:active { transform: scale(0.97); }
+.views > button[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
+
+:where(.topbar:not([data-from~="721"])) .views > button > span { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .views > button:hover { background: var(--surface-3); color: var(--text); }
+}

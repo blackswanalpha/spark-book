@@ -1,23 +1,59 @@
 /* ============================================================
    sparkBook · src/editor/CodeEditor/editEvents.ts
-   Edit → Find / Replace and the Selection menu, shared by the
-   two CodeMirror surfaces (code and markdown). Only the active
-   document's surface is mounted, so a window listener already
-   reaches the right view.
+   Edit → Find / Replace and the Selection menu, with the keys the
+   menu shows for them, shared by the CodeMirror surfaces (code,
+   markdown and the HTML source). Only the active document's surface
+   is mounted, so a window listener already reaches the right view.
    ============================================================ */
-import type { EditorView } from "@codemirror/view";
+import type { EditorView, KeyBinding, Panel } from "@codemirror/view";
 import type { StateCommand } from "@codemirror/state";
 import { selectAll, copyLineUp, copyLineDown, moveLineUp, moveLineDown } from "@codemirror/commands";
-import { openSearchPanel } from "@codemirror/search";
+import {
+  closeSearchPanel, findNext, findPrevious, getSearchQuery, openSearchPanel, replaceAll, replaceNext,
+  search, searchKeymap, SearchQuery, selectMatches, setSearchQuery,
+} from "@codemirror/search";
+import { findPanel, type FindPanel } from "@editor/shared/text/findPanel";
+
+/** The panel each view opened last. */
+const panels = new WeakMap<EditorView, FindPanel>();
+
+function createPanel(view: EditorView): Panel {
+  const panel = findPanel({
+    find: (query) => view.dispatch({ effects: setSearchQuery.of(new SearchQuery(query)) }),
+    next: () => findNext(view),
+    previous: () => findPrevious(view),
+    selectAll: () => selectMatches(view),
+    replace: () => replaceNext(view),
+    replaceAll: () => replaceAll(view),
+    close: () => closeSearchPanel(view),
+    patterns: true,
+  }, getSearchQuery(view.state));
+  panels.set(view, panel);
+  return {
+    dom: panel.dom,
+    mount: () => panel.focus("search"),
+    update(u) {
+      if (u.transactions.some((tr) => tr.effects.some((e) => e.is(setSearchQuery)))) panel.show(getSearchQuery(u.state));
+    },
+  };
+}
+
+/** The app's find panel in place of CodeMirror's. Goes with `findKeymap`. */
+export const findPanels = search({ createPanel });
 
 /* Find and Replace share CodeMirror's single search panel; Replace
-   only moves the caret to the panel's replace field. */
-function openReplace(v: EditorView) {
+   only asks for the panel's other field. */
+function openReplace(v: EditorView): boolean {
   openSearchPanel(v);
-  const field = v.dom.querySelector<HTMLInputElement>(".cm-search input[name=replace]");
-  field?.focus();
-  field?.select();
+  panels.get(v)?.focus("replace");
+  return true;
 }
+
+/** CodeMirror's search keys, plus Replace, which it has no key for. */
+export const findKeymap: KeyBinding[] = [
+  { key: "Mod-h", run: openReplace, scope: "editor search-panel" },
+  ...searchKeymap,
+];
 
 const SELECTION_COMMANDS: Record<string, StateCommand> = {
   "spark:selection:selectAll": selectAll,

@@ -5,30 +5,15 @@
    in-memory implementations so the renderer can be developed
    and tested in the browser.
    ============================================================ */
-import { invoke as tInvoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke as tInvoke } from "@tauri-apps/api/core";
 
 const isTauri = typeof window !== "undefined" &&
   ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  if (isTauri) {
-    try {
-      return (await tInvoke<T>(cmd, args)) as T;
-    } catch (e: unknown) {
-      // WebKitGTK on Linux often logs "IPC custom protocol failed → postMessage fallback"
-      // and may surface as TypeError: Load failed or "Couldn't find callback id" after
-      // a reload/HMR while Rust is still processing. Fall back to the in-memory mock
-      // so the UI remains usable in `vite` dev without a hard crash, and avoid
-      // spamming unhandled rejections. Real Tauri errors still propagate after the
-      // fallback check below.
-      const msg = String((e as Error)?.message ?? e ?? "");
-      if (msg.includes("Load failed") || msg.includes("callback id") || msg.includes("custom protocol")) {
-        console.warn(`[bridge] invoke "${cmd}" fell back to mock (Tauri IPC unavailable):`, msg);
-        return mock<T>(cmd, args);
-      }
-      throw e;
-    }
-  }
+  // Never the fallback below when there is a host: it would answer a
+  // failed save from memory, and the file would look saved.
+  if (isTauri) return tInvoke<T>(cmd, args);
   // Browser-only fallback (mocked fs)
   return mock<T>(cmd, args);
 }
@@ -41,7 +26,8 @@ async function tauriDialog() {
 
 /* ---------- Types ---------- */
 export interface FileStat { path: string; isFile: boolean; isDir: boolean; size: number; mtime: string }
-export interface DirEntry { name: string; isFile: boolean; isDir: boolean }
+/** The kind is that of what a link leads to. */
+export interface DirEntry { name: string; isFile: boolean; isDir: boolean; isSymlink?: boolean }
 export interface WriteReceipt { path: string; bytes: number; mtime: string; device: number; inode: number }
 export interface DialogFilter { name: string; extensions: string[] }
 export interface OpenDialogOptions { multiple?: boolean; directory?: boolean; filters?: DialogFilter[] }
@@ -75,13 +61,19 @@ export const revealInOS = (path: string) => call<void>("reveal_in_folder", { pat
 export const openWithOS = (path: string) => call<void>("open_with_os", { path });
 /** Open an http(s) link in the default browser. The host refuses anything else. */
 export const openUrl = (url: string) => call<void>("open_url", { url });
-/** Add one file to the asset-protocol scope so the media player can stream
-    it with range requests. The scope starts empty; this is the only way in. */
+/** Add one file to the asset-protocol scope, for a picture on screen. The
+    scope starts empty; this and `mediaUrl` are the only ways in. */
 export const mediaAllow = (path: string) => call<void>("media_allow", { path });
+/** Where a <video> or an <audio> plays the file at `path` from, with range
+    requests. WebKitGTK cannot play the asset protocol, so on Linux the host
+    answers on a port of this machine instead. A page may not read what that
+    port sends: to `fetch` the bytes, use `convertFileSrc(path)`, which this
+    opens up as well. */
+export const mediaUrl = async (path: string) => (await call<string | null>("media_url", { path })) ?? convertFileSrc(path);
 
 /**
  * Create a new file at `path` with optional `contents` (defaults to "").
- * Throws `{ kind: "AlreadyExists", path }` if the path already exists.
+ * Throws `{ kind: "AlreadyExists", data: { path } }` if the path already exists.
  * Returns a fresh `FileStat` for the new file.
  */
 export const createFile = (path: string, contents: string = "") =>
@@ -521,6 +513,11 @@ const MEMORY_BIN = new Map<string, string>([
  * so the existing flat file map stays compatible with `read_file` /
  * `write_file` / `stat`. `read_dir` consults this set to expose folders.
  */
+let MEMORY_RECENTS = [
+  "/welcome.md", "/notes.md", "/hello.ts", "/README.md",
+  "/demo/index.html", "/sample.svg", "/sample.png", "/sample.pdf",
+  "/demo/sample.webm", "/demo/tone.mp3",
+];
 const MEMORY_DIRS: Set<string> = new Set<string>([
   "/",
   "/docs",
@@ -553,7 +550,7 @@ function mock<T>(cmd: string, args?: any): T {
   switch (cmd) {
     case "read_file": {
       const v = MEMORY_FS.get(args.path);
-      if (v === undefined) throw { kind: "NotFound", path: args.path };
+      if (v === undefined) throw { kind: "NotFound", data: { path: args.path } };
       return v as unknown as T;
     }
     case "write_file": {
@@ -562,7 +559,7 @@ function mock<T>(cmd: string, args?: any): T {
     }
     case "create_file": {
       if (MEMORY_FS.has(args.path) || MEMORY_DIRS.has(args.path)) {
-        throw { kind: "AlreadyExists", path: args.path };
+        throw { kind: "AlreadyExists", data: { path: args.path } };
       }
       MEMORY_FS.set(args.path, args.contents ?? "");
       const stat = {
@@ -630,11 +627,11 @@ function mock<T>(cmd: string, args?: any): T {
       const bin = MEMORY_BIN.get(args.path);
       if (bin !== undefined) return bin as unknown as T;
       const v = MEMORY_FS.get(args.path);
-      if (v === undefined) throw { kind: "NotFound", path: args.path };
+      if (v === undefined) throw { kind: "NotFound", data: { path: args.path } };
       try { return btoa(unescape(encodeURIComponent(v))) as unknown as T; } catch { return "" as unknown as T; }
     }
     case "media_allow": {
-      if (!MEMORY_BIN.has(args.path) && !MEMORY_FS.has(args.path)) throw { kind: "NotFound", path: args.path };
+      if (!MEMORY_BIN.has(args.path) && !MEMORY_FS.has(args.path)) throw { kind: "NotFound", data: { path: args.path } };
       return undefined as unknown as T;
     }
     case "watch_path":
@@ -647,7 +644,7 @@ function mock<T>(cmd: string, args?: any): T {
       const from = args.from as string;
       const to = args.to as string;
       if (MEMORY_FS.has(to) || MEMORY_DIRS.has(to)) {
-        throw { kind: "AlreadyExists", path: to };
+        throw { kind: "AlreadyExists", data: { path: to } };
       }
       const fromPrefix = from + "/";
       const toPrefix = to + "/";
@@ -679,7 +676,7 @@ function mock<T>(cmd: string, args?: any): T {
       const from = args.from as string;
       const to = args.to as string;
       if (MEMORY_FS.has(to) || MEMORY_DIRS.has(to)) {
-        throw { kind: "AlreadyExists", path: to };
+        throw { kind: "AlreadyExists", data: { path: to } };
       }
       const fromPrefix = from + "/";
       const toPrefix = to + "/";
@@ -737,11 +734,10 @@ function mock<T>(cmd: string, args?: any): T {
     case "project_git_branches":
       return ((args?.roots as string[] | undefined) ?? []).map(() => null) as unknown as T;
     case "recents_get":
-      return [
-        "/welcome.md", "/notes.md", "/hello.ts", "/README.md",
-        "/demo/index.html", "/sample.svg", "/sample.png", "/sample.pdf",
-        "/demo/sample.webm", "/demo/tone.mp3",
-      ] as unknown as T;
+      return MEMORY_RECENTS as unknown as T;
+    case "recents_add":
+      MEMORY_RECENTS = [args.path, ...MEMORY_RECENTS.filter((p) => p !== args.path)].slice(0, 10);
+      return MEMORY_RECENTS as unknown as T;
     case "open_file":
     case "open_folder":
     case "save_file":
@@ -906,6 +902,7 @@ export function mediaMime(path: string): string {
  *  - .sparkanim → "animation"
  *  - .svg  → "svg"
  *  - .html / .htm → "html" (webview preview)
+ *  - .post.md → "social", .shots.md → "storyboard"
  *  - .md / .markdown → "markdown"
  *  - everything else, .json included → "code". JSON used to open in
  *    "rich", which cannot show it and wrote HTML over it on the first
@@ -921,12 +918,15 @@ export function pickMode(path: string): ModeName {
   if (lower.endsWith(".sparkanim") || lower.endsWith(".anim.json")) return "animation";
   if (lower.endsWith(".svg")) return "svg";
   if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
+  if (lower.endsWith(".post.md")) return "social";
+  if (lower.endsWith(".shots.md")) return "storyboard";
   if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "markdown";
   return "code";
 }
 
 type ModeName =
   | "markdown" | "rich" | "code" | "html" | "svg"
-  | "image" | "imageedit" | "animation" | "pdf" | "video" | "audio";
+  | "image" | "imageedit" | "animation" | "pdf" | "video" | "audio"
+  | "social" | "storyboard";
 
 export { isTauri };
