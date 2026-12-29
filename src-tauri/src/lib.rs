@@ -1,3 +1,4 @@
+mod backdrop;
 mod checkpoint;
 #[cfg(target_os = "linux")]
 mod media;
@@ -855,6 +856,9 @@ pub fn run() {
             let handle = app.handle().clone();
             let manager = app.state::<checkpoint::CheckpointManager>();
             checkpoint::init(&handle, &manager);
+            if let Some(window) = app.get_webview_window(checkpoint::MAIN_LABEL) {
+                backdrop::paint(&window);
+            }
             Ok(())
         })
         .on_window_event(|window, event| {

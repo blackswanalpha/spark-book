@@ -18,6 +18,7 @@ export class WindowBoundary extends Component<{ children: ReactNode }, { failed:
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
+    document.getElementById("splash")?.remove();
     reportError("window", error, info.componentStack);
   }
 

@@ -1,5 +1,9 @@
+/* Movement here runs beside a page that is busy loading. So what moves is an
+   element of its own, only transform and opacity change, and nothing has an
+   animation-delay: a delayed animation needs the page to start it. What comes
+   later holds still in its first keyframes instead. */
 .splash {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: var(--z-splash);
   display: flex;
@@ -11,29 +15,28 @@
   background: var(--bg);
   user-select: none;
 }
+:root[data-terminal] .splash { display: none; }
+
 .splash__mark { position: relative; width: 128px; height: 128px; }
-.splash__mark > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.splash__mark svg { display: block; width: 100%; height: 100%; }
 .splash__b { fill: var(--accent); transform-origin: 44.5% 92%; animation: splash-land 500ms cubic-bezier(0.3, 1.5, 0.5, 1) backwards; }
 /* The spark is a piece of the background lying on the B. It turns about its
-   own middle, which is left of the middle of the grid. */
-.splash__spark {
-  fill: var(--bg);
-  transform-origin: 44.53% 50%;
-  animation:
-    splash-spin 700ms cubic-bezier(0.2, 1.2, 0.4, 1) 300ms backwards,
-    splash-turn 1500ms cubic-bezier(0.7, 0, 0.2, 1) 1400ms infinite;
-}
+   own middle, which is left of the middle of the drawing. */
+.splash__spark { position: absolute; inset: 0; transform-origin: 44.53% 50%; animation: splash-spin 1000ms backwards; }
+.splash__spark > svg { fill: var(--bg); transform-origin: 44.53% 50%; animation: splash-turn 1500ms infinite; }
 .splash__name { display: flex; color: var(--text); font-size: 30px; font-weight: 680; line-height: 1.2; letter-spacing: -0.025em; }
-.splash__name > span { animation: splash-rise 420ms var(--ease-out) backwards; animation-delay: calc(420ms + var(--i) * 28ms); }
+.splash__name > span { animation: splash-rise 950ms backwards; }
 
 @keyframes splash-land { from { opacity: 0; transform: translateY(-22px) scale(0.9); } }
-@keyframes splash-spin { from { transform: scale(0) rotate(-180deg); } }
+@keyframes splash-spin { 0%, 28% { transform: scale(0) rotate(-180deg); animation-timing-function: cubic-bezier(0.2, 1.2, 0.4, 1); } }
 /* A spark with four points looks the same after a quarter turn, so the loop has no seam. */
-@keyframes splash-turn { 0%, 25% { transform: none; } 85%, 100% { transform: rotate(90deg); } }
-@keyframes splash-rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes splash-turn { 0%, 45% { transform: rotate(0deg); animation-timing-function: cubic-bezier(0.7, 0, 0.2, 1); } 100% { transform: rotate(90deg); } }
+/* Each letter comes from a little further down than the one before it. */
+@keyframes splash-rise { 0%, 42% { opacity: 0; transform: translateY(calc(8px + var(--i) * 3px)); animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1); } }
 @keyframes splash-grow { to { transform: scale(26); } }
-@keyframes splash-out { to { opacity: 0; } }
+@keyframes splash-out { 0%, 58% { opacity: 1; } 100% { opacity: 0; } }
 
-.splash[data-leaving] { pointer-events: none; animation: splash-out 220ms ease 300ms forwards; }
+.splash[data-ready] { pointer-events: none; }
+.splash[data-leaving] { animation: splash-out 520ms ease forwards; }
 .splash[data-leaving] .splash__spark { animation: splash-grow 400ms cubic-bezier(0.6, 0, 0.4, 1) forwards; }
 .splash[data-leaving] .splash__name { opacity: 0; transition: opacity var(--t-fast); }
