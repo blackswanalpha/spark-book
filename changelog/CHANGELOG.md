@@ -8,6 +8,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+---
+
+## [0.14.1] — 2026-12-29
+
+The opening screen slides away.
+
 ### Changed
 
 - **The opening screen slides off to the right when your session is ready**, and the app shows from the left. It faded out.
@@ -577,7 +583,8 @@ Initial public scaffolding. Usable in Vite (browser mock FS) and via Tauri when 
 - Session restore (`app_data_dir/recents.json`, window geometry) — host commands exist, renderer boot wiring is best-effort.
 - Single window, single user, local files only — no sync, no LSP/DAP, no collaboration (by design — see `explanation.md:7`).
 
-[Unreleased]: https://github.com/blackswanalpha/spark-book/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/blackswanalpha/spark-book/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.14.1
 [0.14.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.14.0
 [0.13.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.13.0
 [0.12.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.12.0
