@@ -17,6 +17,7 @@ export function Picture({ docPath, frame, size, aspect }: {
   // else now, after a move or a cut, is there at once.
   const loading = useRef("");
   if (!url) loading.current = frame;
+  else if (loading.current !== frame) loading.current = "";
   if (frame && url && !missing) {
     return <img src={url} alt="" className={loading.current === frame ? "is-new" : undefined} draggable={false} decoding="async" onError={onError} />;
   }

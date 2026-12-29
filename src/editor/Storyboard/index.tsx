@@ -209,7 +209,8 @@ function Shots({ docId, raw }: { docId: string; raw: string }) {
   }, [insert]);
   const duplicate = useCallback((index: number) => insert(index, (text) => duplicateShot(text, index)), [insert]);
   const move = useCallback((from: number, to: number, settle?: () => void) => {
-    if (to < 0 || to >= live.current.board.shots.length) return;
+    // The place a held shot was over can be gone by now, after an undo.
+    if (to < 0 || to >= live.current.board.shots.length) return settle?.();
     // Someone typing goes on in the same field of the same shot.
     const el = document.activeElement as HTMLInputElement | null;
     const typing = takesText(el) && rootRef.current?.contains(el);

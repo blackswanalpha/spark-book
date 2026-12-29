@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFile, readFile, readFileBase64, writeFileBase64 } from "@bridge/commands";
 import { flushSurfaces, useDocs } from "@store/documents";
 import { useExplorer } from "@store/explorer";
-import { moveShot, parseShots } from "@/content/shots";
+import { moveShot, parseShots, removeShot } from "@/content/shots";
 import { dropIndex } from "./reorder";
 import { heightAt, wordsAt } from "./pace";
 import { Storyboard } from "./index";
@@ -769,6 +769,16 @@ describe("dragging a shot", () => {
     press(10, 20); move(10, 180);
     fireEvent.pointerUp(window, { pointerId: 1 });
     expect(names(id)).toEqual(["Reveal", "Hook", "Close"]);
+  });
+
+  it("lets go of the shot when its new place went away while it was held", () => {
+    const { id } = mount();
+    laid(3);
+    press(50, 20); move(290, 40);
+    act(() => useDocs.getState().setRaw(id, removeShot(FILE, 2)));
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(names(id)).toEqual(["Hook", "Reveal"]);
+    expect(document.querySelector("[data-dragging]")).toBeNull();
   });
 });
 
