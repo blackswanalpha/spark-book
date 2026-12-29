@@ -8,7 +8,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
-One window with every open project beside the others, and three new surfaces: social posts, storyboards and a video desk. Every editor was gone through for lost edits, wrong files and controls that did nothing.
+---
+
+## [0.12.0] — 2026-12-29
+
+One window with every open project beside the others, three new surfaces: social posts, storyboards and a video desk, and a window that comes back when its page crashes. Every editor was gone through for lost edits, wrong files and controls that did nothing.
 
 ### Added
 
@@ -536,7 +540,8 @@ Initial public scaffolding. Usable in Vite (browser mock FS) and via Tauri when 
 - Session restore (`app_data_dir/recents.json`, window geometry) — host commands exist, renderer boot wiring is best-effort.
 - Single window, single user, local files only — no sync, no LSP/DAP, no collaboration (by design — see `explanation.md:7`).
 
-[Unreleased]: https://github.com/blackswanalpha/spark-book/compare/v0.11.2...HEAD
+[Unreleased]: https://github.com/blackswanalpha/spark-book/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.12.0
 [0.11.2]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.11.2
 [0.11.1]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.11.1
 [0.11.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.11.0
