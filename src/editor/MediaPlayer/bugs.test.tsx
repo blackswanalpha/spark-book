@@ -163,6 +163,14 @@ describe("the clock", () => {
   });
 });
 
+it("has an Ogg file read to its end, where its length is, and no other", async () => {
+  for (const [name, mode, want] of [["song.ogg", "audio", "auto"], ["voice.opus", "audio", "auto"], ["song.mp3", "audio", "metadata"], ["teaser.mp4", "video", "metadata"]] as const) {
+    const { unmount } = await mount(open(name, mode));
+    expect(media().preload).toBe(want);
+    unmount();
+  }
+});
+
 describe("files that cannot be played", () => {
   it("a missing file can be tried again once it is back", async () => {
     await mount(open("gone.mp4", "video", ""));

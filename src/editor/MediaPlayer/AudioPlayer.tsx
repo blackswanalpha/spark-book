@@ -13,7 +13,7 @@ import { Icon } from "@ui/Icon";
 import { extname, isTauri, openWithOS, readFileBase64, stat } from "@bridge/commands";
 import { base64ToBytes, base64ByteLength, formatBytes } from "@lib/binary";
 import { stemOf } from "@/content/clips";
-import { BLOB_LIMIT, useMediaSource, useMediaFailure, type MediaErrorInfo } from "./source";
+import { BLOB_LIMIT, preloadOf, useMediaSource, useMediaFailure, type MediaErrorInfo } from "./source";
 import type { MediaAction } from "./keymap";
 import { useMediaElement } from "./useMediaElement";
 import { useTransport } from "./useTransport";
@@ -170,7 +170,7 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
       onKeyDown={onKeyDown}
     >
       {src.url && (
-        <audio ref={setAudio} src={src.url} preload="metadata" onError={onError} />
+        <audio ref={setAudio} src={src.url} preload={preloadOf(doc.path ?? doc.name)} onError={onError} />
       )}
 
       <div className={`mp__body ${desk.open ? "has-desk" : ""}`}>

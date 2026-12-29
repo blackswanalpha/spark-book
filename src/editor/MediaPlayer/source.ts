@@ -26,6 +26,11 @@ import { probeUrl, type MediaInfo } from "./probe";
 /** Largest file played from memory when streaming is unavailable. */
 export const BLOB_LIMIT = 256 * 1024 * 1024;
 
+/** How much the engine reads of a file before it plays. An Ogg file says at
+    its end how long it is, and with no more than its head WebKitGTK takes a
+    song of a minute and a half for two seconds, or for none. */
+export const preloadOf = (name: string) => (mediaMime(name).endsWith("/ogg") ? "auto" : "metadata");
+
 export type SourceVia = "stream" | "blob";
 
 export interface MediaSourceState {

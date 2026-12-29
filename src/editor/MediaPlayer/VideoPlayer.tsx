@@ -12,7 +12,7 @@ import { Icon } from "@ui/Icon";
 import { Button } from "@ui/Button";
 import { isTauri, openWithOS, extname, mediaMime } from "@bridge/commands";
 import { fromFolderOf } from "./paths";
-import { BLOB_LIMIT, useMediaSource, useMediaInfo, useMediaFailure, type MediaErrorInfo } from "./source";
+import { BLOB_LIMIT, preloadOf, useMediaSource, useMediaInfo, useMediaFailure, type MediaErrorInfo } from "./source";
 import type { MediaAction } from "./keymap";
 import type { MediaInfo } from "./probe";
 import { useMediaElement } from "./useMediaElement";
@@ -221,7 +221,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
             ref={setVideo}
             className="mp__video"
             src={src.url}
-            preload="metadata"
+            preload={preloadOf(doc.path ?? doc.name)}
             playsInline
             style={{ objectFit: fill ? "cover" : "contain" }}
             onClick={onVideoClick}
