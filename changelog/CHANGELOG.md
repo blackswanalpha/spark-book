@@ -56,6 +56,9 @@ One window with every open project beside the others, and three new surfaces: so
 - **An animation keeps what the builder does not know.** One edit removed titles, audio, notes, shadows and unknown layers from the file. A file that cannot be read at all is left alone.
 - **The last key on the animation timeline can be reached.**
 - **PDF pages respect their own rotation.**
+- **A failed save into a linked or protected file puts the old text back.** The file was emptied before the new text was written.
+- **A save keeps a file's access list and extended attributes** on Linux and macOS.
+- **Closing a terminal ends the dev server in it.** Background jobs often lived on and kept their port. What was started with `nohup`, `setsid` or `disown` stays.
 - **Closing a shell no longer runs a half typed command**, and closing ten takes as long as closing one.
 - **Keys typed while a shell starts reach it.** They were dropped.
 - **Copying or deleting a link leaves its target alone.**

@@ -62,6 +62,9 @@ tauri-plugin-single-instance = "~2.4.5"
 # depends on this crate already) has no call for.
 [target.'cfg(unix)'.dependencies]
 filedescriptor = "0.8"
+# What std has no call for: a file's attributes when a save replaces it, and
+# signals to what a closed terminal leaves running. In the tree already.
+libc = "0.2"
 
 # ShellExecuteExW, which opens a path or an address without a shell. The
 # version the other crates here already use.

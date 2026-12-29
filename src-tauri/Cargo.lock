@@ -3874,6 +3874,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "filedescriptor",
+ "libc",
  "log",
  "notify",
  "portable-pty",

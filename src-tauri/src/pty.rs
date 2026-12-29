@@ -24,7 +24,7 @@ use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::pty_io::{self, Got, Wake};
+use crate::pty_io::{self, Got, Jobs, Table, Wake};
 use crate::pty_sink::{contains_ris, TermSink, PALETTE};
 use crate::HostError;
 
@@ -264,6 +264,8 @@ struct Session {
     child: Mutex<Box<dyn portable_pty::Child + Send + Sync>>,
     /// The shell's process id, for reading its working directory.
     pid: Option<u32>,
+    /// What ran in the terminal when it was closed.
+    jobs: Mutex<Option<Jobs>>,
     /// Set once the shell is over or the session was hung up; the reader
     /// loop and the frame pump both use it to stop.
     closed: Arc<AtomicBool>,
@@ -1033,6 +1035,7 @@ fn open_session(
         master: Mutex::new(Some(pair.master)),
         wake,
         pid: child.process_id(),
+        jobs: Mutex::new(None),
         child: Mutex::new(child),
         closed: Arc::new(AtomicBool::new(false)),
         dirty: Arc::new(Signal::default()),
@@ -1104,12 +1107,16 @@ const EXIT_CHECK: Duration = Duration::from_millis(500);
 const DRAIN_PAUSE: Duration = Duration::from_millis(50);
 const DRAIN_MAX: Duration = Duration::from_millis(250);
 
-/// How long hung up shells get to leave before they are killed, and how
-/// long the kill gets to show. Both are for all of them together, because
-/// the app's exit waits this out. A root shell cannot be killed, so there
-/// is no waiting until it is gone.
+/// How long hung up shells and what runs in them get to leave before they
+/// are killed, and how long the kill gets to show. Both are for all of them
+/// together, because the app's exit waits this out. A root shell cannot be
+/// killed, so there is no waiting until it is gone.
 const HANGUP_GRACE: Duration = Duration::from_millis(500);
 const KILL_GRACE: Duration = Duration::from_millis(200);
+
+/// How long the shells have to pass the hangup on before the host does it
+/// for the jobs that did not get one.
+const PASS_ON_GRACE: Duration = Duration::from_millis(100);
 
 /// Backstop for the pump's condvar wait. Nothing depends on it — the
 /// reader notifies — but a wait that can never time out would hang the
@@ -1729,8 +1736,9 @@ pub fn pty_kill(manager: tauri::State<'_, PtyManager>, id: String) -> Result<(),
 /// thread for every tab close, restart and root toggle, and whether the
 /// shells take a moment to leave is nothing the caller can act on.
 fn close_sessions(manager: &PtyManager, sessions: Vec<Arc<Session>>) {
+    let now = Table::now();
     for session in &sessions {
-        hang_up(session);
+        hang_up(session, &now);
     }
     let leaving = manager.leaving.clone();
     if let Ok(mut all) = leaving.lock() {
@@ -1744,64 +1752,99 @@ fn close_sessions(manager: &PtyManager, sessions: Vec<Arc<Session>>) {
     });
 }
 
-/// Ask the shell to leave and close its terminal. Does not wait.
+/// Close a session's terminal. Does not wait. `now` is what is running.
 ///
-/// The signal comes first, so that a shell which can take one does not
-/// see its terminal vanish. One that belongs to root cannot, and goes by
-/// the hangup the kernel sends it once the last descriptor is closed.
-fn hang_up(session: &Session) {
+/// The kernel sends the shell a hangup once the last descriptor is closed,
+/// also one that belongs to root, and that has to be the only one. bash
+/// passes it on to its jobs, but drops everything when a second one comes
+/// while it does, and the jobs live on.
+fn hang_up(session: &Session, now: &Table) {
     session.closed.store(true, Ordering::SeqCst);
     // Wake the frame pump so it retires now instead of waiting out its
     // timeout on a session nobody is looking at any more.
     session.dirty.raise();
-    if let Ok(mut child) = session.child.lock() {
+    // Closing a ConPTY can wait for its output to be read, so there the
+    // master goes with the session.
+    #[cfg(unix)]
+    let master = session.master.lock().ok().and_then(|mut master| master.take());
+    #[cfg(unix)]
+    let foreground = master.as_ref().and_then(|m| m.process_group_leader());
+    #[cfg(not(unix))]
+    let foreground = None;
+    if let (Ok(mut jobs), Ok(mut child), Some(pid)) =
+        (session.jobs.lock(), session.child.lock(), session.pid)
+    {
         // Not once it is reaped: its pid may be someone else's by now.
         if matches!(child.try_wait(), Ok(None)) {
+            *jobs = Some(Jobs::of(pid, foreground, now));
+            // There is no hangup on Windows.
+            #[cfg(not(unix))]
             let _ = child.clone_killer().kill();
         }
     }
     close_writer(session);
     session.wake.fire();
-    // Closing a ConPTY can wait for its output to be read, so there the
-    // master goes with the session.
-    #[cfg(unix)]
-    {
-        if let Ok(mut master) = session.master.lock() {
-            master.take();
-        }
-    }
 }
 
-/// Wait for hung up shells to go, all against the same deadline, and kill
-/// the ones that did not.
+/// Wait for what ran in hung up sessions to go, all against the same
+/// deadline, and kill what did not.
 fn see_off(sessions: &[Arc<Session>]) {
-    if gone_within(sessions, HANGUP_GRACE) {
-        return;
-    }
-    for session in sessions {
-        if let Ok(mut child) = session.child.lock() {
-            if matches!(child.try_wait(), Ok(None)) {
+    let started = Instant::now();
+    // The time a kill gets to show runs from the kill. On a busy machine
+    // the round before it can take longer than all of that.
+    let mut killed: Option<Instant> = None;
+    loop {
+        // Asking is what reaps. Before the look at the processes, where a
+        // shell that is gone has to be missing.
+        let gone: Vec<bool> = sessions.iter().map(|s| exit_code(s).is_some()).collect();
+        let now = Table::now();
+        let late = started.elapsed() >= HANGUP_GRACE;
+        let ask = started.elapsed() >= PASS_ON_GRACE;
+        let mut left = 0;
+        for (session, gone) in sessions.iter().zip(gone) {
+            left += usize::from(!gone);
+            let Ok(mut jobs) = session.jobs.lock() else { continue };
+            // Nobody else reaps it while this is held, so its pid stays its
+            // own, and with it the number of the session.
+            let Ok(mut child) = session.child.lock() else { continue };
+            let running = matches!(child.try_wait(), Ok(None));
+            if running && !late {
+                continue; // It is the shell's to end its jobs.
+            }
+            if running {
                 force_kill(&mut **child);
             }
+            let Some(jobs) = jobs.as_mut() else { continue };
+            jobs.shell_killed |= running;
+            let others = jobs.left(&now, running, |words| shows(session, words));
+            left += others.len();
+            // A shell that went only since the look at the processes is in
+            // it still, which hides the others for this round.
+            if late || gone && ask && !jobs.asked {
+                jobs.asked = true;
+                for other in others {
+                    Jobs::end(other, late);
+                }
+            }
         }
-    }
-    // Reap them. A killed child that is never waited on stays a zombie
-    // for as long as this process lives.
-    gone_within(sessions, KILL_GRACE);
-}
-
-fn gone_within(sessions: &[Arc<Session>], limit: Duration) -> bool {
-    let deadline = Instant::now() + limit;
-    loop {
-        // All of them each time: asking is what reaps.
-        if sessions.iter().filter(|s| exit_code(s).is_none()).count() == 0 {
-            return true;
+        if late {
+            killed.get_or_insert_with(Instant::now);
         }
-        if Instant::now() >= deadline {
-            return false;
+        if left == 0 || killed.is_some_and(|at| at.elapsed() >= KILL_GRACE) {
+            return;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Whether one of the words is on the terminal or in its history.
+fn shows(session: &Session, words: &[&str]) -> bool {
+    let Ok(mut parser) = session.parser.lock() else { return true };
+    let (lines, _) = history_lines(&mut parser);
+    lines.iter().any(|line| {
+        let text: String = line.iter().map(|cell| cell.0).collect();
+        words.iter().any(|word| text.contains(word))
+    })
 }
 
 /// SIGKILL, without the hangup and the grace period portable-pty's `kill`
@@ -1870,8 +1913,9 @@ pub fn shutdown_all(manager: &PtyManager) {
         Ok(mut s) => s.drain().map(|(_, v)| v).collect(),
         Err(_) => return,
     };
+    let now = Table::now();
     for session in &sessions {
-        hang_up(session);
+        hang_up(session, &now);
     }
     // A tab closed a moment ago is still being seen off by a thread that
     // ends with this process.
@@ -2466,9 +2510,10 @@ mod session_tests {
         let started = Instant::now();
         end_sessions(sessions);
         let took = started.elapsed();
-        let left: Vec<_> = pids.iter().filter(|p| alive(**p)).collect();
+        // Dead or about to be: no more signals are sent once it returned.
+        let left: Vec<_> = pids.iter().filter(|p| !dies(**p, Duration::from_secs(3))).collect();
         assert!(left.is_empty(), "still running: {left:?}");
-        assert!(took < Duration::from_millis(1500), "ten shells took {took:?}");
+        assert!(took < Duration::from_millis(3000), "ten shells took {took:?}");
     }
 
     #[test]
@@ -2491,6 +2536,180 @@ mod session_tests {
         let _ = std::fs::remove_file(&marker);
         assert!(!ran, "the unfinished command ran when the tab closed");
         assert!(died, "the shell outlived its tab");
+    }
+
+    /// The shells this machine has. Each treats its jobs in its own way when
+    /// the terminal goes.
+    fn shells() -> impl Iterator<Item = &'static str> {
+        let path = std::env::var("PATH").unwrap_or_default();
+        ["bash", "dash", "zsh", "fish"]
+            .into_iter()
+            .filter(move |shell| path.split(':').any(|dir| std::path::Path::new(dir).join(shell).exists()))
+    }
+
+    fn interactive(shell: &str) -> Run {
+        let mut cmd = CommandBuilder::new(shell);
+        cmd.args(match shell {
+            "bash" => &["--norc", "--noprofile", "-i"][..],
+            "zsh" => &["-f", "-i"],
+            "fish" => &["--no-config", "-i", "-C", "function fish_prompt; echo 'ready> '; end"],
+            _ => &["-i"],
+        });
+        cmd.env("PS1", "ready> ");
+        let mut run = start(cmd);
+        run.wait_for("ready>");
+        run
+    }
+
+    /// Type each line, where `F` is a file the job leaves its pid in, and
+    /// give back the names and the pids.
+    fn run_jobs(run: &mut Run, tag: &str, jobs: &[(&'static str, &str)]) -> Vec<(&'static str, u32)> {
+        let dir = std::env::temp_dir().join(format!("spark-jobs-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut pids = Vec::new();
+        for (i, (name, line)) in jobs.iter().enumerate() {
+            let file = dir.join(i.to_string());
+            run.send(&format!("{}\r", line.replace('F', &file.to_string_lossy())));
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let pid = loop {
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                if let Ok(pid) = text.trim().parse() {
+                    break pid;
+                }
+                assert!(Instant::now() < deadline, "{tag}: {name} never started");
+                run.until(Duration::from_millis(20), |_, _| false);
+            };
+            if *name == "stopped" {
+                run.send("\x1a");
+            }
+            // Until the shell reads the next line.
+            run.until(Duration::from_millis(400), |_, _| false);
+            assert!(alive(pid), "{tag}: {name} was over before the terminal closed: {:?}", run.grid);
+            pids.push((*name, pid));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        pids
+    }
+
+    fn in_session(shell: u32) -> Vec<u32> {
+        let out = std::process::Command::new("ps").args(["-o", "pid=", "-s", &shell.to_string()]).output();
+        String::from_utf8_lossy(&out.unwrap().stdout).split_whitespace().map(|p| p.parse().unwrap()).collect()
+    }
+
+    fn last_pid(shell: &str) -> &'static str {
+        if shell == "fish" { "$last_pid" } else { "$!" }
+    }
+
+    #[test]
+    fn closing_a_terminal_ends_everything_that_runs_in_it() {
+        let mut left = Vec::new();
+        for shell in shells() {
+            for quit in [false, true] {
+                let mut run = interactive(shell);
+                let tag = format!("{shell}-{}", if quit { "quit" } else { "close" });
+                let background = format!("sleep 999 & echo {} > F", last_pid(shell));
+                let mut pids = run_jobs(&mut run, &tag, &[
+                    ("background", &background),
+                    ("catches the hangup", "sh -c 'trap : HUP; echo $$ > F; while :; do sleep 0.3; done' &"),
+                    ("ignores the hangup", "sh -c 'trap \"\" HUP; echo $$ > F; while :; do sleep 0.3; done' &"),
+                    ("orphan", "sh -c 'sleep 999 & echo $! > F'"),
+                    ("stopped", "sh -c 'echo $$ > F; exec sleep 999'"),
+                    ("foreground, ignores the hangup", "sh -c 'trap \"\" HUP; sleep 999 & echo $$ > F; wait'"),
+                ]);
+                pids.push(("shell", run.pid()));
+                let named: Vec<u32> = pids.iter().map(|p| p.1).collect();
+                let others = in_session(run.pid()).into_iter().filter(|p| !named.contains(p));
+                pids.extend(others.map(|pid| ("a child of these", pid)));
+                if quit {
+                    // No more signals are sent once this returns.
+                    end_sessions(vec![run.session.clone()]);
+                } else {
+                    close_session(run.session.clone());
+                }
+                for (name, pid) in pids {
+                    if !dies(pid, Duration::from_secs(3)) {
+                        left.push(format!("{tag}: {name}"));
+                        force_kill(pid);
+                    }
+                }
+            }
+        }
+        assert!(left.is_empty(), "still running: {left:#?}");
+    }
+
+    /// The inner shell is a job of the outer one, and has jobs of its own.
+    #[test]
+    fn a_shell_inside_the_shell_counts_too() {
+        for (line, stays) in [("sleep 999 & echo $! > F", false), ("sleep 999 & echo $! > F; disown", true)] {
+            let mut run = interactive("bash");
+            run.send("PS1='inner> ' bash --norc --noprofile -i\r");
+            run.wait_for("inner>");
+            let pid = run_jobs(&mut run, "inner", &[("background", line)])[0].1;
+            end_sessions(vec![run.session.clone()]);
+            std::thread::sleep(Duration::from_millis(50));
+            let stayed = alive(pid);
+            force_kill(pid);
+            assert_eq!(stayed, stays, "{line}");
+        }
+    }
+
+    /// A dev server in the background and something in front of it. Whether
+    /// the shell passes the hangup on used to hang on a few microseconds.
+    #[test]
+    fn a_background_job_ends_every_time() {
+        let mut runs: Vec<(Run, u32)> = (0..10)
+            .map(|i| {
+                let mut run = interactive("bash");
+                let pids = run_jobs(&mut run, &format!("race{i}"), &[
+                    ("background", "sleep 999 & echo $! > F"),
+                    ("foreground", "sh -c 'echo $$ > F; exec sleep 998'"),
+                ]);
+                (run, pids[0].1)
+            })
+            .collect();
+        for (run, _) in &mut runs {
+            close_session(run.session.clone());
+        }
+        let left = runs.iter().filter(|(_, job)| !dies(*job, Duration::from_secs(1))).count();
+        for (_, job) in &runs {
+            force_kill(*job);
+        }
+        assert_eq!(left, 0, "of ten background jobs");
+    }
+
+    #[test]
+    fn what_was_detached_on_purpose_stays() {
+        let mut ended = Vec::new();
+        for shell in shells() {
+            let mut run = interactive(shell);
+            let background = format!("sleep 999 & echo {} > F", last_pid(shell));
+            let mut jobs = vec![
+                ("setsid", "setsid sh -c 'echo $$ > F; exec sleep 999' &"),
+                ("nohup", "nohup sh -c 'echo $$ > F; exec sleep 999' >/dev/null 2>&1 &"),
+                ("nohup, to its own file", "nohup sh -c 'echo $$ > F; exec sleep 999' &"),
+            ];
+            if shell != "dash" {
+                let disowned = format!("{background}; disown");
+                let catches = "sh -c 'trap : HUP; echo $$ > F; while :; do sleep 0.3; done' & disown";
+                jobs.push(("disown", Box::leak(disowned.into_boxed_str())));
+                jobs.push(("disown, catches the hangup", catches));
+            }
+            jobs.push(("nohup in the foreground", "nohup sh -c 'echo $$ > F; exec sleep 999'"));
+            let pids = run_jobs(&mut run, &format!("{shell}-detached"), &jobs);
+            let pid = run.pid();
+            end_sessions(vec![run.session.clone()]);
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!alive(pid), "{shell} itself goes");
+            for (name, pid) in pids {
+                if !alive(pid) {
+                    ended.push(format!("{shell}: {name}"));
+                }
+                force_kill(pid);
+            }
+        }
+        let _ = std::fs::remove_file(std::env::temp_dir().join("nohup.out"));
+        assert!(ended.is_empty(), "ended with the terminal: {ended:#?}");
     }
 
     /// `sleep` keeps the slave side open, so the master never sees EOF.
