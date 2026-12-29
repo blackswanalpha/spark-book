@@ -104,6 +104,9 @@ const SLASH_ITEMS: SlashItem[] = [
   },
 ];
 
+/** Pixels the slash menu may take. */
+const SLASH_HEIGHT = 320;
+
 export function RichEditor({ docId }: { docId: string }) {
   const doc = useDocs((s) => s.docs[docId]);
   const setScroll = useDocs((s) => s.setScroll);
@@ -125,7 +128,8 @@ export function RichEditor({ docId }: { docId: string }) {
 
   // Local UI state
   const [slashOpen, setSlashOpen] = useState(false);
-  const [slashPos, setSlashPos] = useState<{ x: number; y: number } | null>(null);
+  /** The line with the "/". */
+  const [slashPos, setSlashPos] = useState<{ x: number; top: number; bottom: number } | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkHref, setLinkHref] = useState("");
@@ -217,7 +221,7 @@ export function RichEditor({ docId }: { docId: string }) {
       }
       if (text === "/") {
         const coords = editor.view.coordsAtPos(editor.state.selection.from);
-        setSlashPos({ x: coords.left, y: coords.bottom });
+        setSlashPos({ x: coords.left, top: coords.top, bottom: coords.bottom });
         setActiveIdx(0);
         setSlashOpen(true);
       } else {
@@ -382,7 +386,15 @@ export function RichEditor({ docId }: { docId: string }) {
 
   const slashStyle = useMemo<React.CSSProperties | undefined>(() => {
     if (!slashPos) return undefined;
-    return { left: slashPos.x, top: slashPos.y + 4 };
+    const { x, top, bottom } = slashPos;
+    const below = window.innerHeight - bottom;
+    // Above the line near the bottom of the window, where it would be cut off.
+    const above = below < SLASH_HEIGHT && top > below;
+    return {
+      left: x,
+      ...(above ? { bottom: window.innerHeight - top + 4 } : { top: bottom + 4 }),
+      maxHeight: Math.min(SLASH_HEIGHT, (above ? top : below) - 8),
+    };
   }, [slashPos]);
 
   return (
