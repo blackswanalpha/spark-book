@@ -19,12 +19,13 @@ const YES = isMac ? "⌘↵" : "Ctrl ↵";
 type Of<K extends Ask["kind"]> = Extract<Ask, { kind: K }>;
 interface Props<K extends Ask["kind"]> { ask: Of<K>; name: string; root: string; onReply: (r: Reply) => void }
 
-/** Ctrl+Enter is yes from anywhere, unless something is being written. */
+/** Ctrl+Enter is yes from anywhere, unless it sends what is written. */
 function useYes(yes: () => void) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Enter" || !(isMac ? e.metaKey : e.ctrlKey) || e.shiftKey || e.altKey) return;
-      if (e.target instanceof HTMLTextAreaElement && e.target.value.trim()) return;
+      // It sent a message, and the box is empty by now.
+      if (e.defaultPrevented) return;
       if (document.querySelector(".dialog[data-state='open']")) return;
       e.preventDefault();
       yes();

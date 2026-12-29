@@ -68,6 +68,7 @@ button.turn__fold { cursor: pointer; border-radius: var(--radius-sm); }
 .turn__fold svg, .step__fold, .changed__name > svg { transition: transform 120ms var(--ease-out); }
 [aria-expanded="true"] > :is(.step__fold), .turn__fold[aria-expanded="true"] svg, .changed__name[aria-expanded="true"] > svg { transform: rotate(90deg); }
 .turn__work { display: flex; flex-direction: column; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.doing::before { content: ""; width: 7px; height: 7px; margin: 0 4px 0 3px; border-radius: 50%; background: var(--accent); }
 .doing { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--text-muted); font-size: var(--size-sm); }
 .doing span:last-child { color: var(--text-faint); font-variant-numeric: tabular-nums; }
 
@@ -94,6 +95,7 @@ button.turn__fold { cursor: pointer; border-radius: var(--radius-sm); }
 .step__row:not(:disabled) { cursor: pointer; }
 .step__row:disabled { opacity: 1; }
 .step__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step.is-running .step__row { color: var(--text); }
 .step__title.is-code { font-family: var(--font-code); }
 .step__more { flex: none; color: var(--text-faint); }
 .step__failed { flex: none; color: var(--danger); }

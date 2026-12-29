@@ -65,7 +65,8 @@ export function Changed({ turn, root }: { turn: Turn; root: string }) {
   const sum = files.reduce((a, f) => ({ added: a.added + f.added, removed: a.removed + f.removed }), { added: 0, removed: 0 });
   return (
     <section className="changed" aria-label="Changed files">
-      <h3>{plural(files.length, "file")} changed <Count f={sum} /></h3>
+      {/* One file says as much in its own row. */}
+      {files.length > 1 && <h3>{plural(files.length, "file")} changed <Count f={sum} /></h3>}
       <ul>{files.map((f) => <FileRow key={f.path} file={f} root={root} />)}</ul>
     </section>
   );

@@ -6,7 +6,6 @@
    ============================================================ */
 import { memo, useState } from "react";
 import { Icon } from "@ui/Icon";
-import { Spinner } from "@ui/Loader";
 import type { Item, Step, StepKind, Turn } from "../../agents/thread";
 import { Changed, Count, Diff } from "./Diff";
 import { Prose } from "./Prose";
@@ -29,7 +28,6 @@ const StepRow = memo(function StepRow({ step, root, helped }: { step: Step; root
         <span className={`step__title ${step.step === "command" && !detail ? "is-code" : ""}`}>{inside(step.title, root)}</span>
         {helped > 0 && <span className="step__more">{plural(helped, "step")}</span>}
         {sum && <Count f={sum} />}
-        {step.status === "running" && <Spinner size={12} />}
         {step.status === "failed" && <span className="step__failed">Failed</span>}
         {step.status === "declined" && <span className="step__more">Declined</span>}
         {more && <Icon name="chevron-right" size={11} className="step__fold" />}
@@ -66,10 +64,12 @@ function Items({ items, all, root, onSignIn }: { items: Item[]; all: Item[]; roo
   );
 }
 
-/** How long it has been at it. Alone, so that a second draws one word. */
+/** How long it has been at it. Alone, so that a second draws one word.
+    No ring turns beside it, here or in the list: that has the engine draw
+    the window sixty times a second for as long as an agent works. */
 export function Doing({ since, label }: { since: number; label: string }) {
   const now = useNow(1000);
-  return <p className="doing"><Spinner size={12} />{label} <span>{span(now - since)}</span></p>;
+  return <p className="doing">{label} <span>{span(now - since)}</span></p>;
 }
 
 const HOW = { done: "Worked for", stopped: "Stopped after", failed: "Failed after" };

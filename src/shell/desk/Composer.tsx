@@ -126,7 +126,9 @@ export function Composer({ draft, onDraft, onSend, onStop, placeholder, working 
         onChange={(e) => setText(e.target.value)}
         onBlur={keep}
         onKeyDown={(e) => {
-          if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return;
+          if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+          // In an empty box it says yes to what the agent asks.
+          if ((e.ctrlKey || e.metaKey) && !text.trim()) return;
           e.preventDefault();
           send();
         }}

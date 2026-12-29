@@ -71,6 +71,7 @@
 .trow.is-new .trow__title { font-weight: 600; }
 .trow__stand { display: flex; align-items: center; gap: 4px; font-size: var(--size-xs); color: var(--text-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .trow__stand.is-waiting { color: var(--warning); font-weight: 500; }
+.trow__stand.is-working { color: var(--accent); font-weight: 500; }
 .trow__stand.is-failed { color: var(--danger); font-weight: 500; }
 .trow__stand.is-done { color: var(--success); font-weight: 500; }
 .trow__about { display: flex; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: var(--size-xs); color: var(--text-muted); }

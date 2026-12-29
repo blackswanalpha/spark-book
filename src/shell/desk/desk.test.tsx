@@ -147,12 +147,13 @@ describe("what an agent waits for", () => {
     expect(run.reply.mock.calls).toEqual([["t1", approve, { allow: true }]]);
   });
 
-  it("takes Ctrl+Enter as a yes, but not from a half-written message", () => {
+  it("takes Ctrl+Enter as a yes, but not when it sends a message", () => {
     show({ turns: working, asks: [approve] });
     fireEvent.change(box(), { target: { value: "wait" } });
     fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true });
+    expect(run.sendMessage).toHaveBeenCalledWith("t1", "wait");
+    expect(box().value).toBe("");
     expect(run.reply).not.toHaveBeenCalled();
-    fireEvent.change(box(), { target: { value: "" } });
     fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true });
     expect(run.reply).toHaveBeenCalledWith("t1", approve, { allow: true });
   });

@@ -12,7 +12,6 @@ import { inOrder, useThreads, type ThreadInfo } from "@store/threads";
 import { ContextMenuRoot, ContextMenuSurface, ContextMenuTrigger, type ContextMenuEntry } from "@ui/ContextMenu";
 import { DropdownContent, DropdownRoot, DropdownTrigger } from "@ui/Dropdown";
 import { Icon } from "@ui/Icon";
-import { Spinner } from "@ui/Loader";
 import { ADAPTERS } from "../../agents";
 import { avatarIndex, initials } from "../projects/model";
 import { isMac } from "../shortcuts";
@@ -27,7 +26,7 @@ const MANY = 8;
 
 function Standing({ t, now }: { t: ThreadInfo; now: number }) {
   if (t.stand === "waiting") return <span className="trow__stand is-waiting"><Icon name="shield-check" size={13} />Needs you</span>;
-  if (t.stand === "working") return <span className="trow__stand" title="Working"><Spinner size={12} /><span className="visually-hidden">Working</span></span>;
+  if (t.stand === "working") return <span className="trow__stand is-working">Working</span>;
   if (!t.seen && t.stand === "failed") return <span className="trow__stand is-failed"><Icon name="warning-circle" size={13} />Failed</span>;
   if (!t.seen) return <span className="trow__stand is-done"><Icon name="check" size={13} />Done</span>;
   return <span className="trow__stand">{age(t.updated, now)}</span>;
