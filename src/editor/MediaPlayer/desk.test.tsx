@@ -149,6 +149,21 @@ describe("notes", () => {
     expect(disk.files.get(NOTES)).toBe(before.replace("[ ] 00:02", "[x] 00:02"));
   });
 
+  it("keeps the focus on a box that was ticked, so Space unticks it and does not play", async () => {
+    disk.files.set(NOTES, "- [ ] 00:02.000 One\n- [ ] 00:08.000 Two\n");
+    await start();
+    const box = screen.getByRole("checkbox", { name: "Done: Two" });
+    box.focus();
+    await act(async () => { fireEvent.click(box); });
+    expect(disk.files.get(NOTES)).toContain("[x] 00:08.000");
+    expect(document.activeElement).toBe(screen.getByRole("checkbox", { name: "Done: Two" }));
+    // A line more above it leaves it alone as well.
+    at(1);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Add note/ })); });
+    await typeIn(/Note at/, "Zero");
+    expect(screen.getByRole("checkbox", { name: "Done: Two" })).toBe(box);
+  });
+
   it("goes to the next and the previous note", async () => {
     disk.files.set(NOTES, "- [ ] 00:02.000 One\n- [ ] 00:08.000 Two\n");
     await start();
@@ -233,12 +248,17 @@ describe("the range", () => {
   it("takes a typed time, and says no to nonsense", async () => {
     await start();
     await typeIn("In, as a timecode", "7,5");
+    // The keys are the player's again.
+    expect(document.activeElement).toBe(root());
     expect(screen.getByRole<HTMLInputElement>("textbox", { name: "In, as a timecode" }).value).toBe("00:07.500");
     const out = await typeIn("Out, as a timecode", "soon");
     expect(out.getAttribute("aria-invalid")).toBe("true");
     act(() => out.blur());
     expect((out as HTMLInputElement).value).toBe("");
     await typeIn("Out, as a timecode", "9:00");
+    expect((out as HTMLInputElement).value).toBe("01:00.000");
+    // The same once more, where nothing is left to change.
+    await typeIn("Out, as a timecode", "9:30");
     expect((out as HTMLInputElement).value).toBe("01:00.000");
   });
 
@@ -271,6 +291,15 @@ describe("shuttle", () => {
     expect(media().playbackRate).toBe(4);
     await press("k");
     expect([fake(media()).paused, media().playbackRate]).toEqual([true, 1.25]);
+  });
+
+  it("offers Pause while J goes backwards, which is what the button does then", async () => {
+    await start();
+    at(20);
+    await press("j");
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+    expect(play).not.toHaveBeenCalled();
   });
 });
 

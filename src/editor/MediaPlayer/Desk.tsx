@@ -164,8 +164,9 @@ function TimeField({ label, shortcut, value, max, placeholder, onNow, onValue }:
     if (!text.trim()) { onValue(null); return true; }
     const t = parseTimecode(text);
     if (t == null) return false;
-    onValue(Number.isFinite(max) ? Math.min(t, max) : t);
-    setText(formatTimecode(t));
+    const within = Number.isFinite(max) ? Math.min(t, max) : t;
+    onValue(within);
+    setText(formatTimecode(within));
     return true;
   };
   return (
@@ -174,10 +175,16 @@ function TimeField({ label, shortcut, value, max, placeholder, onNow, onValue }:
       <input value={text} placeholder={placeholder} aria-label={`${label}, as a timecode`} aria-invalid={bad || undefined}
         spellCheck={false} autoComplete="off" inputMode="decimal"
         onChange={(e) => { setText(e.currentTarget.value); setBad(false); }}
+        onMouseDown={(e) => {
+          // Left to itself, the click would put the caret in what focus selected.
+          if (document.activeElement === e.currentTarget) return;
+          e.preventDefault();
+          e.currentTarget.focus();
+        }}
         onFocus={(e) => e.currentTarget.select()}
         onBlur={() => { if (!commit()) { setText(written); setBad(false); } }}
         onKeyDown={(e) => {
-          if (e.key === "Enter") { e.preventDefault(); if (commit()) e.currentTarget.blur(); else setBad(true); }
+          if (e.key === "Enter") { e.preventDefault(); if (commit()) e.currentTarget.closest<HTMLElement>(".mp")?.focus({ preventScroll: true }); else setBad(true); }
           if (e.key === "Escape") { e.stopPropagation(); setText(written); setBad(false); }
         }} />
     </span>
@@ -205,7 +212,9 @@ function Notes({ desk, current }: DeskProps) {
   const rows = notes.map((n, i) => (
     typing?.note && typing.note.line === n.line
       ? <NoteInput key="typing" desk={desk} time={n.time} initial={n.text} />
-      : <NoteRow key={`${n.line}:${n.source}`} desk={desk} note={n} current={i === current} />
+      // A note keeps its row, and the row its focus, while its text, its box
+      // and the lines above it change.
+      : <NoteRow key={`${n.time}:${i - notes.findIndex((o) => o.time === n.time)}`} desk={desk} note={n} current={i === current} />
   ));
   if (draft) rows.splice(at, 0, <NoteInput key="typing" desk={desk} time={draft.time} initial="" />);
 

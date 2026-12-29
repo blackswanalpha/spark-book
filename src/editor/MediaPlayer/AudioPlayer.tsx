@@ -155,6 +155,8 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
     size != null ? formatBytes(size) : null,
     analysis.state === "done" ? (analysis.channels === 1 ? "mono" : analysis.channels === 2 ? "stereo" : `${analysis.channels} ch`) : null,
   ].filter(Boolean).join(" · ");
+  // Going backwards it is paused as far as the element knows.
+  const moving = t.shuttle < 0 || !(snap.paused || snap.ended);
   const timeLabel = remaining && durationKnown
     ? formatRemaining(snap.time, snap.duration)
     : formatTime(snap.time, snap.duration);
@@ -212,8 +214,8 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
             <Icon name="clock-counter-clockwise" size={20} />
           </button>
           <button type="button" className="mp-btn mp-btn--hero" onClick={t.toggle}
-            aria-label={snap.paused ? "Play" : "Pause"} title={snap.paused ? "Play (Space)" : "Pause (Space)"}>
-            <Icon name={snap.paused || snap.ended ? "play" : "pause"} size={26} weight="fill" />
+            aria-label={moving ? "Pause" : "Play"} title={moving ? "Pause (Space)" : "Play (Space)"}>
+            <Icon name={moving ? "pause" : "play"} size={26} weight="fill" />
           </button>
           <button type="button" className="mp-btn" onClick={() => t.seekBy(10)} aria-label="Forward 10 seconds" title="Forward 10 s">
             <Icon name="clock-clockwise" size={20} />

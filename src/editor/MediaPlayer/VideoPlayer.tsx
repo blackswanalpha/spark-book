@@ -193,6 +193,8 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
     ? formatRemaining(snap.time, snap.duration)
     : formatTime(snap.time, snap.duration);
   const started = snap.time > 0 || !snap.paused;
+  // Going backwards it is paused as far as the element knows.
+  const moving = t.shuttle < 0 || !(snap.paused || snap.ended);
 
   const cls = [
     "mp", "mp--video",
@@ -311,8 +313,8 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
         />
         <div className="mp__bar">
           <button type="button" className="mp-btn mp-btn--play" onClick={t.toggle}
-            aria-label={snap.paused ? "Play" : "Pause"} title={snap.paused ? "Play (Space)" : "Pause (Space)"}>
-            <Icon name={snap.paused || snap.ended ? "play" : "pause"} size={20} weight="fill" />
+            aria-label={moving ? "Pause" : "Play"} title={moving ? "Pause (Space)" : "Play (Space)"}>
+            <Icon name={moving ? "pause" : "play"} size={20} weight="fill" />
           </button>
           <button type="button" className="mp-btn mp-btn--skip" onClick={() => t.seekBy(-10)} aria-label="Back 10 seconds" title="Back 10 s">
             <Icon name="clock-counter-clockwise" size={18} />
