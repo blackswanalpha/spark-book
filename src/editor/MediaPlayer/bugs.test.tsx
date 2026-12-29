@@ -248,18 +248,20 @@ describe("a streamed file", () => {
     try {
       await mount(open("streamed.mp4"));
       ready(60);
+      // All that WebKitGTK ever says of a streamed film, playing or stuck.
+      fake(media()).readyState = 2;
       act(() => { root().focus(); key(" "); });
       play.mockClear();
       act(() => { media().currentTime = 1; media().dispatchEvent(new Event("seeked")); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
       expect(play).toHaveBeenCalledTimes(1);
       expect(fake(media()).paused).toBe(false);
 
-      // Not while it plays, waits for data or is paused.
+      // Not while it plays, has no picture yet or is paused.
       play.mockClear();
       act(() => { media().dispatchEvent(new Event("seeked")); });
       for (let i = 0; i < 40; i++) { fake(media()).currentTime += 0.1; await act(async () => { await vi.advanceTimersByTimeAsync(100); }); }
-      fake(media()).readyState = 2;
+      fake(media()).readyState = 1;
       act(() => { media().dispatchEvent(new Event("seeked")); });
       await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
       fake(media()).readyState = 4;
