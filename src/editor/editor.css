@@ -183,3 +183,14 @@
 .rich-bubble__btn:hover { background: var(--surface-3); color: var(--text); }
 .rich-bubble__btn.is-active { background: var(--accent-soft); color: var(--accent); }
 .rich-bubble__sep { width: 1px; height: 16px; background: var(--border); margin: 0 2px; }
+
+/* The other places of the word that is selected. The stock green hides the
+   code on it in the dark themes. */
+.cm-editor .cm-line .cm-selectionMatch { background: color-mix(in srgb, var(--text) 16%, transparent); }
+.cm-editor .cm-line .cm-searchMatch .cm-selectionMatch { background: none; }
+
+/* Each paragraph has the direction of its own first letter. As part of a
+   page that runs left to right, an Arabic sentence with an English word in
+   it had its two halves the wrong way round. Not in a list, where WebKitGTK
+   then leaves out the bullet. */
+:is(.md-rendered, .rich-editor .ProseMirror) :is(p:not(li p), h1, h2, h3, h4, h5, h6, td, th) { unicode-bidi: plaintext; }
