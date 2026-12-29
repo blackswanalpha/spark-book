@@ -16,6 +16,7 @@ import { Popover, PopoverAnchor, PopoverContent } from "@ui/Popover";
 import { motion } from "@motion/index";
 import "../editor.css";
 import "@editor/shared/text/tasks.css";
+import { selectPage, selectsPage } from "@editor/CodeEditor/selectPage";
 import "./RichEditor.css";
 import { restoreElementScroll, trackElementScroll } from "@editor/CodeEditor/viewState";
 import { useFileDrop } from "@editor/shared/text/fileDrop";
@@ -270,6 +271,8 @@ export function RichEditor({ docId }: { docId: string }) {
     window.addEventListener("spark:rich:format:italic", onItalic);
     window.addEventListener("spark:rich:format:inlineCode", onCode);
     window.addEventListener("spark:rich:format:link", onLink);
+    // The commands would change the page on the screen and not the file.
+    if (!writable) return;
     return () => {
       window.removeEventListener("spark:rich:format:bold", onBold);
       window.removeEventListener("spark:rich:format:italic", onItalic);
@@ -277,10 +280,10 @@ export function RichEditor({ docId }: { docId: string }) {
       window.removeEventListener("spark:rich:format:link", onLink);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor]);
+  }, [editor, writable]);
 
   /* ----------------------------------------------------------------
-     Block formats + Select All. Promote/demote step the heading level
+     Block formats, then Select All. Promote/demote step the heading level
      the same way the markdown surface does: promote lowers the level
      number (H1 falls back to a paragraph), demote raises it up to H6.
      ---------------------------------------------------------------- */
@@ -293,17 +296,16 @@ export function RichEditor({ docId }: { docId: string }) {
       else editor.chain().focus().setHeading({ level: next as 1 | 2 | 3 | 4 | 5 | 6 }).run();
     };
     const onPromote = () => shiftHeading(-1);
+    if (!writable) return;
     const onDemote = () => shiftHeading(1);
     const onBullet = () => editor.chain().focus().toggleBulletList().run();
     const onNumber = () => editor.chain().focus().toggleOrderedList().run();
     const onQuote = () => editor.chain().focus().toggleBlockquote().run();
-    const onSelectAll = () => editor.chain().focus().selectAll().run();
     window.addEventListener("spark:rich:format:headingPromote", onPromote);
     window.addEventListener("spark:rich:format:headingDemote", onDemote);
     window.addEventListener("spark:rich:format:listBullet", onBullet);
     window.addEventListener("spark:rich:format:listNumber", onNumber);
     window.addEventListener("spark:rich:format:quote", onQuote);
-    window.addEventListener("spark:selection:selectAll", onSelectAll);
     return () => {
       window.removeEventListener("spark:rich:format:headingPromote", onPromote);
       window.removeEventListener("spark:rich:format:headingDemote", onDemote);
@@ -318,7 +320,19 @@ export function RichEditor({ docId }: { docId: string }) {
      Word-wrap toggle (view.toggleWordWrap command)
      ---------------------------------------------------------------- */
   useEffect(() => {
+    };
+  }, [editor, writable]);
+  useEffect(() => {
+    const onSelectAll = () => {
+      if (writable) editor.chain().focus().selectAll().run();
+      else selectPage(editor.view.dom);
+    };
+    window.addEventListener("spark:selection:selectAll", onSelectAll);
+    // The editor hears no key while it is read-only.
+    const stop = writable ? undefined : selectsPage(containerRef.current!, editor.view.dom);
+    return () => {
     const onToggle = () => setWrapped((w) => !w);
+      stop?.();
     window.addEventListener("spark:view:toggleWordWrap", onToggle);
     return () => window.removeEventListener("spark:view:toggleWordWrap", onToggle);
   }, []);
@@ -330,7 +344,7 @@ export function RichEditor({ docId }: { docId: string }) {
     const prev = (editor.getAttributes("link").href as string | undefined) ?? "";
     setLinkHref(prev);
     setLinkOpen(true);
-  }, [editor]);
+  }, [editor, writable]);
 
   const applyLink = useCallback((typed: string) => {
     const href = typed.trim();

@@ -8,6 +8,8 @@
    source.
    ============================================================ */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { play } from "@editor/CodeEditor/play";
+import { selectsPage } from "@editor/CodeEditor/selectPage";
 import { trackElementScroll } from "@editor/CodeEditor/viewState";
 import { keep, recall } from "@editor/shared/kept";
 import { linkTarget, resolveFrom } from "@editor/shared/text/links";
@@ -99,6 +101,8 @@ export function Preview({ docId, raw, docPath, onTick, onUndo }: Props) {
       if (pane.isConnected) keep(docId, "previewAt", placeIn(pane, page));
     });
   }, [docId]);
+
+  useEffect(() => selectsPage(ref.current!, ref.current!), []);
 
   const colours = useRef<Colours | null>(null);
   useLayoutEffect(() => () => {
