@@ -1,3 +1,4 @@
+mod agent;
 mod backdrop;
 mod checkpoint;
 #[cfg(target_os = "linux")]
@@ -802,6 +803,13 @@ pub fn run() {
         project_new::project_clone,
         project_new::project_clone_cancel,
         project_new::project_git_branches,
+        agent::agent_find,
+        agent::agent_open,
+        agent::agent_start,
+        agent::agent_send,
+        agent::agent_close,
+        agent::agent_stop,
+        agent::agent_forget,
         update_env::update_environment,
         update_env::restart_app,
         watch::watch_path,
@@ -848,6 +856,7 @@ pub fn run() {
         .manage(pty::PtyManager::default())
         .manage(watch::WatchManager::default())
         .manage(project_new::CloneManager::default())
+        .manage(agent::AgentManager::default())
         .invoke_handler(move |invoke| match save::command(invoke) {
             Some(invoke) => commands(invoke),
             None => true,
@@ -902,6 +911,9 @@ pub fn run() {
                     }
                     if let Some(manager) = app.try_state::<pty::PtyManager>() {
                         pty::shutdown_all(&manager);
+                    }
+                    if let Some(manager) = app.try_state::<agent::AgentManager>() {
+                        agent::shutdown_all(&manager);
                     }
                     if let Some(manager) = app.try_state::<watch::WatchManager>() {
                         watch::shutdown_all(&manager);
