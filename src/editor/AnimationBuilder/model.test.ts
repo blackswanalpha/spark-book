@@ -105,6 +105,12 @@ describe("mixColor", () => {
     expect(mixColor("#000", "#fff", 1)).toBe("#ffffff");
     expect(mixColor("#00000000", "#00000000", 0.5)).toBe("#00000000");
   });
+
+  it("leaves a colour that is not hex to the webview", () => {
+    expect(mixColor("red", "#0000ff", 0.25)).toBe("color-mix(in srgb, #0000ff 25%, red)");
+    // An easing can overshoot, and a share cannot.
+    expect(mixColor("red", "blue", 1.1)).toBe("color-mix(in srgb, blue 100%, red)");
+  });
 });
 
 describe("keyframe editing", () => {
@@ -117,6 +123,13 @@ describe("keyframe editing", () => {
     expect(l.tracks.x?.[0].value).toBe(43);
     l = removeKeyframe(l, "x", 100);
     expect(l.tracks.x).toBeUndefined();
+  });
+
+  it("takes the place of a key it is dropped on", () => {
+    const three = [0, 100, 200].reduce((l, t) => setKeyframe(l, "x", t, t + 1), layer());
+    expect(moveKeyframe(three, "x", 0, 100).tracks.x?.map((k) => [k.t, k.value])).toEqual([[100, 1], [200, 201]]);
+    // With no key to move there, none is taken away.
+    expect(moveKeyframe(three, "x", 50, 100).tracks.x).toHaveLength(3);
   });
 
   it("keeps the track sorted when a key moves past a neighbour", () => {

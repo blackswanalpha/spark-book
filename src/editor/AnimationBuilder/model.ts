@@ -108,8 +108,10 @@ function nextId(): string {
 }
 
 export function createLayer(kind: LayerKind, scene: AnimScene): AnimLayer {
-  const w = kind === "text" ? 320 : 220;
-  const h = kind === "text" ? 64 : 140;
+  // The sizes suit a stage of 960 by 540. On a small one they would cover it.
+  const fit = Math.min(1, scene.width / 960, scene.height / 540);
+  const w = Math.max(4, Math.round((kind === "text" ? 320 : 220) * fit));
+  const h = Math.max(4, Math.round((kind === "text" ? 64 : 140) * fit));
   return {
     id: nextId(),
     name: `${kind[0].toUpperCase()}${kind.slice(1)} ${scene.layers.length + 1}`,
@@ -126,7 +128,11 @@ export function createLayer(kind: LayerKind, scene: AnimScene): AnimLayer {
       opacity: 1,
       fill: kind === "text" ? "#171b21" : "#1f5ed0",
     },
-    style: { ...DEFAULT_STYLE },
+    style: {
+      ...DEFAULT_STYLE,
+      radius: Math.round(DEFAULT_STYLE.radius * fit),
+      fontSize: Math.max(4, Math.round(DEFAULT_STYLE.fontSize * fit)),
+    },
     tracks: {},
     unreadable: [],
   };
@@ -217,7 +223,13 @@ function rgbaToHex(c: [number, number, number, number]): string {
   return c[3] >= 255 ? `#${h(c[0])}${h(c[1])}${h(c[2])}` : `#${h(c[0])}${h(c[1])}${h(c[2])}${h(c[3])}`;
 }
 
+const HEX = /^\s*#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\s*$/i;
+
 export function mixColor(a: string, b: string, k: number): string {
+  // "red" and "rgb(…)" are for the webview to read.
+  if (!HEX.test(a) || !HEX.test(b)) {
+    return `color-mix(in srgb, ${b} ${Math.max(0, Math.min(1, k)) * 100}%, ${a})`;
+  }
   const ca = hexToRgba(a);
   const cb = hexToRgba(b);
   return rgbaToHex([
@@ -324,9 +336,13 @@ export function moveKeyframe(
 ): AnimLayer {
   const track = layer.tracks[prop];
   if (!track) return layer;
-  const next = sortedTrack(
-    track.map((k) => (Math.abs(k.t - from) < 1 ? { ...k, t: Math.max(0, to) } : k)),
-  );
+  const t = Math.max(0, to);
+  const moves = (k: Keyframe) => Math.abs(k.t - from) < 1;
+  if (!track.some(moves)) return layer;
+  // Two keys at one time cannot be told apart, so the one that lands stays.
+  const next = sortedTrack(track.flatMap((k) => (
+    moves(k) ? [{ ...k, t }] : Math.abs(k.t - t) < 1 ? [] : [k]
+  )));
   return { ...layer, tracks: { ...layer.tracks, [prop]: next } };
 }
 
@@ -703,7 +719,7 @@ var playBtn = document.getElementById("play");
 var scrub = document.getElementById("scrub");
 var timeEl = document.getElementById("time");
 var loopEl = document.getElementById("loop");
-playBtn.onclick = function () { playing = !playing; playBtn.textContent = playing ? "Pause" : "Play"; last = performance.now(); };
+playBtn.onclick = function () { playing = !playing; if (playing && t >= SCENE.duration) t = 0; playBtn.textContent = playing ? "Pause" : "Play"; last = performance.now(); };
 scrub.oninput = function () { t = +scrub.value; playing = false; playBtn.textContent = "Play"; render(t); timeEl.textContent = (t/1000).toFixed(2) + "s"; };
 function frame(now) {
   var dt = now - last; last = now;
@@ -759,6 +775,8 @@ function hexToRgba(hex) {
   return [0, 0, 0, 255];
 }
 function mixColor(a, b, k) {
+  var hex = /^\\s*#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\\s*$/i;
+  if (!hex.test(a) || !hex.test(b)) return "color-mix(in srgb, " + b + " " + Math.max(0, Math.min(1, k)) * 100 + "%, " + a + ")";
   var ca = hexToRgba(a), cb = hexToRgba(b);
   function h(n) { return Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0"); }
   var out = [0,1,2,3].map(function (i) { return ca[i] + (cb[i] - ca[i]) * k; });
