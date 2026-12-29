@@ -8,6 +8,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+---
+
+## [0.14.0] — 2026-12-29
+
+Desktop mode for agents, faster clicks, and a Maximize button that works.
+
 ### Added
 
 - **Desktop mode, next to Terminal mode.** Talk to Claude Code or Codex in threads instead of a terminal, with one list over all your projects that says which thread works and which one needs you. Edits, commands, plans and questions are answered in the thread, and each answer lists the files it changed with their diffs. A thread comes back after a restart and goes on with your next message, or moves to a terminal with **Open in terminal**. Switch with the control at the top of the sidebar, `Ctrl+Shift+D` or Settings. Your choice is kept, and open shells run on. `Ctrl+Shift+A` goes to the next thread that needs you. Gemini CLI and OpenCode open in a terminal.
@@ -567,7 +573,8 @@ Initial public scaffolding. Usable in Vite (browser mock FS) and via Tauri when 
 - Session restore (`app_data_dir/recents.json`, window geometry) — host commands exist, renderer boot wiring is best-effort.
 - Single window, single user, local files only — no sync, no LSP/DAP, no collaboration (by design — see `explanation.md:7`).
 
-[Unreleased]: https://github.com/blackswanalpha/spark-book/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/blackswanalpha/spark-book/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.14.0
 [0.13.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.13.0
 [0.12.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.12.0
 [0.11.2]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.11.2
