@@ -9,6 +9,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { linkTarget, resolveFrom } from "@editor/shared/text/links";
 import { forgetPictures, isPicture, showPicture } from "@editor/shared/text/pictures";
+import { Colours } from "./fences";
 import { renderBlocks } from "./renderMd";
 import "./Preview.css";
 
@@ -33,6 +34,12 @@ export function Preview({ raw, docPath }: { raw: string; docPath: string | null 
   useState(forgetPictures);
   const shown = useRef<{ blocks: string[]; docPath: string | null }>({ blocks: [], docPath });
 
+  const colours = useRef<Colours | null>(null);
+  useLayoutEffect(() => () => {
+    colours.current?.stop();
+    colours.current = null;
+  }, []);
+
   useLayoutEffect(() => {
     const update = () => {
       const page = ref.current!;
@@ -51,8 +58,10 @@ export function Preview({ raw, docPath }: { raw: string; docPath: string | null 
       const fresh = document.createElement("template");
       fresh.innerHTML = now.slice(head, now.length - tail).join("");
       showPictures(fresh.content, docPath);
+      const code = [...fresh.content.querySelectorAll<HTMLElement>("pre[data-lang]")];
       for (let gone = was.length - head - tail; gone > 0; gone--) page.childNodes[head].remove();
       page.insertBefore(fresh.content, page.childNodes[head] ?? null);
+      (colours.current ??= new Colours()).add(code);
       page.classList.toggle("md-rendered--long", now.length > 500);
     };
     if (raw.length <= AT_ONCE) return update();

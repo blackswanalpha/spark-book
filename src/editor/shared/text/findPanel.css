@@ -1,0 +1,62 @@
+/* ============================================================
+   sparkBook · src/editor/shared/text/findPanel.css
+   ============================================================ */
+/* The strip kept for a scrollbar is the inner scroller's to keep. Kept
+   here as well, the panel stops short of the edge. */
+.editor:has(> .cm-editor) { scrollbar-gutter: auto; }
+.cm-editor .cm-panels { background: none; color: inherit; border: 0; }
+
+.find {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--surface-2);
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--size-sm);
+  white-space: normal;
+}
+.find__row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.find__row:first-child { padding-right: 26px; }
+.find__buttons { display: flex; gap: 4px; }
+.find__sign { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 16; stroke-linecap: round; stroke-linejoin: round; }
+.find__field {
+  flex: 1 1 90px;
+  max-width: 260px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+.find__field:focus, .find__field:focus-visible { border-color: var(--accent); box-shadow: none; }
+.find__field::placeholder { color: var(--text-faint); }
+.find__options { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.find__options > label { display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted); cursor: pointer; }
+.find__options input { margin: 0; accent-color: var(--accent); }
+.find__close {
+  position: absolute;
+  top: 7px; right: 6px;
+  width: 22px; height: 22px;
+  display: grid; place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.find__close:hover { background: var(--surface-3); color: var(--text); }
+
+/* The matches, and the one that is selected: while the panel has the
+   focus, the selection itself does not show. */
+.cm-editor .cm-searchMatch, .rich-editor .cm-searchMatch { background: rgb(255 180 0 / 0.3); border-radius: 2px; }
+.cm-editor .cm-searchMatch-selected, .rich-editor .cm-searchMatch-selected { background: rgb(255 180 0 / 0.5); outline: 1px solid var(--warning); }
+/* So a match that is scrolled to does not stop at the very edge. */
+.rich-editor .cm-searchMatch { scroll-margin-block: 64px; }

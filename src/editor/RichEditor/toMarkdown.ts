@@ -216,7 +216,7 @@ const written = new WeakMap<PMNode, { place: string; text: string }>();
 
 function writeBlock(block: PMNode, doc: PMNode, index: number): string {
   // What besides the block itself decides how it is written.
-  const place = `${index > 0}, ${runBefore(block, doc, index) % 2}`;
+  const place = `${index > 0}, ${/List$/.test(block.type.name) && runBefore(block, doc, index) % 2}`;
   const known = written.get(block);
   if (known?.place === place) return known.text;
   const state = new Writer(serializer.nodes, serializer.marks, {});

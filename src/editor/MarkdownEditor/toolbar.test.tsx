@@ -6,12 +6,12 @@ import { MarkdownEditor } from "./index";
 beforeEach(resetDocs);
 
 it.each([
-  ["Heading 1", "one\ntwo words", "one\n# two words"],
-  ["Heading 2", "one\n# two words", "one\n## two words"],
-  ["Heading 2", "one\n## two words", "one\ntwo words"],
-  ["Bulleted list", "one\ntwo words", "one\n- two words"],
-  ["Numbered list", "one\ntwo words", "one\n1. two words"],
-  ["Blockquote", "one\ntwo words", "one\n> two words"],
+  [/^Heading 1/, "one\ntwo words", "one\n# two words"],
+  [/^Heading 2/, "one\n# two words", "one\n## two words"],
+  [/^Heading 2/, "one\n## two words", "one\ntwo words"],
+  [/^Bulleted list/, "one\ntwo words", "one\n- two words"],
+  [/^Numbered list/, "one\ntwo words", "one\n1. two words"],
+  [/^Quote/, "one\ntwo words", "one\n> two words"],
 ])("%s marks the line the caret is in", (title, before, after) => {
   const id = openDoc({ name: "a.md", raw: before });
   mount(<MarkdownEditor docId={id} />);

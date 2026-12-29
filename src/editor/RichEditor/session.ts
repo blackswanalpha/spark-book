@@ -4,11 +4,12 @@
    One rich editor per open document. Only the active tab's surface is
    mounted, and ProseMirror's undo history cannot be moved to a new
    editor (each one builds its own schema), so the editor itself is
-   kept until the document closes or its text changes elsewhere.
+   kept until the document closes.
    ============================================================ */
 import { Editor, Extension } from "@tiptap/core";
+import { closeHistory } from "@tiptap/pm/history";
 import type { Node as PMNode } from "@tiptap/pm/model";
-import { Selection } from "@tiptap/pm/state";
+import { EditorState, Selection } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 import Code from "@tiptap/extension-code";
 import Link from "@tiptap/extension-link";
@@ -16,20 +17,26 @@ import { useDocs } from "@store/documents";
 import { bomOf, lineBreakOf } from "@editor/shared/text/lineEndings";
 import { pictureIn } from "@editor/shared/text/pictures";
 import { toast } from "@editor/shared/text/toast";
+import { Find } from "./find";
 import { loadHtml } from "./html";
 import { loadMarkdown, richFormat, type RichContent, type RichFormat } from "./markdown";
 import { toMarkdown } from "./toMarkdown";
 
-/* Ctrl+[ / Ctrl+] promote and demote headings, as the Format menu lists.
-   Routed through the menu's own event so there is one implementation. */
-const HeadingKeys = Extension.create({
-  name: "sparkHeadingKeys",
+/* Keys the Format menu lists and the stock extensions do not bind. Routed
+   through the menu's own event so there is one implementation. */
+const FormatKeys = Extension.create({
+  name: "sparkFormatKeys",
   addKeyboardShortcuts() {
     const send = (kind: string) => () => {
       window.dispatchEvent(new CustomEvent(`spark:rich:format:${kind}`));
       return true;
     };
-    return { "Mod-[": send("headingPromote"), "Mod-]": send("headingDemote") };
+    return {
+      "Mod-[": send("headingPromote"),
+      "Mod-]": send("headingDemote"),
+      "Mod-k": send("link"),
+      "Mod-Shift-.": send("quote"),
+    };
   },
 });
 
@@ -46,7 +53,7 @@ const Details = Extension.create({
 });
 
 /* Module-level, so the markdown parser built from them is built once.
-   HeadingKeys adds no schema, so the markdown schema is unaffected. */
+   FormatKeys and Find add no schema, so the markdown schema is unaffected. */
 export const EXTENSIONS = [
   StarterKit.configure({ code: false, codeBlock: { HTMLAttributes: { class: "rich-code" } } }),
   // The stock mark refuses all others, which strips the link and the bold
@@ -57,7 +64,8 @@ export const EXTENSIONS = [
   // link in the file. Clicks go through followLink, which needs neither.
   Link.configure({ openOnClick: false, HTMLAttributes: { target: null, rel: null, class: null } }),
   Details,
-  HeadingKeys,
+  FormatKeys,
+  Find,
 ];
 
 interface RichLoad extends RichContent {
@@ -115,7 +123,8 @@ export class RichSession {
       extensions: EXTENSIONS,
       content: this.load.content,
       editable: this.writable,
-      editorProps: { handleDOMEvents: { paste: refusesPicture, drop: refusesPicture } },
+      // A read-only page takes the focus too, or no key reaches it.
+      editorProps: { attributes: { tabindex: "0" }, handleDOMEvents: { paste: refusesPicture, drop: refusesPicture } },
       onUpdate: () => this.write(),
     });
     this.file = this.loaded(raw);
@@ -129,8 +138,9 @@ export class RichSession {
     return this.load.format !== null && this.load.readOnlyReason === null;
   }
 
-  shows(name: string | null, raw: string): boolean {
-    return raw === this.raw && richFormat(name, raw) === this.load.format;
+  /** Whether it can go on with a document that now says `raw`. */
+  holds(name: string | null, raw: string): boolean {
+    return richFormat(name, raw) === this.load.format;
   }
 
   private write(): void {
@@ -156,6 +166,7 @@ export class RichSession {
       Revert File. Otherwise the next keystroke writes the old text back. */
   adopt(name: string | null, raw: string): void {
     if (raw === this.raw) return;
+    const whole = this.writable;
     this.raw = raw;
     this.eol = lineBreakOf(raw) ?? this.eol;
     this.load = loadFor(name, raw);
@@ -166,10 +177,16 @@ export class RichSession {
       .setMeta("preventAutolink", true)
       .setContent(this.load.content, false)
       .command(({ tr }) => {
-        tr.setSelection(Selection.near(tr.doc.resolve(Math.min(caret, tr.doc.content.size))));
+        closeHistory(tr).setSelection(Selection.near(tr.doc.resolve(Math.min(caret, tr.doc.content.size))));
         return true;
       })
       .run();
+    // What was shown until now had lost part of its file. An undo would
+    // bring it back, and write it.
+    if (!whole) {
+      const { doc, selection, plugins } = this.editor.state;
+      this.editor.view.updateState(EditorState.create({ doc, selection, plugins }));
+    }
     this.file = this.loaded(raw);
   }
 }
@@ -192,7 +209,11 @@ export function richSession(docId: string): RichSession {
   const name = doc?.path ?? doc?.name ?? null;
   const raw = doc?.raw ?? "";
   const kept = sessions.get(docId);
-  if (kept?.shows(name, raw)) return kept;
+  if (kept?.holds(name, raw)) {
+    // Text that changed while it was away is one more step to undo.
+    kept.adopt(name, raw);
+    return kept;
+  }
   drop(docId);
   const session = new RichSession(docId, name, raw);
   sessions.set(docId, session);

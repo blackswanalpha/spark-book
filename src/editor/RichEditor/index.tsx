@@ -19,8 +19,12 @@ import "./RichEditor.css";
 import { restoreElementScroll, trackElementScroll } from "@editor/CodeEditor/viewState";
 import { useFileDrop } from "@editor/shared/text/fileDrop";
 import { followLink } from "@editor/shared/text/followLink";
+import { LINK_TITLE, withKey } from "@editor/shared/text/keys";
 import { onHistoryCommand } from "@editor/shared/text/historyCommand";
 import { isPicture } from "@editor/shared/text/pictures";
+import { findKey, type FindField } from "@editor/shared/text/findPanel";
+import { FindBar } from "./FindBar";
+import { findStep } from "./find";
 import { holdSession, refusePicture, richSession } from "./session";
 
 /* ----------------------------------------------------------------
@@ -60,7 +64,7 @@ const SLASH_ITEMS: SlashItem[] = [
   {
     id: "text",
     label: "Text",
-    icon: "file",
+    icon: "text",
     apply: (e) => e?.chain().focus().setParagraph().run(),
   },
   {
@@ -86,8 +90,8 @@ const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: "code",
-    label: "Code",
-    icon: "code",
+    label: "Code block",
+    icon: "code-block",
     apply: (e) => e?.chain().focus().toggleCodeBlock().run(),
     isActive: (e) => !!e?.isActive("codeBlock"),
   },
@@ -125,6 +129,7 @@ export function RichEditor({ docId }: { docId: string }) {
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkHref, setLinkHref] = useState("");
   const [wrapped, setWrapped] = useState(false);
+  const [finding, setFinding] = useState<{ field: FindField } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   useFileDrop(containerRef, (path) => {
     if (!session.writable || !isPicture(path)) return false;
@@ -132,7 +137,8 @@ export function RichEditor({ docId }: { docId: string }) {
     return true;
   });
   const selectionRef = useRef({
-    getBoundingClientRect: () => posToDOMRect(editor.view, editor.state.selection.from, editor.state.selection.to),
+    // The field is placed once more while it closes with the document.
+    getBoundingClientRect: () => editor.isDestroyed ? new DOMRect() : posToDOMRect(editor.view, editor.state.selection.from, editor.state.selection.to),
   });
 
   /* Persisted scroll offset, read through a ref so the effect below is
@@ -334,6 +340,38 @@ export function RichEditor({ docId }: { docId: string }) {
     setLinkOpen(false);
   }, [editor]);
 
+  /* ----------------------------------------------------------------
+     Find and replace. The keys are heard here and not by the editor,
+     which ignores them all while it is read-only.
+     ---------------------------------------------------------------- */
+  const shown = load.format !== null && !load.tooLarge;
+  const closeFind = () => {
+    if (containerRef.current?.querySelector(".find")?.contains(document.activeElement)) {
+      editor.view.dom.focus({ preventScroll: true });
+    }
+    setFinding(null);
+  };
+  const onFindKey = (e: React.KeyboardEvent) => {
+    const does = e.defaultPrevented || !shown ? null : findKey(e.nativeEvent);
+    if (!does || (does === "close" && !finding)) return;
+    e.preventDefault();
+    if (does === "close") closeFind();
+    else if (does === "find") setFinding({ field: "search" });
+    else if (does === "replace") setFinding({ field: "replace" });
+    else if (!findStep(editor, does)) setFinding({ field: "search" });
+  };
+  useEffect(() => {
+    if (!shown) return;
+    const onFind = () => setFinding({ field: "search" });
+    const onReplace = () => setFinding({ field: "replace" });
+    window.addEventListener("spark:edit:find", onFind);
+    window.addEventListener("spark:edit:replace", onReplace);
+    return () => {
+      window.removeEventListener("spark:edit:find", onFind);
+      window.removeEventListener("spark:edit:replace", onReplace);
+    };
+  }, [shown]);
+
   const sourceLabel = load.format === null ? "Code" : load.format === "html" ? "HTML" : "Markdown";
 
   /* While editing, a click on a link only places the caret. */
@@ -350,24 +388,11 @@ export function RichEditor({ docId }: { docId: string }) {
     <div
       ref={containerRef}
       className={["rich-editor", wrapped ? "rich-editor--wrap" : ""].filter(Boolean).join(" ")}
+      onKeyDown={onFindKey}
     >
       {/* ---- Top toolbar -------------------------------------- */}
       {writable && (
         <div className="rich-toolbar" role="toolbar" aria-label="Rich text formatting">
-          <Button size="sm" variant="ghost" icon="bold"
-            onClick={() => editor.chain().focus().toggleBold().run()}
-            title="Bold (⌘B)" />
-          <Button size="sm" variant="ghost" icon="italic"
-            onClick={() => editor.chain().focus().toggleItalic().run()}
-            title="Italic (⌘I)" />
-          <Button size="sm" variant="ghost" icon="code"
-            onClick={() => editor.chain().focus().toggleCode().run()}
-            title="Inline code" />
-          <span className="rich-toolbar__divider" />
-          <Button size="sm" variant="ghost" icon="link"
-            onClick={openLinkEditor}
-            title="Link (⌘K)" />
-          <span className="rich-toolbar__divider" />
           <Button size="sm" variant="ghost" icon="h1"
             onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
             title="Heading 1" />
@@ -378,22 +403,34 @@ export function RichEditor({ docId }: { docId: string }) {
             onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
             title="Heading 3" />
           <span className="rich-toolbar__divider" />
+          <Button size="sm" variant="ghost" icon="bold"
+            onClick={() => editor.chain().focus().toggleBold().run()}
+            title={withKey("Bold", "B")} />
+          <Button size="sm" variant="ghost" icon="italic"
+            onClick={() => editor.chain().focus().toggleItalic().run()}
+            title={withKey("Italic", "I")} />
+          <Button size="sm" variant="ghost" icon="code"
+            onClick={() => editor.chain().focus().toggleCode().run()}
+            title={withKey("Inline code", "E")} />
+          <Button size="sm" variant="ghost" icon="link"
+            onClick={openLinkEditor}
+            title={LINK_TITLE} />
+          <span className="rich-toolbar__divider" />
           <Button size="sm" variant="ghost" icon="list-ul"
             onClick={() => editor.chain().focus().toggleBulletList().run()}
-            title="Bulleted list" />
+            title={withKey("Bulleted list", "Shift+8")} />
           <Button size="sm" variant="ghost" icon="list-ol"
             onClick={() => editor.chain().focus().toggleOrderedList().run()}
-            title="Numbered list" />
+            title={withKey("Numbered list", "Shift+7")} />
           <Button size="sm" variant="ghost" icon="quote"
             onClick={() => editor.chain().focus().toggleBlockquote().run()}
-            title="Blockquote" />
-          <Button size="sm" variant="ghost" icon="code"
+            title={withKey("Quote", "Shift+.")} />
+          <Button size="sm" variant="ghost" icon="code-block"
             onClick={() => editor.chain().focus().toggleCodeBlock().run()}
             title="Code block" />
-          <span className="rich-toolbar__divider" />
           <Button size="sm" variant="ghost" icon="divider"
             onClick={() => editor.chain().focus().setHorizontalRule().run()}
-            title="Horizontal rule" />
+            title="Divider" />
         </div>
       )}
 
@@ -529,7 +566,7 @@ export function RichEditor({ docId }: { docId: string }) {
       )}
 
       {/* ---- Surface ----------------------------------------- */}
-      {load.format !== null && !load.tooLarge && (
+      {shown && (
         <EditorContent
           editor={editor}
           className="editor editor--rich"
@@ -537,6 +574,8 @@ export function RichEditor({ docId }: { docId: string }) {
           onAuxClick={openLink}
         />
       )}
+
+      {shown && finding && <FindBar editor={editor} writable={writable} asked={finding} onClose={closeFind} />}
 
       {/* ---- Slash menu -------------------------------------- */}
       {slashOpen && slashStyle && (

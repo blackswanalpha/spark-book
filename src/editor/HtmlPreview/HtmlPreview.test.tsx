@@ -1,9 +1,16 @@
-import { describe, it, expect, beforeEach } from "vitest";
-import { act, fireEvent, screen } from "@testing-library/react";
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+
+const host = vi.hoisted(() => ({ read: vi.fn(async (path: string) => `/* ${path} */`), picture: vi.fn(async (_path: string) => "cGlj") }));
+vi.mock("@bridge/commands", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@bridge/commands")>()),
+  readFile: host.read,
+  readFileBase64: host.picture,
+}));
 import { cmView, docOf, mount, openDoc, resetDocs } from "@editor/shared/text/testing";
 import { HtmlPreview } from "./index";
 
-beforeEach(resetDocs);
+beforeEach(() => { resetDocs(); vi.clearAllMocks(); });
 
 it("runs the previewed page's scripts in an origin that cannot reach the app", () => {
   mount(<HtmlPreview docId={openDoc({ name: "p.html", raw: "<p>x</p>", mode: "html" })} />);
@@ -36,6 +43,42 @@ describe("with the source hidden", () => {
     open();
     send("spark:edit:find");
     expect(document.querySelector(".html-preview__code")!.hasAttribute("hidden")).toBe(false);
-    expect(document.querySelector(".cm-search")).not.toBeNull();
+    expect(document.querySelector(".find")).not.toBeNull();
   });
+});
+
+const frame = () => document.querySelector("iframe")!.getAttribute("srcdoc") ?? "";
+const bar = () => document.querySelector("[role=toolbar]")!;
+
+it("shows the pictures beside the page, and reads each once until Reload", async () => {
+  mount(<HtmlPreview docId={openDoc({ name: "p.html", path: "/site/p.html", raw: `<p>x</p><img src="./a.png">`, mode: "html" })} />);
+  await waitFor(() => expect(frame()).toContain("data:image/png;base64,cGlj"));
+  expect(host.picture.mock.calls).toEqual([["/site/a.png"]]);
+  act(() => cmView().dispatch({ changes: { from: 4, insert: "y" } }));
+  await waitFor(() => expect(frame()).toContain("<p>xy</p>"));
+  expect(frame()).toContain("data:image/png;base64,cGlj");
+  expect(host.picture).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+  await waitFor(() => expect(host.picture).toHaveBeenCalledTimes(2));
+});
+
+it("is not put back to an older text by a file that was slow to read", async () => {
+  let arrive = (_css: string) => {};
+  host.read.mockImplementationOnce(() => new Promise((r) => { arrive = r; }));
+  mount(<HtmlPreview docId={openDoc({ name: "p.html", path: "/site/p.html", raw: `<link rel="stylesheet" href="a.css"><p>old</p>`, mode: "html" })} />);
+  await waitFor(() => expect(host.read).toHaveBeenCalled());
+  act(() => cmView().dispatch({ changes: { from: 0, to: cmView().state.doc.length, insert: "<p>new</p>" } }));
+  await waitFor(() => expect(frame()).toContain("<p>new</p>"));
+  await act(async () => { arrive("p{}"); });
+  expect(frame()).toContain("<p>new</p>");
+});
+
+it("zooms, and goes back to 100% from the percentage", () => {
+  mount(<HtmlPreview docId={openDoc({ name: "p.html", path: "/site/p.html", raw: "<p>x</p>", mode: "html" })} />);
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+  fireEvent.click(screen.getByRole("button", { name: "110%" }));
+  expect(bar().textContent).toBe("ReloadHide codeDesktopMobile100%");
+  expect(document.querySelector(".html-preview")!.textContent).not.toMatch(/bridge|\/site/);
 });

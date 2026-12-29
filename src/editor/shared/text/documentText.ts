@@ -10,9 +10,9 @@
    projects destroys the view. Its undo history is parked here until the
    document is shown again, by whichever surface shows it.
    ============================================================ */
-import { Annotation, type Extension } from "@codemirror/state";
+import { Annotation, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
-import { history, historyField, redo, undo } from "@codemirror/commands";
+import { history, historyField, isolateHistory, redo, undo } from "@codemirror/commands";
 import { useDocs } from "@store/documents";
 import { applyToRaw, lineBreakOf, toEditorText } from "./lineEndings";
 import { onHistoryCommand } from "./historyCommand";
@@ -31,6 +31,19 @@ useDocs.subscribe((s) => {
 });
 
 const fromStore = Annotation.define<boolean>();
+/** On a change that came from the store: not to be written back, and a
+    step of its own to undo. */
+const adopted = () => [fromStore.of(true), isolateHistory.of("full")];
+
+/** The undo history of a parked document that now says `text`. Text that
+    changed meanwhile, as another program does to a file in a background
+    tab, is one more step in it. */
+function unpark(kept: Parked, text: string): unknown {
+  const was = toEditorText(kept.raw);
+  if (was === text) return kept.history;
+  const state = EditorState.create({ doc: was, extensions: [history(), historyField.init(() => kept.history)] });
+  return state.update({ changes: { from: 0, to: was.length, insert: text }, annotations: adopted() }).state.field(historyField);
+}
 
 /** What a view on document `docId` starts with. Includes `history()`. */
 export function documentText(docId: string): { doc: string; extensions: Extension } {
@@ -49,14 +62,14 @@ export function documentText(docId: string): { doc: string; extensions: Extensio
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: text },
       selection: { anchor: Math.min(view.state.selection.main.anchor, text.length) },
-      annotations: fromStore.of(true),
+      annotations: adopted(),
     });
   };
 
+  const doc = toEditorText(raw);
   const extensions = [
     history(),
-    // The history only fits the text it was recorded against.
-    kept?.raw === raw ? historyField.init(() => kept.history) : [],
+    kept ? historyField.init(() => unpark(kept, doc)) : [],
     EditorView.updateListener.of((u) => {
       if (!u.docChanged || u.transactions.some((tr) => tr.annotation(fromStore))) return;
       raw = applyToRaw(raw, u.changes, eol);
@@ -79,5 +92,5 @@ export function documentText(docId: string): { doc: string; extensions: Extensio
       };
     }),
   ];
-  return { doc: toEditorText(raw), extensions };
+  return { doc, extensions };
 }

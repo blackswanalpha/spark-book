@@ -40,11 +40,10 @@ import {
   foldKeymap,
   syntaxHighlighting,
   defaultHighlightStyle,
-  HighlightStyle,
 } from "@codemirror/language";
 import { autocompletion } from "@codemirror/autocomplete";
 import { lintGutter } from "@codemirror/lint";
-import { tagExtension } from "./highlightBridge";
+import { codeHighlight } from "./highlightBridge";
 import {
   LANG_LOADERS,
   LANG_LABELS,
@@ -62,8 +61,9 @@ import { LangLogo } from "@ui/LangLogo";
 import "../editor.css";
 import "./CodeEditor.css";
 import { onRevealRequest, restoreViewState, trackScroll } from "./viewState";
-import { bindEditEvents, findKeymap } from "./editEvents";
+import { bindEditEvents, findKeymap, findPanels } from "./editEvents";
 import { documentText } from "@editor/shared/text/documentText";
+import { withKey } from "@editor/shared/text/keys";
 import { useFileDrop } from "@editor/shared/text/fileDrop";
 import { editorSettings, toggleWordWrap } from "@editor/shared/text/editorSettings";
 import { canFormat, formatErrorMessage, formatSource } from "./format";
@@ -195,6 +195,7 @@ export function CodeEditor({ docId, onCursor }: Props) {
       extensions: [
         editorSettings(docId),
         text.extensions,
+        findPanels,
         highlightActiveLine(),
         highlightSelectionMatches(),
         bracketMatching(),
@@ -203,36 +204,7 @@ export function CodeEditor({ docId, onCursor }: Props) {
         autocompletion(),
         lintGutter(),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-        syntaxHighlighting(HighlightStyle.define([
-          { tag: tagExtension.keyword, color: "var(--syn-keyword)", fontWeight: "600" },
-          { tag: tagExtension.string,  color: "var(--syn-string)" },
-          { tag: tagExtension.number,  color: "var(--syn-number)" },
-          { tag: tagExtension.comment, color: "var(--syn-comment)", fontStyle: "italic" },
-          { tag: tagExtension.variableName, color: "var(--syn-func)" },
-          { tag: tagExtension.typeName, color: "var(--syn-type)" },
-          { tag: tagExtension.tagName, color: "var(--syn-tag)" },
-          { tag: tagExtension.attributeName, color: "var(--syn-attr)" },
-          { tag: tagExtension.atom, color: "var(--syn-keyword)" },
-          { tag: tagExtension.operator, color: "var(--syn-tag)" },
-          { tag: tagExtension.punctuation, color: "var(--text)" },
-          { tag: tagExtension.meta, color: "var(--syn-comment)", fontStyle: "italic" },
-          { tag: tagExtension.invalid, color: "var(--danger)", textDecoration: "underline wavy" },
-          { tag: tagExtension.heading, color: "var(--syn-keyword)", fontWeight: "700" },
-          { tag: tagExtension.propertyName, color: "var(--syn-attr)" },
-          { tag: tagExtension.modifier, color: "var(--syn-keyword)" },
-          { tag: tagExtension.bool, color: "var(--syn-keyword)" },
-          { tag: tagExtension.null, color: "var(--syn-keyword)" },
-          { tag: tagExtension.regexp, color: "var(--syn-regex)" },
-          { tag: tagExtension.escape, color: "var(--syn-regex)" },
-          { tag: tagExtension.url, color: "var(--syn-func)", textDecoration: "underline" },
-          { tag: tagExtension.emphasis, fontStyle: "italic" },
-          { tag: tagExtension.strong, fontWeight: "700" },
-          { tag: tagExtension.link, color: "var(--syn-func)", textDecoration: "underline" },
-          { tag: tagExtension.strikethrough, textDecoration: "line-through" },
-          { tag: tagExtension.inserted, color: "var(--syn-string)" },
-          { tag: tagExtension.deleted, color: "var(--syn-tag)" },
-          { tag: tagExtension.changed, color: "var(--syn-keyword)" },
-        ])),
+        syntaxHighlighting(codeHighlight),
         keymap.of([
           // Format Code: the chord the menu shows, and VS Code's Windows
           // one. Only the menu reached it before; the keys did nothing.
@@ -405,36 +377,31 @@ export function CodeEditor({ docId, onCursor }: Props) {
         <Button
           size="sm"
           variant="ghost"
-          icon="search"
-          aria-label="Go to line"
-          title="Go to line (Ctrl+G)"
+          icon="go-to-line"
+          title={withKey("Go to line", "G")}
           onClick={openGoTo}
         />
         <Button
           size="sm"
           variant="ghost"
-          icon="quote"
-          aria-label="Toggle line comment"
-          title="Toggle line comment (Ctrl+/)"
+          icon="comment"
+          title={withKey("Comment the line", "/")}
           onClick={toggleCommentAction}
         />
         <Button
           size="sm"
           variant="ghost"
-          icon="mode-rich"
-          aria-label="Toggle word wrap"
-          title="Toggle word wrap"
+          icon="wrap"
+          title="Word wrap"
           onClick={toggleWrapAction}
         />
         <Button
           size="sm"
           variant="ghost"
-          icon="code"
-          aria-label="Format document"
-          title="Format document"
+          icon="format"
+          title={withKey("Format code", "Shift+I")}
           onClick={formatAction}
         />
-        <span className="code-editor__divider" />
         {gotoOpen ? (
           <span className="code-editor__goto">
             <span className="code-editor__goto-label">Go to line:</span>

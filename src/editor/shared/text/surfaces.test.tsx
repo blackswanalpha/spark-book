@@ -132,14 +132,34 @@ describe.each([
       expect(docOf(id).raw).toBe("a\r\nbc");
     });
 
-    it("starts afresh when the text changed meanwhile", () => {
+    /** Another program rewrites the file while the tab is in the background. */
+    const changeOnDisk = (id: string, raw: string) => {
+      cleanup();
+      useDocs.getState().setRaw(id, raw);
+      useDocs.getState().markClean(id);
+      mount(<Surface docId={id} />);
+    };
+
+    it("goes back past a change that came from the disk meanwhile", () => {
       const id = show("abc");
       type("d");
-      cleanup();
-      useDocs.getState().setRaw(id, "x");
-      mount(<Surface docId={id} />);
-      expect(undo(cmView())).toBe(false);
-      expect(shown()).toBe("x");
+      changeOnDisk(id, "x\r\ny");
+      expect(shown()).toBe("x\ny");
+      expect(docOf(id)).toMatchObject({ raw: "x\r\ny", dirty: false });
+      act(() => { undo(cmView()); });
+      expect(docOf(id)).toMatchObject({ raw: "abcd", dirty: true });
+      act(() => { undo(cmView()); });
+      expect(docOf(id).raw).toBe("abc");
+      act(() => { redo(cmView()); redo(cmView()); });
+      expect(docOf(id)).toMatchObject({ raw: "x\r\ny", dirty: false });
+    });
+
+    it("keeps every step when only the line endings changed on disk", () => {
+      const id = show("a\nb");
+      type("c");
+      changeOnDisk(id, "a\r\nbc");
+      act(() => { undo(cmView()); });
+      expect(docOf(id).raw).toBe("a\r\nb");
     });
   });
 

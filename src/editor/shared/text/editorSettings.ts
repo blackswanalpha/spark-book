@@ -21,13 +21,10 @@ function wraps(docId: string): boolean {
   return wrapByDoc.get(docId) ?? useSettings.getState().settings.editor.wordWrap;
 }
 
-/* Named down to the spans because editor.css sizes every element inside
-   `.editor` itself, so nothing is inherited. The gutter is in the list, or
-   the line numbers stop lining up with the lines they number. */
+/* On the scroller, which the text and the line numbers inherit it from.
+   Three classes deep, because editor.css sizes the scroller with two. */
 function typeTheme(fontSize: number): Extension {
-  return EditorView.theme({
-    "&, .cm-scroller, .cm-gutterElement, .cm-line, .cm-line *": { fontSize: `${fontSize}px` },
-  });
+  return EditorView.theme({ "&.cm-editor .cm-scroller": { fontSize: `${fontSize}px` } });
 }
 
 function configured(docId: string): Extension {

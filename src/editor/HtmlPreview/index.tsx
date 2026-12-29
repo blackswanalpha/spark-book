@@ -2,7 +2,7 @@
    sparkBook · src/editor/HtmlPreview/index.tsx
    No-server HTML webview.  Renders the active document's
    raw HTML inside an <iframe srcdoc> after inlining local
-   assets (CSS <link>, <script src>) via the Tauri bridge
+   assets (CSS, scripts, pictures) via the Tauri bridge
    `readFile`.  No localhost HTTP server is spawned — all
    resolution is done through the host FS commands.
 
@@ -12,11 +12,10 @@
    • Leaves http(s)://, data:, blob:, // URLs untouched.
    • Shows bundled warnings inline.
    • Code ↔ Preview split toggle (CodeMirror for editing).
-   • Refresh, open-external (tauri shell), device toggle,
-     inline-images toggle.
+   • Reload, desktop or mobile width, zoom.
    • Browser mock: works with MEMORY_FS.
    ============================================================ */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { EditorView, keymap, highlightActiveLine } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
@@ -28,12 +27,16 @@ import { useDocs } from "@store/documents";
 import { useTheme } from "@theme/ThemeProvider";
 import { Button } from "@ui/Button";
 import { bundleHtml } from "./bundle";
-import { bindEditEvents, findKeymap } from "@editor/CodeEditor/editEvents";
+import { bindEditEvents, findKeymap, findPanels } from "@editor/CodeEditor/editEvents";
 import { documentText } from "@editor/shared/text/documentText";
 import { useFileDrop } from "@editor/shared/text/fileDrop";
 import { editorSettings } from "@editor/shared/text/editorSettings";
+import { useWidthSteps } from "@ui/useWidthSteps";
 import "./HtmlPreview.css";
 import "../editor.css";
+
+/** Where the stylesheet makes the toolbar roomier, in pixels. */
+const STEPS = [520] as const;
 
 export function HtmlPreview({ docId }: { docId: string }) {
   const doc = useDocs((s) => s.docs[docId]);
@@ -41,14 +44,14 @@ export function HtmlPreview({ docId }: { docId: string }) {
 
   const [srcDoc, setSrcDoc] = useState<string>(doc?.raw ?? "");
   const [warnings, setWarnings] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
   const [showCode, setShowCode] = useState(true);
-  const [inlineImages, setInlineImages] = useState(false);
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [zoom, setZoom] = useState(1);
+  const zoomBy = (step: number) => setZoom((z) => Math.min(2, Math.max(0.5, Math.round((z + step) * 10) / 10)));
 
   const rootRef = useRef<HTMLDivElement>(null);
   useFileDrop(rootRef);
+  useWidthSteps(rootRef, STEPS);
 
   // CodeMirror for the HTML source
   const ref = useRef<HTMLDivElement>(null);
@@ -63,6 +66,7 @@ export function HtmlPreview({ docId }: { docId: string }) {
       extensions: [
         editorSettings(docId),
         text.extensions,
+        findPanels,
         highlightActiveLine(),
         bracketMatching(),
         htmlLang(),
@@ -97,56 +101,51 @@ export function HtmlPreview({ docId }: { docId: string }) {
     return viewRef.current;
   }), []);
 
+  const raw = doc?.raw;
+  const path = doc?.path ?? null;
+  const pictures = useRef(new Map<string, Promise<string>>()).current;
+  const latest = useRef(0);
   const rebuild = useCallback(async () => {
-    if (!doc) return;
-    setBusy(true);
-    try {
-      const { html, warnings: w } = await bundleHtml(doc.raw, doc.path, { inlineImages });
-      setSrcDoc(html);
-      setWarnings(w);
-    } catch (e: any) {
-      setSrcDoc(doc.raw);
-      setWarnings([String(e?.message ?? e)]);
-    } finally {
-      setBusy(false);
-    }
-  }, [doc, inlineImages]);
+    if (raw === undefined) return;
+    const mine = ++latest.current;
+    const page = await bundleHtml(raw, path, pictures)
+      .catch((e) => ({ html: raw, warnings: [String(e?.message ?? e)] }));
+    // An earlier text can take longer, when a file it names is slow to read.
+    if (mine !== latest.current) return;
+    setSrcDoc(page.html);
+    setWarnings(page.warnings);
+  }, [raw, path, pictures]);
+  const reload = () => {
+    pictures.clear();
+    void rebuild();
+  };
 
-  // Auto rebuild with debounce when raw or inlineImages toggles
+  // Once the typing pauses.
   useEffect(() => {
-    const t = setTimeout(() => { void rebuild(); }, inlineImages ? 120 : 180);
+    const t = setTimeout(() => { void rebuild(); }, 180);
     return () => clearTimeout(t);
   }, [rebuild]);
 
-  // Also rebuild on doc path change
-  useEffect(() => { void rebuild(); }, [doc?.path]);
-
-  const urlLabel = useMemo(() => doc?.path ?? "untitled.html (unsaved)", [doc?.path]);
+  // Another file is shown at once.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { void rebuild(); }, [path]);
 
   if (!doc) return null;
 
   return (
     <div ref={rootRef} className={`html-preview ${showCode ? "html-preview--with-code" : ""}`}>
       <div className="html-preview__toolbar" role="toolbar" aria-label="HTML preview toolbar">
-        <Button size="sm" variant="ghost" icon="refresh" onClick={() => void rebuild()} title="Reload preview" disabled={busy}>
-          {busy ? "Bundling…" : "Reload"}
-        </Button>
-        <Button size="sm" variant={showCode ? "secondary" : "ghost"} icon={showCode ? "sidebar-toggle" : "code"} onClick={() => setShowCode(v => !v)} title={showCode ? "Hide source" : "Show source"}>
+        <Button size="sm" variant="ghost" icon="refresh" onClick={reload} title="Read the page's files again">Reload</Button>
+        <Button size="sm" variant={showCode ? "secondary" : "ghost"} icon="split" onClick={() => setShowCode((v) => !v)}>
           {showCode ? "Hide code" : "Show code"}
         </Button>
         <span className="html-preview__divider" />
-        <Button size="sm" variant={device === "desktop" ? "secondary" : "ghost"} icon="maximize" onClick={() => setDevice("desktop")} title="Desktop width">Desktop</Button>
-        <Button size="sm" variant={device === "mobile" ? "secondary" : "ghost"} icon="restore" onClick={() => setDevice("mobile")} title="Mobile width (390px)">Mobile</Button>
+        <Button size="sm" variant={device === "desktop" ? "secondary" : "ghost"} icon="desktop" aria-pressed={device === "desktop"} aria-label="Desktop" onClick={() => setDevice("desktop")} title="Full width">Desktop</Button>
+        <Button size="sm" variant={device === "mobile" ? "secondary" : "ghost"} icon="mobile" aria-pressed={device === "mobile"} aria-label="Mobile" onClick={() => setDevice("mobile")} title="390 pixels wide, as on a phone">Mobile</Button>
         <span className="html-preview__divider" />
-        <Button size="sm" variant={inlineImages ? "secondary" : "ghost"} icon="file" onClick={() => setInlineImages(v => !v)} title={inlineImages ? "Images: inline as data URI" : "Images: leave as-is"}>
-          {inlineImages ? "Images inlined" : "Inline images"}
-        </Button>
-        <span className="html-preview__divider" />
-        <Button size="sm" variant="ghost" icon="plus" onClick={() => setZoom(z => Math.min(2, +(z + 0.1).toFixed(2)))} title="Zoom in">+</Button>
-        <Button size="sm" variant="ghost" icon="minus" onClick={() => setZoom(z => Math.max(0.5, +(z - 0.1).toFixed(2)))} title="Zoom out">−</Button>
-        <span style={{ fontSize: 11, color: "var(--text-muted)", minWidth: 32, textAlign: "center" }}>{Math.round(zoom * 100)}%</span>
-        <span className="html-preview__spacer" />
-        <div className="html-preview__url" title={urlLabel}><span>{urlLabel}</span></div>
+        <Button size="sm" variant="ghost" icon="minus" onClick={() => zoomBy(-0.1)} title="Zoom out" />
+        <Button size="sm" variant="ghost" className="html-preview__zoom" onClick={() => setZoom(1)} title="Back to 100%">{Math.round(zoom * 100)}%</Button>
+        <Button size="sm" variant="ghost" icon="plus" onClick={() => zoomBy(0.1)} title="Zoom in" />
       </div>
 
       {warnings.length > 0 && (
@@ -171,7 +170,6 @@ export function HtmlPreview({ docId }: { docId: string }) {
             sandbox="allow-scripts allow-forms allow-popups"
             loading="eager"
           />
-          <span className="html-preview__dev-hint">no-server · bundled via bridge · {device}</span>
         </div>
       </div>
     </div>

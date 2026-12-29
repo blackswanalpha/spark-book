@@ -16,7 +16,9 @@
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
   flex: 0 0 auto;
+  flex-wrap: wrap;
 }
+.rich-toolbar .btn { flex: none; }
 .rich-toolbar__divider {
   width: 1px;
   height: 18px;
@@ -34,6 +36,10 @@
    does not. */
 .editor--rich > .ProseMirror { min-height: 100%; box-sizing: border-box; }
 .editor--rich > .ProseMirror:focus-visible { box-shadow: none; }
+
+/* The box of inline code is not for the text of a code block, which has
+   its own around it. */
+.rich-editor .ProseMirror pre code { padding: 0; border: 0; background: none; font-size: inherit; }
 
 /* Why a file is read-only here, or what an edit will rewrite. */
 .rich-notice {

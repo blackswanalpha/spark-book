@@ -151,6 +151,13 @@ import {
   DownloadSimple,
   CaretUpDown,
   Moon,
+  ArrowElbowDownLeft,
+  BracketsCurly,
+  ChatText,
+  CodeBlock,
+  Hash,
+  Paragraph,
+  SquareSplitHorizontal,
 } from "@phosphor-icons/react";
 import { DartIcon } from "./DartIcon";
 
@@ -297,6 +304,13 @@ const PHOSPHOR_MAP: Record<string, PhosphorComp> = {
   DownloadSimple,
   CaretUpDown,
   Moon,
+  ArrowElbowDownLeft,
+  BracketsCurly,
+  ChatText,
+  CodeBlock,
+  Hash,
+  Paragraph,
+  SquareSplitHorizontal,
 };
 
 const CUSTOM_MAP: Record<string, PhosphorComp> = {
@@ -453,6 +467,17 @@ const ALIAS: Record<string, keyof typeof PHOSPHOR_MAP | keyof typeof CUSTOM_MAP>
   "git-branch": "GitBranch",
   clone: "CloudArrowDown",
   "app-window": "AppWindow",
+
+  info: "Info",
+
+  /* Text editors */
+  "code-block": "CodeBlock",
+  comment: "ChatText",
+  format: "BracketsCurly",
+  "go-to-line": "Hash",
+  split: "SquareSplitHorizontal",
+  text: "Paragraph",
+  wrap: "ArrowElbowDownLeft",
 };
 
 export type LegacyIconName = keyof typeof ALIAS;

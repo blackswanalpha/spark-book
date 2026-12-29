@@ -132,7 +132,7 @@ function kindIcon(k: ToastKind): string {
     case "error":   return "alert";
     case "warning": return "alert";
     case "info":
-    default:        return "dot";
+    default:        return "info";
   }
 }
 

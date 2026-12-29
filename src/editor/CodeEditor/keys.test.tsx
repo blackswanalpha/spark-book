@@ -15,7 +15,7 @@ HTMLInputElement.prototype.select = function () { this.focus(); };
 
 const press = (el: Element, key: string, init: KeyboardEventInit = {}) =>
   act(() => { fireEvent.keyDown(el, { key, keyCode: key.length === 1 ? key.toUpperCase().charCodeAt(0) : 27, ...init }); });
-const panel = () => document.querySelector(".cm-search");
+const panel = () => document.querySelector(".find");
 const focused = () => (document.activeElement as HTMLInputElement | null)?.name;
 
 describe.each([["Code", CodeEditor], ["Markdown", MarkdownEditor], ["HTML", HtmlPreview]])("%s", (_name, Surface) => {

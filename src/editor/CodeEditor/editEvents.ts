@@ -5,16 +5,43 @@
    markdown and the HTML source). Only the active document's surface
    is mounted, so a window listener already reaches the right view.
    ============================================================ */
-import type { EditorView, KeyBinding } from "@codemirror/view";
+import type { EditorView, KeyBinding, Panel } from "@codemirror/view";
 import type { StateCommand } from "@codemirror/state";
 import { selectAll, copyLineUp, copyLineDown, moveLineUp, moveLineDown } from "@codemirror/commands";
-import { openSearchPanel, searchKeymap } from "@codemirror/search";
+import {
+  closeSearchPanel, findNext, findPrevious, getSearchQuery, openSearchPanel, replaceAll, replaceNext,
+  search, searchKeymap, SearchQuery, selectMatches, setSearchQuery,
+} from "@codemirror/search";
+import { findPanel } from "@editor/shared/text/findPanel";
+
+function createPanel(view: EditorView): Panel {
+  const panel = findPanel({
+    find: (query) => view.dispatch({ effects: setSearchQuery.of(new SearchQuery(query)) }),
+    next: () => findNext(view),
+    previous: () => findPrevious(view),
+    selectAll: () => selectMatches(view),
+    replace: () => replaceNext(view),
+    replaceAll: () => replaceAll(view),
+    close: () => closeSearchPanel(view),
+    patterns: true,
+  }, getSearchQuery(view.state));
+  return {
+    dom: panel.dom,
+    mount: () => panel.focus("search"),
+    update(u) {
+      if (u.transactions.some((tr) => tr.effects.some((e) => e.is(setSearchQuery)))) panel.show(getSearchQuery(u.state));
+    },
+  };
+}
+
+/** The app's find panel in place of CodeMirror's. Goes with `findKeymap`. */
+export const findPanels = search({ createPanel });
 
 /* Find and Replace share CodeMirror's single search panel; Replace
    only moves the caret to the panel's replace field. */
 function openReplace(v: EditorView): boolean {
   openSearchPanel(v);
-  const field = v.dom.querySelector<HTMLInputElement>(".cm-search input[name=replace]");
+  const field = v.dom.querySelector<HTMLInputElement>(".find input[name=replace]");
   field?.focus();
   field?.select();
   return true;

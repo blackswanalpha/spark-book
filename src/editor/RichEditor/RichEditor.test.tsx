@@ -107,14 +107,37 @@ describe("undo after the surface has been away", () => {
     expect(docOf(id).raw).toBe("one\n");
   });
 
-  it("starts afresh when another surface changed the text", () => {
+  /** Another program rewrites the file while the tab is in the background. */
+  const changeOnDisk = (id: string, raw: string) => {
+    cleanup();
+    useDocs.getState().setRaw(id, raw);
+    useDocs.getState().markClean(id);
+    mount(<RichEditor docId={id} />);
+  };
+
+  it("goes back past a change that came from the disk meanwhile", () => {
     const id = show("a.md", "one\n");
     type("!");
-    cleanup();
-    useDocs.getState().setRaw(id, "two\n");
-    mount(<RichEditor docId={id} />);
+    changeOnDisk(id, "two\n");
     expect(surface().textContent).toBe("two");
-    expect(editor().can().undo()).toBe(false);
+    expect(docOf(id)).toMatchObject({ raw: "two\n", dirty: false });
+    act(() => { editor().commands.undo(); });
+    expect(docOf(id)).toMatchObject({ raw: "one!\n", dirty: true });
+    act(() => { editor().commands.undo(); });
+    expect(docOf(id).raw).toBe("one\n");
+  });
+
+  it.each([
+    ["on screen", (id: string, raw: string) => act(() => useDocs.getState().setRaw(id, raw))],
+    ["away", changeOnDisk],
+  ])("never writes what rich text made of a file it could not hold, changed while %s", (_when, change) => {
+    const id = show("a.md", "before ![alt](a.png)\n");
+    change(id, "now plain\n");
+    expect(surface().getAttribute("contenteditable")).toBe("true");
+    act(() => { editor().commands.undo(); });
+    expect(docOf(id).raw).toBe("now plain\n");
+    type("!");
+    expect(docOf(id).raw).toBe("now plain!\n");
   });
 
   it("lets go of the editor once the document is closed", () => {

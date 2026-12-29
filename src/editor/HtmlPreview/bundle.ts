@@ -15,7 +15,7 @@
    left untouched.  Relative paths are resolved against the
    HTML file's parent directory (docPath).
    ============================================================ */
-import { readFile } from "@bridge/commands";
+import { readFile, readFileBase64 } from "@bridge/commands";
 import { linkTarget, resolveFrom } from "@editor/shared/text/links";
 import { toEditorText } from "@editor/shared/text/lineEndings";
 
@@ -48,37 +48,15 @@ function mimeFor(path: string): string {
   return MIME[ext] ?? "application/octet-stream";
 }
 
-/* Try to read a file as base64 (Tauri) or as text fallback (mock).
-   Falls back to readFile if readFileBase64 is unavailable / fails. */
-async function tryReadBase64(absPath: string): Promise<string | null> {
-  try {
-    const mod: any = await import("@bridge/commands");
-    if (typeof mod.readFileBase64 === "function") {
-      const b64: string = await mod.readFileBase64(absPath);
-      return b64;
-    }
-  } catch {}
-  try {
-    const txt: string = await readFile(absPath);
-    // Not truly base64 but we can base64-encode the text if it's SVG/text
-    try {
-      return btoa(unescape(encodeURIComponent(txt)));
-    } catch {
-      return null;
-    }
-  } catch {
-    return null;
-  }
-}
-
 /**
- * Bundle HTML: inline CSS/JS and optionally images.
- * `options.inlineImages` toggles image data-URI inlining (requires base64).
+ * The page with its local files inside it. The frame has no address of its
+ * own to load them from. `pictures` keeps those already read, by path, for
+ * the next call: a page is bundled again at every pause in the typing.
  */
 export async function bundleHtml(
   raw: string,
   docPath: string | null,
-  options: { inlineImages?: boolean } = {},
+  pictures = new Map<string, Promise<string>>(),
 ): Promise<{ html: string; warnings: string[] }> {
   const warnings: string[] = [];
   if (!raw.trim()) return { html: raw, warnings };
@@ -151,23 +129,20 @@ export async function bundleHtml(
     }
   }
 
-  // Optionally inline images
-  if (options.inlineImages) {
-    const imgs = Array.from(doc.querySelectorAll<HTMLImageElement>("img[src]"));
-    for (const img of imgs) {
-      const src = img.getAttribute("src") ?? "";
-      const abs = localFile(docPath, src);
-      if (!abs) continue;
-      const mime = mimeFor(abs);
-      // Only inline image-like files
-      if (!mime.startsWith("image/")) continue;
-      const b64 = await tryReadBase64(abs);
-      if (!b64) {
-        warnings.push(`image not inlined: ${src}`);
-        continue;
-      }
-      img.setAttribute("src", `data:${mime};base64,${b64}`);
+  for (const img of Array.from(doc.querySelectorAll<HTMLImageElement>("img[src]"))) {
+    const src = img.getAttribute("src") ?? "";
+    const abs = localFile(docPath, src);
+    if (!abs) continue;
+    const mime = mimeFor(abs);
+    if (!mime.startsWith("image/")) continue;
+    const reading = pictures.get(abs) ?? readFileBase64(abs);
+    pictures.set(abs, reading);
+    try {
+      img.setAttribute("src", `data:${mime};base64,${await reading}`);
       img.setAttribute("data-bundled-from", src);
+    } catch {
+      pictures.delete(abs);
+      warnings.push(`Image not found: ${src}`);
     }
   }
 

@@ -26,13 +26,6 @@
   flex: 0 0 auto;
 }
 
-.code-editor__divider {
-  width: 1px;
-  height: 18px;
-  background: var(--border);
-  margin: 0 4px;
-}
-
 .code-editor__spacer {
   flex: 1;
 }

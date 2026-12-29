@@ -12,18 +12,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { EditorView, keymap, highlightActiveLine } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
 import { defaultKeymap, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { markdown as mdLang } from "@codemirror/lang-markdown";
+import { commonmarkLanguage } from "@codemirror/lang-markdown";
 import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, HighlightStyle } from "@codemirror/language";
 import { tagExtension } from "../CodeEditor/highlightBridge";
+import { markdownWithCode } from "../CodeEditor/languages";
 import { useDocs } from "@store/documents";
 import { useTheme } from "@theme/ThemeProvider";
-import { Icon } from "@ui/Icon";
 import { Button } from "@ui/Button";
 import { motion } from "@motion/index";
+import { fencedCode } from "./fences";
 import { Preview } from "./Preview";
 import "../editor.css";
+import "./MarkdownEditor.css";
+import { useWidthSteps } from "@ui/useWidthSteps";
+import { LINK_TITLE, withKey } from "@editor/shared/text/keys";
 import { onRevealRequest, restoreViewState, trackScroll } from "@editor/CodeEditor/viewState";
-import { bindEditEvents, findKeymap } from "@editor/CodeEditor/editEvents";
+import { bindEditEvents, findKeymap, findPanels } from "@editor/CodeEditor/editEvents";
 import { documentText } from "@editor/shared/text/documentText";
 import { editorSettings, toggleWordWrap } from "@editor/shared/text/editorSettings";
 import { useFileDrop } from "@editor/shared/text/fileDrop";
@@ -31,11 +35,27 @@ import { followLink } from "@editor/shared/text/followLink";
 import { isPicture } from "@editor/shared/text/pictures";
 import { bringing } from "./bring";
 
+/** The keys the Format menu shows. */
+const FORMAT_KEYS: Record<string, string> = {
+  "Mod-b": "bold",
+  "Mod-i": "italic",
+  "Mod-e": "inlineCode",
+  "Mod-k": "link",
+  "Mod-[": "headingPromote",
+  "Mod-]": "headingDemote",
+  "Mod-Shift-8": "listBullet",
+  "Mod-Shift-7": "listNumber",
+  "Mod-Shift-.": "quote",
+};
+
 /** Route a key binding through the same event the Format menu sends. */
 function formatEvent(kind: string): boolean {
   window.dispatchEvent(new CustomEvent(`spark:md:format:${kind}`));
   return true;
 }
+
+/** Where the stylesheet makes the toolbar roomier, in pixels. */
+const STEPS = [540, 660] as const;
 
 export function MarkdownEditor({ docId }: { docId: string }) {
   const doc = useDocs((s) => s.docs[docId]);
@@ -44,6 +64,7 @@ export function MarkdownEditor({ docId }: { docId: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  useWidthSteps(rootRef, STEPS);
   const [bring] = useState(() => bringing(docId));
   useFileDrop(rootRef, (path, at) => {
     if (!viewRef.current || !isPicture(path)) return false;
@@ -67,10 +88,12 @@ export function MarkdownEditor({ docId }: { docId: string }) {
       extensions: [
         editorSettings(docId),
         text.extensions,
+        findPanels,
         bring.extension,
         highlightActiveLine(),
         bracketMatching(),
-        mdLang(),
+        markdownWithCode(doc.raw.length),
+        fencedCode,
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         syntaxHighlighting(HighlightStyle.define([
           { tag: tagExtension.heading, color: "var(--syn-keyword)", fontWeight: "700" },
@@ -82,12 +105,11 @@ export function MarkdownEditor({ docId }: { docId: string }) {
           { tag: tagExtension.quote, color: "var(--syn-muted)", fontStyle: "italic" },
           { tag: tagExtension.list, color: "var(--syn-func)" },
           { tag: tagExtension.meta, color: "var(--syn-comment)" },
-        ])),
+        ], { scope: commonmarkLanguage })),
         keymap.of([
-          // Ahead of defaultKeymap, whose Mod-[ / Mod-] indent the line:
-          // here they are Promote / Demote Heading, as the menu says.
-          { key: "Mod-[", run: () => formatEvent("headingPromote") },
-          { key: "Mod-]", run: () => formatEvent("headingDemote") },
+          // Ahead of defaultKeymap, which has other uses for some of them:
+          // Mod-i selects the syntax around the caret, Mod-[ indents.
+          ...Object.entries(FORMAT_KEYS).map(([key, kind]) => ({ key, run: () => formatEvent(kind) })),
           ...defaultKeymap,
           ...historyKeymap,
           ...findKeymap,
@@ -201,24 +223,6 @@ export function MarkdownEditor({ docId }: { docId: string }) {
   }, []);
 
   useEffect(() => {
-    const v = viewRef.current;
-    if (!v) return;
-    const content = v.contentDOM;
-    const handler = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey)) return;
-      const key = e.key.toLowerCase();
-      if (key !== "b" && key !== "i" && key !== "e" && key !== "k") return;
-      e.preventDefault();
-      if (key === "b") insert("**", "**");
-      else if (key === "i") insert("_", "_");
-      else if (key === "e") insert("`", "`");
-      else if (key === "k") insert("[", "](https://)");
-    };
-    content.addEventListener("keydown", handler);
-    return () => content.removeEventListener("keydown", handler);
-  }, [insert]);
-
-  useEffect(() => {
     const onBold = () => insert("**", "**");
     const onItalic = () => insert("_", "_");
     const onInlineCode = () => insert("`", "`");
@@ -273,27 +277,30 @@ export function MarkdownEditor({ docId }: { docId: string }) {
 
   return (
     <div ref={rootRef} className={`md-editor ${preview ? "md-editor--with-preview" : ""}`}>
-      <div className="md-editor__toolbar">
+      <div className="md-editor__toolbar" role="toolbar" aria-label="Markdown formatting">
         <Button size="sm" variant="ghost" icon="h1" onClick={() => setHeading((level) => (level === 1 ? 0 : 1))} title="Heading 1" />
         <Button size="sm" variant="ghost" icon="h2" onClick={() => setHeading((level) => (level === 2 ? 0 : 2))} title="Heading 2" />
         <Button size="sm" variant="ghost" icon="h3" onClick={() => setHeading((level) => (level === 3 ? 0 : 3))} title="Heading 3" />
         <span className="md-editor__divider" />
-        <Button size="sm" variant="ghost" icon="bold" onClick={() => insert("**", "**")} title="Bold (⌘B)" />
-        <Button size="sm" variant="ghost" icon="italic" onClick={() => insert("_", "_")} title="Italic (⌘I)" />
-        <Button size="sm" variant="ghost" icon="link" onClick={() => insert("[", "](https://)")} title="Link (⌘K)" />
-        <Button size="sm" variant="ghost" icon="list-ul" onClick={() => insertAtLineStart("- ")} title="Bulleted list" />
-        <Button size="sm" variant="ghost" icon="list-ol" onClick={() => insertAtLineStart("1. ")} title="Numbered list" />
-        <Button size="sm" variant="ghost" icon="quote" onClick={() => insertAtLineStart("> ")} title="Blockquote" />
+        <Button size="sm" variant="ghost" icon="bold" onClick={() => insert("**", "**")} title={withKey("Bold", "B")} />
+        <Button size="sm" variant="ghost" icon="italic" onClick={() => insert("_", "_")} title={withKey("Italic", "I")} />
+        <Button size="sm" variant="ghost" icon="code" onClick={() => insert("`", "`")} title={withKey("Inline code", "E")} />
+        <Button size="sm" variant="ghost" icon="link" onClick={() => insert("[", "](https://)")} title={LINK_TITLE} />
         <span className="md-editor__divider" />
-        <Button size="sm" variant="ghost" icon="code" onClick={() => insert("`", "`")} title="Inline code (⌘E)" />
-        <Button size="sm" variant="ghost" icon="divider" onClick={insertDivider} title="Thematic break (---)" />
-        <Button size="sm" variant="ghost" icon="check" onClick={() => insertAtLineStart("- [ ] ")} title="Task list" />
-        <Button size="sm" variant="ghost" icon="file" onClick={() => insert("![", "](https://)")} title="Image" />
-        <Button size="sm" variant="ghost" icon="code" onClick={insertCodeBlock} title="Code block" />
-        <span style={{ flex: 1 }} />
+        <Button size="sm" variant="ghost" icon="list-ul" onClick={() => insertAtLineStart("- ")} title={withKey("Bulleted list", "Shift+8")} />
+        <Button size="sm" variant="ghost" icon="list-ol" onClick={() => insertAtLineStart("1. ")} title={withKey("Numbered list", "Shift+7")} />
+        <Button size="sm" variant="ghost" icon="checklist" onClick={() => insertAtLineStart("- [ ] ")} title="Task list" />
+        <Button size="sm" variant="ghost" icon="quote" onClick={() => insertAtLineStart("> ")} title={withKey("Quote", "Shift+.")} />
+        <Button size="sm" variant="ghost" icon="code-block" onClick={insertCodeBlock} title="Code block" />
+        <Button size="sm" variant="ghost" icon="image" onClick={() => insert("![", "](https://)")} title="Picture" />
+        <Button size="sm" variant="ghost" icon="divider" onClick={insertDivider} title="Divider" />
+        <span className="md-editor__spacer" />
         <Button
           size="sm"
           variant={preview ? "secondary" : "ghost"}
+          icon="split"
+          className="md-editor__toggle"
+          title={preview ? "Hide preview" : "Show preview"}
           onClick={() => setPreview((v) => !v)}
         >
           {preview ? "Hide preview" : "Show preview"}

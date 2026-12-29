@@ -15,7 +15,7 @@
    `makeSimpleParser` helper.
    ============================================================ */
 
-import { StreamLanguage, type StreamParser } from "@codemirror/language";
+import { Language, LanguageSupport, StreamLanguage, type StreamParser } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
 import { javascript as jsLang } from "@codemirror/lang-javascript";
 import { python as pyLang } from "@codemirror/lang-python";
@@ -32,7 +32,8 @@ import type { Extension } from "@codemirror/state";
 void t;
 
 export type LangId = string;
-export type LangFactory = () => Extension;
+/** `length` is that of the text it is for. */
+export type LangFactory = (length?: number) => Extension;
 
 /* ============================================================
    DART / FLUTTER STREAM PARSER
@@ -797,8 +798,8 @@ export const LANG_LOADERS: Record<string, LangFactory> = {
   hcl:  () => StreamLanguage.define(terraformParser),
   graphql: () => StreamLanguage.define(graphqlParser),
   gql:     () => StreamLanguage.define(graphqlParser),
-  md:       () => mdLang(),
-  markdown: () => mdLang(),
+  md:       markdownWithCode,
+  markdown: markdownWithCode,
   sql: () => sqlLang(),
 };
 
@@ -1146,7 +1147,7 @@ export function langFor(name: string, explicitLang?: string, content?: string): 
     || ""
   ).toLowerCase();
   const factory = LANG_LOADERS[id];
-  return factory ? factory() : [];
+  return factory ? factory(content?.length) : [];
 }
 
 export function langIdOf(name: string, explicitLang?: string, content?: string): string | undefined {
@@ -1157,6 +1158,37 @@ export function langIdOf(name: string, explicitLang?: string, content?: string):
     || ""
   ).toLowerCase();
   return id || undefined;
+}
+
+/** What people write after a fence that is neither an extension nor the
+    name of the language. */
+const FENCE_NAMES: Record<string, string> = {
+  "c++": "cpp", golang: "go", node: "js", console: "sh", shellsession: "sh", json5: "json", jsonl: "json",
+};
+const fences = new Map<string, Language | null>();
+
+/** The language that the text after an opening fence names: `ts`,
+    `python title="x"`, `{.rust}`, `c++`. Null when it names none. */
+export function fenceLanguage(info: string): Language | null {
+  const name = /^[{.\s]*([^\s{},:]+)/.exec(info.toLowerCase())?.[1] ?? "";
+  const id = [name, FENCE_NAMES[name], LANG_FILE_EXTRA[name], Object.keys(LANG_SHIKI).find((k) => LANG_SHIKI[k] === name)]
+    .find((k) => k && Object.hasOwn(LANG_LOADERS, k));
+  if (!id) return null;
+  if (!fences.has(id)) {
+    const made = LANG_LOADERS[id]();
+    fences.set(id, made instanceof LanguageSupport ? made.language : made instanceof Language ? made : null);
+  }
+  return fences.get(id)!;
+}
+
+/* Each key reads the code around it again. Above this size that is a frame
+   more per key, and a jump to the middle stays without colour for longer. */
+const CODE_COLOURED_UP_TO = 100_000;
+
+/** Markdown, with the code between its fences in the colours of its own
+    language unless the text is large. */
+export function markdownWithCode(length = 0): LanguageSupport {
+  return mdLang(length > CODE_COLOURED_UP_TO ? {} : { codeLanguages: fenceLanguage });
 }
 
 export function guessLang(name: string): string {
