@@ -14,11 +14,9 @@ import { useFocusReturn } from "@ui/useFocusReturn";
 import { listProjectFiles } from "@bridge/commands";
 import { hostErrorMessage } from "@bridge/checkpoint";
 import type { CommandSpec } from "@commands/registry";
-import { useDocs } from "@store/documents";
 import { useProjects, type Project } from "@store/projects";
 import { useRecents } from "@store/recents";
 import { create, createNamed } from "@shell/create";
-import { NEEDS_FILE } from "@shell/MenuBar";
 import { openPathAt } from "@shell/openDocument";
 import { activateProject } from "@shell/projectSession";
 import { highlightRuns } from "@shell/project/fuzzy";
@@ -43,7 +41,6 @@ export function Omnibox({ commands }: { commands: CommandSpec[] }) {
   const openIds = useProjects((s) => s.openIds);
   const frontId = useProjects((s) => s.activeId);
   const recents = useRecents((s) => s.paths);
-  const hasFile = useDocs((s) => s.active !== null);
   const root = projects.find((p) => p.id === frontId)?.rootPath ?? null;
 
   useEffect(() => {
@@ -70,14 +67,14 @@ export function Omnibox({ commands }: { commands: CommandSpec[] }) {
   const files = listing && listing.root === root ? listing.files : NO_FILES;
   const groups = useMemo(() => {
     if (!open) return [];
-    const usable = commands.filter((c) => c.id !== "view.search" && (hasFile || !NEEDS_FILE.has(c.id)));
+    const usable = commands.filter((c) => c.id !== "view.search" && c.enabled?.() !== false);
     // Open projects first, in the sidebar's order.
     const sorted = [
       ...openIds.map((id) => projects.find((p) => p.id === id)).filter((p): p is Project => p !== undefined),
       ...projects.filter((p) => !openIds.includes(p.id)),
     ];
     return rowsFor(query, { commands: usable, projects: sorted, frontId, root, files, recents });
-  }, [open, query, commands, hasFile, projects, openIds, frontId, root, files, recents]);
+  }, [open, query, commands, projects, openIds, frontId, root, files, recents]);
   const rows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
 
   useEffect(() => {

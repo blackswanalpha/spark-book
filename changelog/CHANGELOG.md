@@ -31,6 +31,8 @@ One window with every open project beside the others, and three new surfaces: so
 
 - **The Projects window and one window per project are gone.** The sidebar replaces them.
 - **The ways to show a file sit side by side in the top bar**, and only those that suit the file.
+- **The menu greys out what would do nothing**, and Ctrl+K leaves it out. Both go by the file and the view in front.
+- **Ctrl+K puts a file or project of the name you typed before making a new one.**
 - **Closing a tab, a project or the window goes through one check for unsaved changes** that covers every open project. It waits for notes and cards still being written.
 - **No welcome steps before the first file.** The start page offers the same choices.
 - **The opening screen lasts as long as loading does**, not a fixed second.
@@ -63,6 +65,9 @@ One window with every open project beside the others, and three new surfaces: so
 - **Keys typed while a shell starts reach it.** They were dropped.
 - **Copying or deleting a link leaves its target alone.**
 - **A file or folder that moves keeps its open tabs.**
+- **The keyboard stays in the text** after a menu, a dialog, a date or a switch of view. Save As followed by Escape also lost the selection.
+- **Renaming a project from its menu works.** The name field closed as soon as it opened.
+- **Menus, the search box and Settings stay inside the window** when it is narrow or zoomed in.
 - **Layouts fit at every text size on Linux.** With larger desktop text a narrow window got the wide layout and cut controls off.
 
 ---

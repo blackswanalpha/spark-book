@@ -5,8 +5,8 @@
 .app {
   position: relative;
   display: flex;
-  /* Percentages, not 100vh/100vw: under View → Zoom (CSS zoom on
-     <html>) viewport units scale with the zoom and the shell would
+  /* Percentages, not 100vh/100vw: in a plain browser View → Zoom is CSS
+     zoom on <html>, which scales viewport units too, and the shell would
      overflow the window. html/body/#root are already 100% tall. */
   height: 100%;
   width: 100%;

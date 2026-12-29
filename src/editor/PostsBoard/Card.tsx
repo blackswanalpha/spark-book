@@ -6,6 +6,7 @@ import { useMemo, useRef, useState } from "react";
 import { DropdownContent, DropdownRoot, DropdownTrigger, type DropdownEntry } from "@ui/Dropdown";
 import { Icon } from "@ui/Icon";
 import { Popover, PopoverAnchor, PopoverContent } from "@ui/Popover";
+import { useFocusReturn } from "@ui/useFocusReturn";
 import { PLATFORMS } from "@/content/platforms";
 import { overLimit, POST_STATUSES, threadsOf, type Post, type PostStatus } from "@/content/post";
 import { DatePicker } from "../SocialComposer/DateField";
@@ -35,6 +36,7 @@ export function Card({ path, post, on, lifted, onOpen, onStatus, onDate, onStep,
   const [menu, setMenu] = useState(false);
   const [dating, setDating] = useState(false);
   const wantsDate = useRef(false);
+  const returnFocus = useFocusReturn(dating);
 
   const title = titleOf(path, post);
   const [over, threads] = useMemo(() => [overLimit(post), threadsOf(post)], [post]);
@@ -72,7 +74,7 @@ export function Card({ path, post, on, lifted, onOpen, onStatus, onDate, onStep,
           onKeyDown={(e) => { if (mine(e) && e.altKey && e.key.startsWith("Arrow") && onStep(e.key)) e.preventDefault(); }}
         >
           <button type="button" className="pb-card__open" data-path={path} title={title} onClick={onOpen}>
-            <span className="pb-card__title">{title}</span>
+            <span className="pb-card__title" dir="auto">{title}</span>
             <span className="pb-card__meta">
               {on === "day" && (
                 <>
@@ -126,6 +128,7 @@ export function Card({ path, post, on, lifted, onOpen, onStatus, onDate, onStep,
           e.preventDefault();
           (e.currentTarget as HTMLElement).querySelector<HTMLElement>('.soc-cal__day[tabindex="0"]')?.focus();
         }}
+        onCloseAutoFocus={returnFocus}
       >
         <DatePicker value={post.date} onChange={onDate} onDone={() => setDating(false)} />
       </PopoverContent>

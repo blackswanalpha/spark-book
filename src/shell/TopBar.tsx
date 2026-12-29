@@ -14,8 +14,9 @@ import { MenuBar } from "./MenuBar";
 import { isMac } from "./shortcuts";
 import "./TopBar.css";
 
-/** Below it the views are icons only, see ViewSwitch.css. */
-const STEPS = [721];
+/** Below the first the views are icons only, see ViewSwitch.css. Below the
+    second the open menu hangs under its button, see MenuBar.css. */
+const STEPS = [721, 961];
 
 export interface TopBarProps {
   project: string | null;
@@ -62,7 +63,7 @@ export function TopBar({ project, folder, file, dirty, sidebarHidden, onShowSide
           <Icon name="sidebar-toggle" size={16} />
         </button>
       )}
-      <MenuBar commands={commands} hasActiveDoc={file !== null} />
+      <MenuBar commands={commands} />
       <div className="topbar__where" data-tauri-drag-region>
         {project && (
           <button

@@ -9,6 +9,8 @@
         pushed to the bottom of an otherwise empty sheet.
      3. A mobile width or height could not be typed: every keystroke
         was held to the limits, so "4" was already 280.
+     4. It was placed at launch, so in a window made smaller since, or
+        zoomed in, it opened over the edge.
 
    jsdom does no layout, so (2) is asserted structurally — the two
    rows the grid is declared for are the header and the section
@@ -129,6 +131,43 @@ describe("SettingsDialog", () => {
     expect(inFlow.map((c) => c.className)).toEqual(["settings__head", "settings__layout"]);
     // The description must be inside the header, not a third row of its own.
     expect(header().querySelector(".settings__desc")).not.toBeNull();
+  });
+});
+
+describe("where the sheet opens", () => {
+  const show = (isOpen: boolean) => (
+    <ThemeProvider>
+      <SettingsDialog open={isOpen} onOpenChange={() => {}} />
+    </ThemeProvider>
+  );
+  const resize = (w: number, h: number) => {
+    window.innerWidth = w;
+    window.innerHeight = h;
+    fireEvent(window, new Event("resize"));
+  };
+  const { innerWidth, innerHeight } = window;
+  afterEach(() => resize(innerWidth, innerHeight));
+
+  it("is the middle of the window as it is now", () => {
+    resize(1280, 800);
+    const { rerender } = render(show(false));
+    resize(700, 500);
+    rerender(show(true));
+    const { left, top, width, height } = sheet().style;
+    expect(parseFloat(left) * 2 + parseFloat(width)).toBe(700);
+    expect(parseFloat(top) * 2 + parseFloat(height)).toBe(500);
+  });
+
+  it("is where it was put, once it was moved", () => {
+    resize(1280, 800);
+    const { rerender } = render(show(true));
+    const [x, y] = [px(sheet(), "left"), px(sheet(), "top")];
+    fireEvent.pointerDown(header(), { clientX: 300, clientY: 200, pointerId: 1 });
+    fireEvent.pointerMove(header(), { clientX: 200, clientY: 150, pointerId: 1 });
+    fireEvent.pointerUp(header(), { pointerId: 1 });
+    rerender(show(false));
+    rerender(show(true));
+    expect([px(sheet(), "left"), px(sheet(), "top")]).toEqual([x - 100, y - 50]);
   });
 });
 

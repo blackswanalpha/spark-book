@@ -10,7 +10,7 @@ const scrolledTo = vi.fn((_el: Element) => {});
 
 const COMMANDS: CommandSpec[] = [
   { id: "edit.find", title: "Find", run: () => screen.getByLabelText("find").focus() },
-  { id: "file.save", title: "Save", run: () => ran("file.save") },
+  { id: "file.save", title: "Save", enabled: () => useDocs.getState().active !== null, run: () => ran("file.save") },
   ...Array.from({ length: 72 }, (_, i) => ({ id: `cmd.${i}`, title: `Command ${i}`, run: () => ran(`cmd.${i}`) })),
 ];
 
@@ -87,7 +87,7 @@ describe("Omnibox", () => {
     expect(rows()).toHaveLength(COMMANDS.length);
   });
 
-  it("leaves out what needs an open file when there is none", async () => {
+  it("leaves out a command that would do nothing now", async () => {
     useDocs.setState({ docs: {}, order: [], active: null });
     render(<Shell />);
     await open(">save");

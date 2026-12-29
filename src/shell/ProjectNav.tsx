@@ -7,6 +7,7 @@
    project, or the agent waiting there, is one click away too.
    ============================================================ */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import { DropdownContent, DropdownRoot, DropdownTrigger, type DropdownEntry } from "@ui/Dropdown";
 import { FileIcon } from "@ui/FileIcon";
@@ -124,6 +125,8 @@ function ProjectGroup({ project, index, count, branch, front, folded, onFold }: 
   const [all, setAll] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
+  const wantsName = useRef(false);
+  const mainRef = useRef<HTMLButtonElement | null>(null);
 
   const total = shells.length + files.length;
   const shown = all ? files : files.slice(0, Math.max(0, MAX_CHILDREN - shells.length));
@@ -152,6 +155,11 @@ function ProjectGroup({ project, index, count, branch, front, folded, onFold }: 
     }
     setDraft(null);
   };
+  /** Done from the keyboard, which goes to the row the field stood in for. */
+  const endName = (keep: boolean) => {
+    flushSync(() => { if (keep) commitName(); else setDraft(null); });
+    mainRef.current?.focus();
+  };
 
   const entries: DropdownEntry[] = [
     { id: "shell", label: "New terminal", icon: "terminal" },
@@ -168,7 +176,7 @@ function ProjectGroup({ project, index, count, branch, front, folded, onFold }: 
   ];
   const onMenu = async (choice: string) => {
     const { moveOpen } = useProjects.getState();
-    if (choice === "rename") setDraft(name);
+    if (choice === "rename") wantsName.current = true;
     else if (choice === "up") moveOpen(id, index - 1);
     else if (choice === "down") moveOpen(id, index + 1);
     else if (choice === "close") window.dispatchEvent(new CustomEvent("spark:project:close", { detail: { id } }));
@@ -209,12 +217,15 @@ function ProjectGroup({ project, index, count, branch, front, folded, onFold }: 
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commitName}
             onKeyDown={(e) => {
-              if (e.key === "Enter") commitName();
-              else if (e.key === "Escape") setDraft(null);
+              if (e.key !== "Enter" && e.key !== "Escape") return;
+              // Or the same key presses the row that takes the focus.
+              e.preventDefault();
+              endName(e.key === "Enter");
             }}
           />
         ) : (
           <button
+            ref={mainRef}
             type="button"
             className="pnav__main"
             aria-current={front ? "true" : undefined}
@@ -246,7 +257,16 @@ function ProjectGroup({ project, index, count, branch, front, folded, onFold }: 
               <Icon name="more" size={14} />
             </button>
           </DropdownTrigger>
-          <DropdownContent entries={entries} onSelect={(c) => void onMenu(c)} />
+          <DropdownContent
+            entries={entries}
+            onSelect={(c) => void onMenu(c)}
+            onCloseAutoFocus={(e) => {
+              if (!wantsName.current) return;
+              wantsName.current = false;
+              e.preventDefault();
+              setDraft(name);
+            }}
+          />
         </DropdownRoot>
       </div>
 

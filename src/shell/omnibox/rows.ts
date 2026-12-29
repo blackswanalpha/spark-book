@@ -79,6 +79,21 @@ function parseCreate(q: string): { kind: CreateKind; title: string } | null {
   return spec ? { kind: spec.id, title: (m?.[2] ?? "").trim() } : null;
 }
 
+/** The words of a file's or a project's name. The ending is not one: every
+    post would be called "post". */
+function wordsOf(name: string): string[] {
+  const ending = CREATE.find((c) => name.toLowerCase().endsWith(c.ending))?.ending.length ?? /\.[^.]*$/.exec(name)?.[0].length ?? 0;
+  return name.slice(0, name.length - ending).replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().split(/[^\p{L}\p{N}]+/u);
+}
+
+/** Whether a name answers a word that also says what to make: "script" is
+    in script.md. Half a word, "doc", may be the start of either. */
+function isNamed(name: string, q: string): boolean {
+  const word = q.toLowerCase();
+  const whole = CREATE.some((c) => c.label === word || c.keywords.includes(word));
+  return wordsOf(name).some((w) => (whole ? w === word : w.startsWith(word)));
+}
+
 const createRow = (kind: CreateKind, title: string): Row => {
   const spec = CREATE.find((c) => c.id === kind)!;
   return {
@@ -108,27 +123,40 @@ export function rowsFor(input: string, s: Sources): Group[] {
     ].filter((g) => g.rows.length > 0);
   }
 
+  const wanted = parseCreate(q);
+  /** With nothing but that word typed, what is there already comes first. */
+  const named = (name: string) => wanted !== null && !/\s/.test(q) && isNamed(name, q);
+  const lead = <T,>(all: T[], is: (t: T) => boolean) => [...all.filter(is), ...all.filter((t) => !is(t))];
+
   const at = parseQuickOpen(q);
   const base = s.root ? `${s.root.replace(/\/$/, "")}/` : "";
+  const rank = (paths: string[], recent: string[], max: number) =>
+    lead(rankFiles(at.text, paths, recent, Infinity), (r) => named(nameOf(r.path))).slice(0, max);
   const recentIn = s.recents.filter((p) => base && p.startsWith(base)).map((p) => p.slice(base.length));
-  const files = rankFiles(at.text, s.files, recentIn, MAX.files).map(({ path, positions }) => {
+  const files = rank(s.files, recentIn, MAX.files).map(({ path, positions }) => {
     const start = path.length - nameOf(path).length;
     const row = fileRow(path, positions.filter((i) => i >= start).map((i) => i - start), at);
     return { ...row, id: `file:${base}${path}`, action: { ...row.action, path: base + path } as Action };
   });
   // Recent files elsewhere, which the project's own list cannot hold.
-  const elsewhere = rankFiles(at.text, s.recents.filter((p) => !base || !p.startsWith(base)), [], 3).map((r) => fileRow(r.path));
+  const elsewhere = rank(s.recents.filter((p) => !base || !p.startsWith(base)), [], 3).map((r) => fileRow(r.path));
+  const fileRows = lead([...files, ...elsewhere], (r) => named(r.title));
+  // The project in front is no place to go.
+  const isNext = ({ row }: { row: Project }) => row.id !== s.frontId && named(row.name);
+  const projects = lead(filterRows(s.projects, q).filter((m) => m.nameHits.length > 0 || q.length > 2), isNext);
 
-  const wanted = parseCreate(q);
   const commands = matchCommands(s.commands, q);
   const groups: (Group & { score: number })[] = [
     { title: "Create", score: wanted ? 1000 : -1, rows: wanted ? [createRow(wanted.kind, wanted.title)] : [] },
     { title: "Commands", score: commands[0]?.score ?? 0, rows: commands.slice(0, MAX.commands).map((m) => m.row) },
     {
-      title: "Projects", score: 500,
-      rows: filterRows(s.projects, q).filter((m) => m.nameHits.length > 0 || q.length > 2).slice(0, MAX.projects).map((m) => projectRow(m.row, m.nameHits)),
+      title: "Projects", score: projects.some(isNext) ? 1002 : 500,
+      rows: projects.slice(0, MAX.projects).map((m) => projectRow(m.row, m.nameHits)),
     },
-    { title: "Files", score: files.length ? fuzzyMatch(at.text, files[0].title)?.score ?? 0 : 0, rows: [...files, ...elsewhere] },
+    {
+      title: "Files", rows: fileRows,
+      score: fileRows.some((r) => named(r.title)) ? 1001 : files.length ? fuzzyMatch(at.text, files[0].title)?.score ?? 0 : 0,
+    },
   ];
   groups.sort((a, b) => b.score - a.score);
 

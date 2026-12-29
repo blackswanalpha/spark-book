@@ -3,7 +3,7 @@
    Central command table consumed by the palette, the menu,
    the title bar's MenuMirror, and keybinding dispatch.
    ============================================================ */
-import { useDocs, viewsOf, type DocMode } from "@store/documents";
+import { isStreamMode, switchableModes, useDocs, viewsOf, type DocMode } from "@store/documents";
 import { useTerminal, activeSession } from "@store/terminal";
 import { openFileDialog, openFolderDialog } from "@bridge/commands";
 import { openPath, reopenClosedTab } from "@shell/openDocument";
@@ -11,6 +11,8 @@ import { hostErrorMessage } from "@bridge/checkpoint";
 import { AGENTS, startAgent } from "@shell/agents";
 import { CREATE, create } from "@shell/create";
 import { save, saveAs } from "@shell/save";
+import { canFormat } from "@editor/CodeEditor/format";
+import { langIdOf } from "@editor/CodeEditor/languages";
 import { useProjects } from "@store/projects";
 import { mirrorProject } from "@shell/checkpointManager";
 import { projectRoot } from "@shell/project/ProjectPicker";
@@ -23,6 +25,10 @@ export interface CommandSpec {
   icon?: string;
   shortcut?: string;
   keywords?: string[];
+  /** Whether it would do something now. Without it, it always does. The
+      menu greys out what would not, the search box leaves it out, and
+      `run` does nothing. */
+  enabled?: () => boolean;
   run: () => unknown;
 }
 
@@ -45,23 +51,60 @@ function offer(name: string, doc: { id: string; mode: DocMode }): boolean {
   return free && !["imageedit", "video", "audio"].includes(doc.mode);
 }
 
+const front = () => {
+  const { docs, active } = useDocs.getState();
+  return active ? docs[active] ?? null : null;
+};
+const hasFile = () => front() !== null;
+
+/* What the surfaces answer. Each listens for the commands it knows, so
+   one that is not named here would hear nothing. */
+const shownAs = (...modes: DocMode[]) => modes.some((mode) => mode === front()?.mode);
+/** What only the surface knows, such as a rich page that is read-only. */
+const onScreen = (selector: string) => document.querySelector(selector) !== null;
+const hasLines = () => shownAs("markdown", "code", "html");
+const hasRichPage = () => shownAs("rich") && onScreen(".rich-editor .ProseMirror");
+const hasText = () => hasLines() || hasRichPage();
+const canWriteRich = () => hasRichPage() && onScreen('.rich-editor .ProseMirror[contenteditable="true"]');
+const canReplace = () => hasLines() || canWriteRich();
+const hasFormats = () => shownAs("markdown") || canWriteRich();
+const canWrap = () => shownAs("markdown", "code") || hasRichPage() || (shownAs("svg") && onScreen(".svg-editor__source"));
+
+/** An editor may keep steps of its own, so it is always asked. A viewer has
+    only what an editor of the same file left in the store. */
+const canStep = (way: "past" | "future") => () => {
+  const doc = front();
+  if (!doc) return false;
+  if (doc.mode === "rich") return canWriteRich();
+  return !shownAs("image", "pdf") || (useDocs.getState().history[doc.id]?.[way].length ?? 0) > 0;
+};
+
 export function buildCommands(): CommandSpec[] {
+  return allCommands().map((c) => ({ ...c, run: () => (c.enabled?.() === false ? undefined : c.run()) }));
+}
+
+function allCommands(): CommandSpec[] {
   /** Go `step` tabs along, around the ends. */
   const cycleTab = (step: 1 | -1) => () => {
     const { order, active, setActive } = useDocs.getState();
-    if (order.length === 0) return;
     // From the project's page the first step lands on an end of the strip.
     const at = active ? order.indexOf(active) : step > 0 ? -1 : 0;
     setActive(order[(at + step + order.length) % order.length]);
   };
-  const active = () => {
-    const a = useDocs.getState().active;
-    return a ? useDocs.getState().docs[a] : null;
+  const canCycleTab = () => {
+    const { order, active } = useDocs.getState();
+    return order.length > (active ? 1 : 0);
   };
-  const runIfActive = (fn: (a: NonNullable<ReturnType<typeof active>>) => void) => () => {
-    const a = active();
+  const hasShells = (count: number) => () => useTerminal.getState().sessions.length >= count;
+  const hasProject = () => useProjects.getState().activeId !== null;
+  const runIfActive = (fn: (a: NonNullable<ReturnType<typeof front>>) => void) => () => {
+    const a = front();
     if (a) fn(a);
   };
+  const showAs = (mode: DocMode): Pick<CommandSpec, "enabled" | "run"> => ({
+    enabled: () => { const a = front(); return a !== null && a.mode !== mode && switchableModes(a).includes(mode); },
+    run: runIfActive((a) => useDocs.getState().setMode(a.id, mode)),
+  });
 
   return [
     {
@@ -101,12 +144,14 @@ export function buildCommands(): CommandSpec[] {
       id: "terminal.next", title: "Terminal: Next Tab", category: "Terminal",
       icon: "arrow-right", shortcut: mod("PageDown"),
       keywords: ["terminal", "tab", "next", "switch", "shell"],
+      enabled: hasShells(2),
       run: () => { window.dispatchEvent(new CustomEvent("spark:terminal:cycle", { detail: { step: 1 } })); },
     },
     {
       id: "terminal.prev", title: "Terminal: Previous Tab", category: "Terminal",
       icon: "arrow-left", shortcut: mod("PageUp"),
       keywords: ["terminal", "tab", "previous", "switch", "shell"],
+      enabled: hasShells(2),
       run: () => { window.dispatchEvent(new CustomEvent("spark:terminal:cycle", { detail: { step: -1 } })); },
     },
     {
@@ -123,6 +168,7 @@ export function buildCommands(): CommandSpec[] {
       id: "terminal.close", title: "Terminal: Close Tab", category: "Terminal",
       icon: "close",
       keywords: ["terminal", "tab", "close", "kill", "exit", "shell"],
+      enabled: hasShells(1),
       run: () => {
         const s = activeSession();
         if (s) useTerminal.getState().closeSession(s.id);
@@ -156,11 +202,13 @@ export function buildCommands(): CommandSpec[] {
     {
       id: "view.toggleWordWrap", title: "Toggle Word Wrap", category: "View",
       icon: "mode-rich",
+      enabled: canWrap,
       run: () => { window.dispatchEvent(new CustomEvent("spark:view:toggleWordWrap")); },
     },
     {
       id: "view.togglePreview", title: "Toggle Preview", category: "View",
       icon: "mode-markdown",
+      enabled: () => shownAs("markdown"),
       run: () => { window.dispatchEvent(new CustomEvent("spark:view:togglePreview")); },
     },
     {
@@ -184,31 +232,31 @@ export function buildCommands(): CommandSpec[] {
     {
       id: "view.switchMode", title: "Switch Mode (cycle)", category: "View",
       icon: "mode-code",
+      enabled: () => { const a = front(); return a !== null && viewsOf(a).length > 1; },
       run: () => {
-        const a = active(); if (!a) return;
+        const a = front(); if (!a) return;
         const order = viewsOf(a);
-        if (order.length < 2) return;
         const at = order.indexOf(a.mode);
         const next = order[(at < 0 ? 0 : at + 1) % order.length];
         useDocs.getState().setMode(a.id, next);
       },
     },
     { id: "view.markdown", title: "Switch to Markdown", category: "View", icon: "mode-markdown",
-      run: runIfActive((a) => { useDocs.getState().setMode(a.id, "markdown"); }) },
+      ...showAs("markdown") },
     { id: "view.rich",     title: "Switch to Rich Text", category: "View", icon: "mode-rich",
-      run: runIfActive((a) => { useDocs.getState().setMode(a.id, "rich"); }) },
+      ...showAs("rich") },
     { id: "view.html",     title: "Switch to HTML Preview", category: "View", icon: "mode-html",
-      run: runIfActive((a) => { useDocs.getState().setMode(a.id, "html"); }) },
+      ...showAs("html") },
     { id: "view.svg",      title: "Switch to SVG Editor", category: "View", icon: "mode-svg",
-      run: runIfActive((a) => { useDocs.getState().setMode(a.id, "svg"); }) },
+      ...showAs("svg") },
     { id: "view.code",     title: "Switch to Code",      category: "View", icon: "mode-code",
-      run: runIfActive((a) => { useDocs.getState().setMode(a.id, "code"); }) },
+      ...showAs("code") },
     { id: "view.image",    title: "Switch to Image Viewer", category: "View", icon: "mode-image",
       keywords: ["picture", "photo", "png", "jpeg", "preview"],
-      run: runIfActive((a) => { useDocs.getState().setMode(a.id, "image"); }) },
+      ...showAs("image") },
     { id: "view.imageEdit", title: "Switch to Image Editor", category: "View", icon: "mode-imageedit",
       keywords: ["paint", "retouch", "layers", "photoshop", "brush"],
-      run: runIfActive((a) => { useDocs.getState().setMode(a.id, "imageedit"); }) },
+      ...showAs("imageedit") },
 
     {
       id: "file.new", title: "New Untitled File", category: "File",
@@ -259,6 +307,7 @@ export function buildCommands(): CommandSpec[] {
       id: "project.close", title: "Close Project", category: "File",
       icon: "close",
       keywords: ["project", "workspace", "close folder"],
+      enabled: hasProject,
       run: () => { window.dispatchEvent(new CustomEvent("spark:project:close")); },
     },
     {
@@ -294,6 +343,7 @@ export function buildCommands(): CommandSpec[] {
       id: "project.togglePin", title: "Pin / Unpin Current Project", category: "File",
       icon: "pin",
       keywords: ["project", "pin", "favourite", "favorite", "keep"],
+      enabled: hasProject,
       run: () => {
         const id = useProjects.getState().activeId;
         const updated = id ? useProjects.getState().togglePin(id) : null;
@@ -309,66 +359,78 @@ export function buildCommands(): CommandSpec[] {
     {
       id: "file.save", title: "Save", category: "File",
       icon: "save", shortcut: mod("S"),
-      run: () => { const a = active(); return a && save(a.id); },
+      enabled: hasFile,
+      run: () => { const a = front(); return a && save(a.id); },
     },
     {
       id: "file.saveAs", title: "Save As…", category: "File",
       icon: "save", shortcut: mod("Shift+S"),
-      run: () => { const a = active(); return a && saveAs(a.id); },
+      enabled: hasFile,
+      run: () => { const a = front(); return a && saveAs(a.id); },
     },
     {
       id: "file.revert", title: "Revert File", category: "File",
       icon: "refresh",
-      run: attempt("Could not revert", async () => { const a = active(); if (a) await useDocs.getState().revert(a.id); }),
+      enabled: () => { const a = front(); return a !== null && a.path !== null && !isStreamMode(a.mode); },
+      run: attempt("Could not revert", async () => { const a = front(); if (a) await useDocs.getState().revert(a.id); }),
     },
     {
       id: "tab.close", title: "Close Tab", category: "File",
       icon: "close", shortcut: mod("W"),
-      run: () => { const a = active(); if (a) window.dispatchEvent(new CustomEvent("spark:tab:close:request", { detail: { id: a.id } })); },
+      enabled: hasFile,
+      run: () => { const a = front(); if (a) window.dispatchEvent(new CustomEvent("spark:tab:close:request", { detail: { id: a.id } })); },
     },
     {
       id: "tab.reopen", title: "Reopen Closed Tab", category: "File",
       icon: "history", shortcut: mod("Shift+T"),
       keywords: ["tab", "undo close", "restore"],
+      enabled: () => { const { closed, project } = useDocs.getState(); return closed.some((t) => t.project === project); },
       run: attempt("Could not reopen the tab", reopenClosedTab),
     },
-    { id: "view.home", title: "Project Home", category: "View", icon: "home", shortcut: "Alt+Home", keywords: ["dashboard", "posts", "calendar", "tasks", "start"], run: () => useDocs.getState().showHome() },
-    { id: "tab.next", title: "Next Tab", category: "View", icon: "arrow-right", shortcut: "Ctrl+Tab", run: cycleTab(1) },
-    { id: "tab.prev", title: "Previous Tab", category: "View", icon: "arrow-left", shortcut: "Ctrl+Shift+Tab", run: cycleTab(-1) },
+    { id: "view.home", title: "Project Home", category: "View", icon: "home", shortcut: "Alt+Home", keywords: ["dashboard", "posts", "calendar", "tasks", "start"], enabled: hasFile, run: () => useDocs.getState().showHome() },
+    { id: "tab.next", title: "Next Tab", category: "View", icon: "arrow-right", shortcut: "Ctrl+Tab", enabled: canCycleTab, run: cycleTab(1) },
+    { id: "tab.prev", title: "Previous Tab", category: "View", icon: "arrow-left", shortcut: "Ctrl+Shift+Tab", enabled: canCycleTab, run: cycleTab(-1) },
 
     /* An editor with a history of its own takes the event. The rest is the
        store's, which would undo an editor's undo. */
     { id: "edit.undo", title: "Undo", category: "Edit", icon: "undo",  shortcut: mod("Z"),
+      enabled: canStep("past"),
       run: runIfActive((a) => {
         if (offer("spark:surface:undo", a)) useDocs.getState().undo(a.id);
       }) },
     { id: "edit.redo", title: "Redo", category: "Edit", icon: "redo",  shortcut: mod("Shift+Z"),
+      enabled: canStep("future"),
       run: runIfActive((a) => {
         if (offer("spark:surface:redo", a)) useDocs.getState().redo(a.id);
       }) },
     {
       id: "code.goToLine", title: "Go to Line", category: "Edit",
-      icon: "search", shortcut: mod("G"),
+      icon: "go-to-line", shortcut: mod("G"),
+      enabled: () => shownAs("code"),
       run: () => { window.dispatchEvent(new CustomEvent("spark:code:gotoLine")); },
     },
     {
       id: "code.toggleComment", title: "Toggle Line Comment", category: "Edit",
-      icon: "quote", shortcut: mod("/"),
+      icon: "comment", shortcut: mod("/"),
+      enabled: () => shownAs("code"),
       run: () => { window.dispatchEvent(new CustomEvent("spark:code:toggleComment")); },
     },
     {
       id: "code.format", title: "Format Code", category: "Edit",
-      icon: "code", shortcut: mod("Shift+I"),
+      icon: "format", shortcut: mod("Shift+I"),
+      enabled: () => { const a = front(); return a?.mode === "code" && canFormat(langIdOf(a.name, a.language, a.raw) ?? ""); },
       run: () => { window.dispatchEvent(new CustomEvent("spark:code:format")); },
     },
     {
       id: "edit.find", title: "Find", category: "Edit",
       icon: "search", shortcut: mod("F"),
+      enabled: hasText,
       run: () => { window.dispatchEvent(new CustomEvent("spark:edit:find")); },
     },
     {
       id: "edit.replace", title: "Replace", category: "Edit",
       icon: "search", shortcut: mod("H"),
+      enabled: canReplace,
       run: () => { window.dispatchEvent(new CustomEvent("spark:edit:replace")); },
     },
 
@@ -376,62 +438,76 @@ export function buildCommands(): CommandSpec[] {
     {
       id: "selection.selectAll", title: "Select All", category: "Selection",
       icon: "search", shortcut: mod("A"),
+      enabled: hasText,
       run: () => { window.dispatchEvent(new CustomEvent("spark:selection:selectAll")); },
     },
     {
       id: "selection.copyLineUp", title: "Copy Line Up", category: "Selection",
       icon: "undo", shortcut: mod("Shift+Alt+Up"),
+      enabled: hasLines,
       run: () => { window.dispatchEvent(new CustomEvent("spark:selection:copyLineUp")); },
     },
     {
       id: "selection.copyLineDown", title: "Copy Line Down", category: "Selection",
       icon: "chevron-down", shortcut: mod("Shift+Alt+Down"),
+      enabled: hasLines,
       run: () => { window.dispatchEvent(new CustomEvent("spark:selection:copyLineDown")); },
     },
     {
       id: "selection.moveLineUp", title: "Move Line Up", category: "Selection",
       icon: "undo", shortcut: "Alt+Up",
+      enabled: hasLines,
       run: () => { window.dispatchEvent(new CustomEvent("spark:selection:moveLineUp")); },
     },
     {
       id: "selection.moveLineDown", title: "Move Line Down", category: "Selection",
       icon: "chevron-down", shortcut: "Alt+Down",
+      enabled: hasLines,
       run: () => { window.dispatchEvent(new CustomEvent("spark:selection:moveLineDown")); },
     },
 
     /* ---------- Format ---------- */
     { id: "format.bold",        title: "Toggle Bold",        category: "Format", icon: "bold",        shortcut: mod("B"),
+      enabled: hasFormats,
       run: runIfActive((a) => emitFormat(a.mode, "bold")) },
     { id: "format.italic",      title: "Toggle Italic",      category: "Format", icon: "italic",      shortcut: mod("I"),
+      enabled: hasFormats,
       run: runIfActive((a) => emitFormat(a.mode, "italic")) },
     { id: "format.inlineCode",  title: "Toggle Inline Code", category: "Format", icon: "code",
       shortcut: mod("E"),
+      enabled: hasFormats,
       run: runIfActive((a) => emitFormat(a.mode, "inlineCode")) },
     { id: "format.link",        title: "Toggle Link",        category: "Format", icon: "link",        shortcut: mod("K"),
+      enabled: hasFormats,
       run: runIfActive((a) => emitFormat(a.mode, "link")) },
     {
       id: "format.headingPromote", title: "Promote Heading", category: "Format",
       icon: "h1", shortcut: mod("["),
+      enabled: hasFormats,
       run: runIfActive((a) => emitFormat(a.mode, "headingPromote")),
     },
     {
       id: "format.headingDemote", title: "Demote Heading", category: "Format",
       icon: "h3", shortcut: mod("]"),
+      enabled: hasFormats,
       run: runIfActive((a) => emitFormat(a.mode, "headingDemote")),
     },
     {
       id: "format.listBullet", title: "Bullet List", category: "Format",
       icon: "list-ul", shortcut: mod("Shift+8"),
+      enabled: hasFormats,
       run: runIfActive((a) => emitFormat(a.mode, "listBullet")),
     },
     {
       id: "format.listNumber", title: "Numbered List", category: "Format",
       icon: "list-ol", shortcut: mod("Shift+7"),
+      enabled: hasFormats,
       run: runIfActive((a) => emitFormat(a.mode, "listNumber")),
     },
     {
       id: "format.quote", title: "Block Quote", category: "Format",
       icon: "quote", shortcut: mod("Shift+."),
+      enabled: hasFormats,
       run: runIfActive((a) => emitFormat(a.mode, "quote")),
     },
 
@@ -487,8 +563,6 @@ type FormatKind =
   | "headingPromote" | "headingDemote" | "listBullet" | "listNumber" | "quote";
 
 function emitFormat(mode: DocMode, kind: FormatKind) {
-  const prefix = mode === "markdown" ? "spark:md:format"
-               : mode === "rich"     ? "spark:rich:format"
-               :                       "spark:code:format";
+  const prefix = mode === "rich" ? "spark:rich:format" : "spark:md:format";
   window.dispatchEvent(new CustomEvent(`${prefix}:${kind}`));
 }

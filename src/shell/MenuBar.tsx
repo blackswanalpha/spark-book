@@ -2,7 +2,8 @@
    sparkBook · src/shell/MenuBar.tsx
    The application menu. At rest it is one button in the top bar;
    opened, by a click or Alt+<letter>, it unfolds into the row of
-   menus (File, Edit, …) and folds up again when they close.
+   menus (File, Edit, …) and folds up again when they close. Where that
+   row does not fit it hangs under the button instead, see the styles.
 
      • Hovering another menu while one is open switches to it, after
        100 ms so a diagonal move does not flicker.
@@ -10,14 +11,15 @@
      • Every item runs through the "spark:command" event App listens to.
    ============================================================ */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Icon } from "@ui/Icon";
 import { KbdChord } from "@ui/Kbd";
+import { useFocusReturn } from "@ui/useFocusReturn";
 import type { CommandSpec } from "@commands/registry";
 import "./MenuBar.css";
 
 export interface MenuBarProps {
   commands: CommandSpec[];
-  hasActiveDoc?: boolean;
 }
 
 interface TopLevel {
@@ -38,44 +40,9 @@ const TOP_LEVEL_ORDER: { id: string; label: string; mnemonic: string }[] = [
   { id: "Help",      label: "Help",      mnemonic: "H" },
 ];
 
-/* Commands that should be disabled when no document is open. */
-export const NEEDS_FILE: ReadonlySet<string> = new Set([
-  "file.save",
-  "file.saveAs",
-  "file.revert",
-  "tab.close",
-  "edit.undo",
-  "edit.redo",
-  "edit.find",
-  "edit.replace",
-  "code.goToLine",
-  "code.toggleComment",
-  "code.format",
-  "selection.selectAll",
-  "selection.copyLineUp",
-  "selection.copyLineDown",
-  "selection.moveLineUp",
-  "selection.moveLineDown",
-  "view.markdown",
-  "view.rich",
-  "view.code",
-  "view.image",
-  "view.imageEdit",
-  "view.switchMode",
-  "view.togglePreview",
-  "view.toggleWordWrap",
-  "format.bold",
-  "format.italic",
-  "format.inlineCode",
-  "format.link",
-  "format.headingPromote",
-  "format.headingDemote",
-  "format.listBullet",
-  "format.listNumber",
-  "format.quote",
-]);
+const isDisabled = (cmd: CommandSpec) => cmd.enabled?.() === false;
 
-export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
+export function MenuBar({ commands }: MenuBarProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const topRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const itemRefs = useRef<Array<Array<HTMLButtonElement | null>>>([]);
@@ -99,33 +66,40 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
       .filter((tl) => tl.items.length > 0);
   }, [commands]);
 
-  const isDisabled = useCallback(
-    (cmd: CommandSpec) => NEEDS_FILE.has(cmd.id) && !hasActiveDoc,
-    [hasActiveDoc],
-  );
-
   /* ---- open / close helpers ---- */
-  const closeMenu = useCallback((returnFocus = false) => {
-    setOpenIndex(null);
-    setHighlight(0);
-    if (returnFocus) requestAnimationFrame(() => buttonRef.current?.focus());
-  }, []);
+  const open = openIndex !== null;
+  const returnFocus = useFocusReturn(open);
 
+  /** Show a menu and give it the keyboard, however it was asked for. */
   const openMenu = useCallback((index: number) => {
-    setOpenIndex(index);
-    setHighlight(0);
+    flushSync(() => {
+      setOpenIndex(index);
+      setHighlight(0);
+    });
+    topRefs.current[index]?.focus({ preventScroll: true });
   }, []);
 
-  const toggleMenu = useCallback((index: number) => {
-    setOpenIndex((cur) => (cur === index ? null : index));
-    setHighlight(0);
-  }, []);
+  /** Close, with the keyboard back in the text, its caret and selection as
+      they were. */
+  const closeMenu = useCallback(() => {
+    flushSync(() => setOpenIndex(null));
+    returnFocus();
+  }, [returnFocus]);
 
+  const dismiss = useCallback(() => {
+    closeMenu();
+    if (document.activeElement === document.body) buttonRef.current?.focus();
+  }, [closeMenu]);
+
+  /* Closed first: the command acts on the text, and one that moves the
+     keyboard has the last word. */
   const invoke = useCallback((cmd: CommandSpec) => {
     if (isDisabled(cmd)) return;
-    window.dispatchEvent(new CustomEvent("spark:command", { detail: { id: cmd.id } }));
     closeMenu();
-  }, [closeMenu, isDisabled]);
+    // A file that the command opens takes the keyboard only if nothing has it.
+    if (document.activeElement === buttonRef.current) buttonRef.current?.blur();
+    window.dispatchEvent(new CustomEvent("spark:command", { detail: { id: cmd.id } }));
+  }, [closeMenu]);
 
   /* ---- hover-to-switch with grace period ---- */
   const scheduleHoverSwitch = useCallback((index: number) => {
@@ -134,6 +108,9 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
       hoverTimer.current = null;
     }
     if (openIndex == null || openIndex === index) return;
+    // While the button shows, the menu hangs below the names, and the way
+    // to its items leads over them.
+    if (buttonRef.current?.offsetParent) return;
     hoverTimer.current = window.setTimeout(() => {
       openMenu(index);
     }, 100);
@@ -146,20 +123,26 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
     }
   }, []);
 
-  /* ---- click outside ---- */
+  /* ---- while open: a click outside, Escape ---- */
   useEffect(() => {
-    if (openIndex == null) return;
+    if (!open) return;
     const onDocPointer = (e: MouseEvent) => {
-      const root = rootRef.current;
-      if (!root) return;
-      if (e.target instanceof Node && !root.contains(e.target)) {
-        setOpenIndex(null);
-        setHighlight(0);
-      }
+      const inside = [rootRef, buttonRef].some((r) => r.current?.contains(e.target as Node));
+      if (!inside) setOpenIndex(null);
+    };
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      dismiss();
     };
     window.addEventListener("mousedown", onDocPointer);
-    return () => window.removeEventListener("mousedown", onDocPointer);
-  }, [openIndex]);
+    window.addEventListener("keydown", onEscape);
+    return () => {
+      cancelHoverSwitch();
+      window.removeEventListener("mousedown", onDocPointer);
+      window.removeEventListener("keydown", onEscape);
+    };
+  }, [open, dismiss, cancelHoverSwitch]);
 
   /* ---- Alt+<letter> global handler (only when no menu is open) ---- */
   useEffect(() => {
@@ -171,89 +154,84 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
       if (idx >= 0) {
         e.preventDefault();
         openMenu(idx);
-        requestAnimationFrame(() => topRefs.current[idx]?.focus());
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [openMenu, topLevels, openIndex]);
 
-  /* Cleanup any pending hover timer. */
-  useEffect(() => () => {
-    if (hoverTimer.current != null) window.clearTimeout(hoverTimer.current);
-  }, []);
-
-  if (openIndex == null) {
-    return (
+  return (
+    <>
       <button
         ref={buttonRef}
         type="button"
-        className="topbar__btn"
+        className="topbar__btn menubar__button"
         aria-haspopup="menu"
+        aria-expanded={open}
         aria-label="Menu"
         title="Menu (Alt+F)"
-        onClick={() => openMenu(0)}
+        // The text keeps the keyboard, so there is a place to return it to.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => { if (open) dismiss(); else openMenu(0); }}
         onKeyDown={(e) => {
           if (e.key !== "ArrowDown") return;
           e.preventDefault();
           openMenu(0);
-          requestAnimationFrame(() => focusItem(0, 0, 1));
+          focusItem(0, 0, 1);
         }}
       >
         <Icon name="menu" size={16} />
       </button>
-    );
-  }
+      {open && (
+        <div
+          ref={rootRef}
+          className="menubar"
+          role="menubar"
+          aria-label="Application menu"
+          data-tauri-drag-region={false}
+          onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+        >
+          <ul className="menubar__list">
+            {topLevels.map((tl, ti) => {
+              const isOpen = openIndex === ti;
+              return (
+                <li key={tl.id} className="menubar__cell" role="none">
+                  <button
+                    ref={(el) => { topRefs.current[ti] = el; }}
+                    type="button"
+                    role="menuitem"
+                    aria-haspopup="menu"
+                    aria-expanded={isOpen}
+                    className={`menubar__top${isOpen ? " menubar__top--active" : ""}`}
+                    onClick={() => { if (isOpen) dismiss(); else openMenu(ti); }}
+                    onMouseEnter={() => scheduleHoverSwitch(ti)}
+                    onMouseLeave={cancelHoverSwitch}
+                    onKeyDown={(e) => onTopKeyDown(e, ti)}
+                  >
+                    {mnemonic(tl)}
+                  </button>
 
-  return (
-    <div
-      ref={rootRef}
-      className="menubar"
-      role="menubar"
-      aria-label="Application menu"
-      data-tauri-drag-region={false}
-      onMouseDown={(e) => e.stopPropagation()}
-    >
-      <ul className="menubar__list">
-        {topLevels.map((tl, ti) => {
-          const isOpen = openIndex === ti;
-          return (
-            <li key={tl.id} className="menubar__cell" role="none">
-              <button
-                ref={(el) => { topRefs.current[ti] = el; }}
-                type="button"
-                role="menuitem"
-                aria-haspopup="menu"
-                aria-expanded={isOpen}
-                className={`menubar__top${isOpen ? " menubar__top--active" : ""}`}
-                onClick={() => toggleMenu(ti)}
-                onMouseEnter={() => scheduleHoverSwitch(ti)}
-                onMouseLeave={cancelHoverSwitch}
-                onKeyDown={(e) => onTopKeyDown(e, ti)}
-              >
-                {mnemonic(tl)}
-              </button>
-
-              {isOpen && (
-                  <Dropdown
-                    items={tl.items}
-                    isDisabled={isDisabled}
-                    highlight={highlight}
-                    setHighlight={setHighlight}
-                    topIndex={ti}
-                    onInvoke={invoke}
-                    registerItem={(i, el) => {
-                      if (!itemRefs.current[ti]) itemRefs.current[ti] = [];
-                      itemRefs.current[ti][i] = el;
-                    }}
-                    onItemKeyDown={onItemKeyDown}
-                  />
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+                  {isOpen && (
+                    <Dropdown
+                      items={tl.items}
+                      highlight={highlight}
+                      setHighlight={setHighlight}
+                      topIndex={ti}
+                      onInvoke={invoke}
+                      registerItem={(i, el) => {
+                        if (!itemRefs.current[ti]) itemRefs.current[ti] = [];
+                        itemRefs.current[ti][i] = el;
+                      }}
+                      onItemKeyDown={onItemKeyDown}
+                    />
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </>
   );
 
   /* ---- keyboard handlers (defined inline as closures; declared as
@@ -278,34 +256,23 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
       case " ":
         e.preventDefault();
         openMenu(index);
-        // Focus the first item after the dropdown renders.
-        requestAnimationFrame(() => focusItem(index, 0, 1));
+        focusItem(index, 0, 1);
         break;
       case "ArrowUp":
         e.preventDefault();
         openMenu(index);
-        requestAnimationFrame(() => focusItem(index, items.length - 1, -1));
+        focusItem(index, items.length - 1, -1);
         break;
       case "ArrowRight": {
         e.preventDefault();
-        const next = (index + 1) % topLevels.length;
-        topRefs.current[next]?.focus();
-        if (openIndex != null) openMenu(next);
+        openMenu((index + 1) % topLevels.length);
         break;
       }
       case "ArrowLeft": {
         e.preventDefault();
-        const next = (index - 1 + topLevels.length) % topLevels.length;
-        topRefs.current[next]?.focus();
-        if (openIndex != null) openMenu(next);
+        openMenu((index - 1 + topLevels.length) % topLevels.length);
         break;
       }
-      case "Escape":
-        if (openIndex === index) {
-          e.preventDefault();
-          closeMenu(true);
-        }
-        break;
       default:
         if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.length === 1) {
           const letter = e.key.toLowerCase();
@@ -337,16 +304,12 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
       }
       case "ArrowRight": {
         e.preventDefault();
-        const next = (topIndex + 1) % topLevels.length;
-        topRefs.current[next]?.focus();
-        openMenu(next);
+        openMenu((topIndex + 1) % topLevels.length);
         break;
       }
       case "ArrowLeft": {
         e.preventDefault();
-        const next = (topIndex - 1 + topLevels.length) % topLevels.length;
-        topRefs.current[next]?.focus();
-        openMenu(next);
+        openMenu((topIndex - 1 + topLevels.length) % topLevels.length);
         break;
       }
       case "Enter":
@@ -355,14 +318,9 @@ export function MenuBar({ commands, hasActiveDoc = true }: MenuBarProps) {
         invoke(items[itemIndex]);
         break;
       }
-      case "Escape":
-        e.preventDefault();
-        closeMenu(true);
-        break;
       case "Tab":
         // Let Tab move focus naturally and close the menu.
         setOpenIndex(null);
-        setHighlight(0);
         break;
       default:
         if (e.key.length === 1) {
@@ -387,7 +345,6 @@ function mnemonic({ label, mnemonic: letter }: Pick<TopLevel, "label" | "mnemoni
 
 interface DropdownProps {
   items: CommandSpec[];
-  isDisabled: (c: CommandSpec) => boolean;
   highlight: number;
   setHighlight: (i: number) => void;
   topIndex: number;
@@ -397,7 +354,7 @@ interface DropdownProps {
 }
 
 function Dropdown({
-  items, isDisabled, highlight, setHighlight,
+  items, highlight, setHighlight,
   topIndex, onInvoke, registerItem, onItemKeyDown,
 }: DropdownProps) {
   return (

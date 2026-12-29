@@ -6,6 +6,7 @@
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
 import { Dialog } from "./Dialog";
 
 afterEach(cleanup);
@@ -94,6 +95,26 @@ describe("closing a dialog", () => {
     press(document.activeElement!, "Escape");
     await settled();
     expect(document.activeElement).toBe(editor());
+  });
+
+  it("puts the selected words back with it in a text editor", async () => {
+    // The browser starts at the top of a text that is focused again, and
+    // the editor took that for a new selection when it heard of it first.
+    render(<Shell />);
+    const text = screen.getByLabelText("terminal").parentElement!.appendChild(document.createElement("div"));
+    const view = new EditorView({ doc: "# One\n\nsome words here", selection: { anchor: 7, head: 11 }, parent: text });
+    act(() => view.focus());
+    const item = screen.getByText("Save As");
+    act(() => item.focus());
+    fireEvent.click(item);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("name")));
+    let words = "";
+    view.contentDOM.addEventListener("focus", () => queueMicrotask(() => { words = String(getSelection()); }));
+    press(document.activeElement!, "Escape");
+    await settled();
+    expect(document.activeElement).toBe(view.contentDOM);
+    expect(words).toBe("some");
+    view.destroy();
   });
 
   it("does not guess when the place it came from is gone", async () => {

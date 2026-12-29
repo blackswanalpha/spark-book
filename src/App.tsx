@@ -314,17 +314,18 @@ function Shell() {
     if (looseFile && !isRestoring(LOOSE_ID)) void useExplorer.getState().setRoot(dirName(looseFile));
   }, [looseFile]);
 
-  /* A file that comes to the front takes the keyboard, unless something
-     else has it: the shell being typed in, a dialog, the file tree. */
+  /* A file that comes to the front, or is shown another way, takes the
+     keyboard, unless something else has it: the shell being typed in, a
+     dialog, the file tree. */
   const surfaceRef = useRef<HTMLDivElement | null>(null);
-  const activeId = activeDoc?.id;
+  const shown = activeDoc && `${activeDoc.id} ${activeDoc.mode}`;
   const shellOpen = useTerminal((s) => s.isOpen);
-  const front = useRef({ activeId, shellOpen });
+  const front = useRef({ shown, shellOpen });
   useEffect(() => {
     const was = front.current;
-    front.current = { activeId, shellOpen };
+    front.current = { shown, shellOpen };
     // Hiding the shell gives the keyboard back too. Showing it does not.
-    if (!activeId || (activeId === was.activeId && !(was.shellOpen && !shellOpen))) return;
+    if (!shown || (shown === was.shown && !(was.shellOpen && !shellOpen))) return;
     // Surfaces are split into chunks, so the first of a kind mounts late.
     let tries = 30;
     let timer: ReturnType<typeof setTimeout>;
@@ -337,7 +338,7 @@ function Shell() {
     };
     timer = setTimeout(take);
     return () => clearTimeout(timer);
-  }, [activeId, shellOpen]);
+  }, [shown, shellOpen]);
 
   /* ---------- View ---------- */
 

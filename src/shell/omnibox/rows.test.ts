@@ -33,6 +33,41 @@ describe("rowsFor", () => {
     expect(flat("storyb")[0].action).toEqual({ do: "create", kind: "storyboard", title: "" });
   });
 
+  describe("one word that names a file as well as a kind of thing to make", () => {
+    const first = (q: string, files: string[], projects: Project[] = []) =>
+      rowsFor(q, { ...sources, files, recents: [], projects: [...sources.projects, ...projects] }).flatMap((g) => g.rows)[0];
+
+    it.each([
+      ["script", "script.md"], ["thread", "thread.md"], ["intro", "intro.md"], ["Script", "notes/launch-script.md"],
+      ["thread", "posts/2026-12-30-thread-one.post.md"], ["text", "src/richText.ts"],
+      // A word half typed is as much the start of a name as of a kind.
+      ["doc", "docker-compose.yml"], ["ima", "images.ts"],
+    ])("%s finds %s", (q, file) => {
+      expect(first(q, ["src/save.ts", "scripts/build.ts", file, "a.shots.md"]).action).toMatchObject({ do: "file", path: `/work/teaser/${file}` });
+    });
+
+    it("finds a recent file elsewhere, and another project", () => {
+      const recents = ["/home/me/script.md"];
+      expect(rowsFor("script", { ...sources, recents })[0].rows[0].action).toEqual({ do: "file", path: "/home/me/script.md" });
+      expect(first("script", ["script.md"], [project("/work/script")]).action).toMatchObject({ do: "project", project: { id: "/work/script" } });
+      // The one in front is no place to go.
+      const front = project("/work/script");
+      expect(rowsFor("script", { ...sources, projects: [front], frontId: front.id })[0].rows[0].action).toMatchObject({ do: "create" });
+    });
+
+    it.each([
+      ["post", "posts/2026-12-30-launch.post.md"], ["post", "postcss.config.js"], ["script", "scripts/build.ts"],
+      ["storyboard", "teaser.shots.md"], ["image", "logo.png"], ["png", "logo.png"],
+    ])("%s still creates beside %s", (q, file) => {
+      expect(first(q, [file]).action).toMatchObject({ do: "create", title: "" });
+    });
+
+    it("still creates when it is told to, or given a title", () => {
+      expect(first("new script", ["script.md"]).action).toEqual({ do: "create", kind: "storyboard", title: "" });
+      expect(first("script intro", ["script.md"]).action).toEqual({ do: "create", kind: "storyboard", title: "intro" });
+    });
+  });
+
   it("turns any title into something new, last in the list", () => {
     const rows = flat("Summer campaign");
     expect(rows.slice(-3).map((r) => r.action)).toEqual([

@@ -20,7 +20,7 @@
    sheet in JS gives the drag somewhere to start from and leaves
    `transform` entirely to the animation.
    ============================================================ */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import * as RD from "@radix-ui/react-dialog";
 import { motion, AnimatePresence } from "@motion/index";
 import { overlayBackdropVariants, modalVariants } from "@motion/index";
@@ -96,15 +96,18 @@ export function SettingsDialog({
   const returnFocus = useFocusReturn(open);
 
   /* Survives close/reopen: a dialog you moved should be where you left
-     it next time, not back in the middle. */
+     it next time, not back in the middle. One that was not moved belongs
+     in the middle of the window as it is now. */
   const [rect, setRect] = useState<Rect>(centred);
+  const moved = useRef(false);
   const dragRef = useRef<{ dx: number; dy: number } | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
-    const onResize = () => setRect((r) => clampToViewport(r));
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const fit = () => setRect((r) => (moved.current ? clampToViewport(r) : centred()));
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
   }, [open]);
 
   const onHeaderPointerDown = useCallback(
@@ -125,6 +128,7 @@ export function SettingsDialog({
   const onHeaderPointerMove = useCallback((e: React.PointerEvent) => {
     const drag = dragRef.current;
     if (!drag) return;
+    moved.current = true;
     setRect((r) => clampToViewport({ ...r, x: e.clientX - drag.dx, y: e.clientY - drag.dy }));
   }, []);
 

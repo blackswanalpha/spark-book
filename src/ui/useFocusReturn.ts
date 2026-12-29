@@ -8,6 +8,7 @@
    the next key went nowhere.
    ============================================================ */
 import { useCallback, useLayoutEffect, useRef } from "react";
+import { EditorView } from "@codemirror/view";
 
 /* Surfaces that take the keyboard for a moment and then go away. */
 const BORROWERS = '[role="menu"], [role="menubar"], [role="dialog"]';
@@ -17,6 +18,15 @@ let home: Element | null = null;
 document.addEventListener("focusin", (e) => {
   if (e.target instanceof Element && !e.target.closest(BORROWERS)) home = e.target;
 });
+
+/** A browser puts the caret at the top of a text it focuses. CodeMirror's own
+    `focus` puts its selection back in the same step, before it can take the
+    caret up there for a new one. */
+function focus(el: HTMLElement) {
+  const view = EditorView.findFromDOM(el);
+  if (view?.contentDOM === el) view.focus();
+  else el.focus({ preventScroll: true });
+}
 
 /**
  * The `onCloseAutoFocus` handler for a dialog's content.
@@ -38,6 +48,6 @@ export function useFocusReturn(open: boolean): () => void {
   return useCallback(() => {
     if (document.activeElement !== document.body) return;
     const back = from.current.find((el) => el !== document.body && el?.isConnected);
-    if (back instanceof HTMLElement) back.focus({ preventScroll: true });
+    if (back instanceof HTMLElement) focus(back);
   }, []);
 }

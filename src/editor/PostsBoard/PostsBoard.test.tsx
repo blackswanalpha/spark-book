@@ -84,6 +84,11 @@ describe("the board", () => {
     expect(cardOf("Beta").textContent).not.toContain("Over the limit");
   });
 
+  it("takes the direction of a title from its own words", async () => {
+    await show();
+    expect(screen.getByText("Alpha").getAttribute("dir")).toBe("auto");
+  });
+
   it("opens a post on click", async () => {
     await show();
     fireEvent.click(cardOf("Beta"));
