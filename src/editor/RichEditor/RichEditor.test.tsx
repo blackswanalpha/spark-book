@@ -341,8 +341,36 @@ it("a wrapped paragraph that is copied and pasted keeps its lines, and one from 
   expect(docOf(id).raw).toBe("one\ntwo\n\none\ntwo\n\nthree four\n");
 });
 
+describe("a paragraph wrapped over lines", () => {
+  const after = (raw: string, at: number, run: (e: Editor) => void) => {
+    cleanup(); resetDocs();
+    const id = show("a.md", raw);
+    act(() => { editor().commands.setTextSelection(at); });
+    act(() => { run(editor()); });
+    return docOf(id).raw;
+  };
+  const heading = (e: Editor) => { e.commands.toggleHeading({ level: 2 }); };
+
+  it("is a heading on one line, and itself again after", () => {
+    expect(after("one\n**two\nthree**\n", 3, heading)).toBe("## one **two three**\n");
+    expect(after("one\n**two\nthree**\n", 3, (e) => { heading(e); heading(e); })).toBe("one\n**two\nthree**\n");
+    expect(after("one\ntwo\n", 3, (e) => { heading(e); e.commands.undo(); })).toBe("one\ntwo\n");
+  });
+
+  it("joins the one above as it is", () => {
+    expect(after("first\n\none\ntwo\n", 8, (e) => { e.commands.joinBackward(); })).toBe("firstone\ntwo\n");
+  });
+
+  it("keeps the lines that are lines", () => {
+    expect(after("one\\\ntwo\n", 3, heading)).toBe("one\\\ntwo\n---\n");
+    expect(after("```\none\ntwo\n```\n", 3, (e) => { e.commands.toggleCodeBlock(); })).toBe("one\\\ntwo\n");
+    expect(after("one\\\ntwo\n", 3, (e) => { e.commands.toggleCodeBlock(); })).toBe("```\none\ntwo\n```\n");
+  });
+});
+
 describe("a pasted table", () => {
   const paste = (html: string) => {
+    cleanup(); resetDocs();
     const id = show("a.md", "");
     act(() => { editor().view.pasteHTML(html, new Event("paste") as ClipboardEvent); });
     return docOf(id).raw;
@@ -351,6 +379,12 @@ describe("a pasted table", () => {
   it("of cells becomes a line for each row", () => {
     expect(paste("<table><tr><th>Name</th><th>Age</th></tr>\n<tr><td><p>Ann <b>B</b></p></td><td>\n 41 </td></tr></table>"))
       .toBe("Name | Age\n\nAnn **B** | 41\n");
+  });
+
+  it("keeps the words next to a block in its cell, and its caption", () => {
+    expect(paste("<table><caption>Staff</caption><tr><td>Name: <div>Ann</div></td><td><div>41</div> years</td></tr></table>"))
+      .toBe("Staff\n\nName: Ann | 41 years\n");
+    expect(paste("<table><tr><td><p>a</p><div>b</div></td><td>c</td></tr></table>")).toBe("a\n\nb\n\nc\n");
   });
 
   it("that lays a page out keeps what is in it", () => {
@@ -370,7 +404,6 @@ it("text typed over a link takes its place", () => {
   act(() => { editor().commands.setTextSelection({ from: 5, to: 8 }); });
   for (const letter of "new") act(() => { editor().view.dispatch(editor().state.tr.insertText(letter)); });
   expect(docOf(id).raw).toBe("see [new](https://a.b)\n");
-    cleanup(); resetDocs();
 });
 
 it("the toolbar shows what the caret is in", () => {
@@ -381,12 +414,6 @@ it("the toolbar shows what the caret is in", () => {
   act(() => { editor().commands.focus("end"); });
   expect(pressed()).toEqual([expect.stringMatching(/^Bulleted list/)]);
 });
-  it("keeps the words next to a block in its cell, and its caption", () => {
-    expect(paste("<table><caption>Staff</caption><tr><td>Name: <div>Ann</div></td><td><div>41</div> years</td></tr></table>"))
-      .toBe("Staff\n\nName: Ann | 41 years\n");
-    expect(paste("<table><tr><td><p>a</p><div>b</div></td><td>c</td></tr></table>")).toBe("a\n\nb\n\nc\n");
-  });
-
 
 it("the slash menu closes when the caret leaves the slash", () => {
   show("a.md", "/\n");

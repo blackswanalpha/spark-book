@@ -10,6 +10,7 @@ import { Editor, Extension } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import { DOMParser, type Node as PMNode, type ParseOptions } from "@tiptap/pm/model";
 import { EditorState, Plugin, Selection } from "@tiptap/pm/state";
+import { ReplaceStep } from "@tiptap/pm/transform";
 import StarterKit from "@tiptap/starter-kit";
 import Code from "@tiptap/extension-code";
 import Link from "@tiptap/extension-link";
@@ -58,7 +59,11 @@ const Details = Extension.create({
    reader makes hard breaks of the newlines a paragraph is wrapped with, so
    one letter put a "\" at the end of each of its lines in the file. The
    same goes for text that was copied here. In HTML from elsewhere, which is
-   read without `preserveWhitespace`, a newline is still a space. */
+   read without `preserveWhitespace`, a newline is still a space.
+
+   A paragraph that becomes a heading or is joined to the one above gets the
+   same hard breaks from ProseMirror. The newlines are put back, but not for
+   a code block that becomes a paragraph: there each was a line. */
 class PageReader extends DOMParser {
   private keep(options?: ParseOptions): ParseOptions | undefined {
     return options?.preserveWhitespace ? { ...options, preserveWhitespace: "full" } : options;
@@ -70,7 +75,22 @@ const Newlines = Extension.create({
   name: "sparkNewlines",
   addProseMirrorPlugins() {
     const { schema } = this.editor;
-    return [new Plugin({ props: { domParser: new PageReader(schema, DOMParser.fromSchema(schema).rules) } })];
+    return [new Plugin({
+      props: { domParser: new PageReader(schema, DOMParser.fromSchema(schema).rules) },
+      appendTransaction(trs, _was, state) {
+        const back = state.tr;
+        trs.forEach((tr, t) => tr.steps.forEach((step, i) => {
+          // The first step is the change itself. The breaks come after it.
+          if (!i || !(step instanceof ReplaceStep) || step.slice.content.firstChild?.type !== schema.nodes.hardBreak) return;
+          const was = tr.docs[i].nodeAt(step.from);
+          if (!was?.isText || tr.docs[i].textBetween(step.from, step.to) !== "\n") return;
+          if (tr.before.resolve(tr.mapping.slice(0, i).invert().map(step.from)).parent.type.spec.code) return;
+          const at = trs.slice(t + 1).reduce((pos, later) => later.mapping.map(pos), tr.mapping.slice(i + 1).map(step.from));
+          back.replaceWith(at, at + 1, schema.text("\n", was.marks));
+        }));
+        return back.docChanged ? back : null;
+      },
+    })];
   },
 });
 
