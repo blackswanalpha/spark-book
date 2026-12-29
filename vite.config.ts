@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 import path from "node:path";
 import fs from "node:fs";
 import type { Plugin } from "vite";
+import type { Plugin as PostcssPlugin } from "postcss";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -35,8 +36,21 @@ function pdfjsFiles(): Plugin {
   };
 }
 
+/** WebKit, which is the webview on Linux and macOS, knows `user-select` only
+    by its prefixed name. Without it a drag over the tabs selects their text. */
+const webkitUserSelect: PostcssPlugin = {
+  postcssPlugin: "webkit-user-select",
+  Declaration: {
+    "user-select": (d) => {
+      if (d.prev()?.type === "decl" && (d.prev() as typeof d).prop === "-webkit-user-select") return;
+      d.cloneBefore({ prop: "-webkit-user-select" });
+    },
+  },
+};
+
 export default defineConfig({
   plugins: [react(), pdfjsFiles()],
+  css: { postcss: { plugins: [webkitUserSelect] } },
   resolve: {
     alias: {
       "@":           path.resolve(__dirname, "./src"),
