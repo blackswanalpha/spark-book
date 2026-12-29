@@ -24,6 +24,8 @@ One window with every open project beside the others, and three new surfaces: so
 - **Unsaved text comes back after a crash or a power cut**, named or not, in the tab it was in. It is kept in the app's own folder, readable by you only, and removed when you save or let it go.
 - **Files changed on disk are noticed.** An open file without edits is loaded again. One with edits asks.
 - **Pictures can be pasted or dropped into Markdown.** They are written beside the file.
+- **Find and replace in Rich text**, with the same panel as the other text editors.
+- **Colours in fenced code**, in Markdown and its preview.
 
 ### Changed
 
@@ -45,6 +47,7 @@ One window with every open project beside the others, and three new surfaces: so
 - **Rich text keeps everything it opens.** Bold or a link on inline code was lost, and bold across a line break could delete text. A file that Rich cannot hold opens read-only.
 - **The Markdown preview no longer hangs on common code fences**, and a link in it no longer takes the window away from the app.
 - **Editing a file with Windows line endings keeps them.** Every line was rewritten.
+- **Ctrl+Z also takes back a version loaded from disk**, in every editor. The text you had is one step away.
 - **Undo survives a tab switch, and Edit > Undo undoes the last edit.** It used to bring back what Ctrl+Z had removed.
 - **Code is shown in the code font.** It was drawn in the interface font.
 - **A 5 MB text file opens in under a second.** It took 14.
