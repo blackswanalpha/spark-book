@@ -266,6 +266,8 @@
   pointer-events: none;
 }
 .shots__picture { display: block; width: 100%; height: 100%; padding: 0; color: var(--text-muted); touch-action: none; }
+/* Not the little button that an icon is: it is as wide as the shot. */
+.shots__picture:active { scale: none; }
 .shots .shots__picture:focus-visible { box-shadow: inset 0 0 0 3px var(--accent); }
 .shots__picture img, .shots__picture svg,
 .shots-play__frame img, .shots-play__frame svg { width: 100%; height: 100%; object-fit: cover; }
@@ -358,6 +360,10 @@
 .shot-card[data-drop]::before { inset: 0 auto; width: 3px; }
 .shot-card[data-drop="before"]::before { left: -9px; }
 .shot-card[data-drop="after"]::before { right: -9px; }
+/* On a board with one column the shots are under each other too. */
+[data-reordering="stacked"] .shot-card[data-drop]::before { inset: auto 0; width: auto; height: 3px; }
+[data-reordering="stacked"] .shot-card[data-drop="before"]::before { top: -9px; }
+[data-reordering="stacked"] .shot-card[data-drop="after"]::before { bottom: -9px; }
 .shot-row[data-drop]::before { inset: auto 0; height: 3px; }
 .shot-row[data-drop="before"]::before { top: -2px; }
 .shot-row[data-drop="after"]::before { bottom: -2px; }

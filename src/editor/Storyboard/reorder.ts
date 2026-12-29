@@ -13,6 +13,11 @@ interface Drag {
   x: number;
   y: number;
   scroll: number;
+  /** As far as the shots scroll. The one being dragged counts as content, so
+      the box itself always has room for more. */
+  end: number;
+  /** All shots under each other: the list, or a board with one column. */
+  stacked: boolean;
   /** The shot being dragged, once it moves. */
   card: HTMLElement | null;
   /** Middles of all shots, in the coordinates of the scrolled content. */
@@ -38,10 +43,10 @@ export function dropIndex(
 }
 
 export function useReorder(
-  scroller: RefObject<HTMLElement>, stacked: boolean, onMove: (from: number, to: number) => void,
+  scroller: RefObject<HTMLElement>, onMove: (from: number, to: number) => void,
 ) {
-  const live = useRef({ stacked, onMove });
-  live.current = { stacked, onMove };
+  const live = useRef(onMove);
+  live.current = onMove;
   const stop = useRef<() => void>(() => {});
   useEffect(() => () => stop.current(), []);
 
@@ -49,18 +54,21 @@ export function useReorder(
     const box = scroller.current;
     if (!box || e.button !== 0) return;
     const d: Drag = {
-      from, to: from, x: e.clientX, y: e.clientY, scroll: box.scrollTop, card: null, spots: [], mark: null,
+      from, to: from, x: e.clientX, y: e.clientY, scroll: box.scrollTop, end: 0, stacked: false,
+      card: null, spots: [], mark: null,
     };
+    let over = false;
     let pointer = { x: e.clientX, y: e.clientY };
     let frame = 0;
     const cards = () => [...box.querySelectorAll<HTMLElement>("[data-shot]")];
 
     const place = () => {
+      if (box.scrollTop > d.end) box.scrollTop = d.end;
       const origin = box.getBoundingClientRect();
       d.card!.style.transform =
         `translate(${pointer.x - d.x}px, ${pointer.y - d.y + box.scrollTop - d.scroll}px)`;
       const to = dropIndex(
-        d.spots, from, pointer.x - origin.left, pointer.y - origin.top + box.scrollTop, live.current.stacked,
+        d.spots, from, pointer.x - origin.left, pointer.y - origin.top + box.scrollTop, d.stacked,
       );
       if (to === d.to && (d.mark || to === from)) return;
       d.to = to;
@@ -72,7 +80,7 @@ export function useReorder(
       const { top, bottom } = box.getBoundingClientRect();
       const by = Math.min(0, pointer.y - top - EDGE) + Math.max(0, pointer.y - bottom + EDGE);
       if (by) {
-        box.scrollTop += by / 4;
+        box.scrollTop = Math.min(d.end, box.scrollTop + by / 4);
         place();
       }
       frame = requestAnimationFrame(scroll);
@@ -86,8 +94,11 @@ export function useReorder(
         const top = r.top - origin.top + box.scrollTop;
         return { x: r.left - origin.left + r.width / 2, y: top + r.height / 2, top, bottom: top + r.height };
       });
+      d.end = box.scrollHeight - box.clientHeight;
+      d.stacked = d.spots.every((s) => Math.abs(s.x - d.spots[0].x) < 1);
       d.card.setAttribute("data-dragging", "");
-      box.setAttribute("data-reordering", "");
+      box.setAttribute("data-reordering", d.stacked ? "stacked" : "");
+      box.addEventListener("scroll", place);
       frame = requestAnimationFrame(scroll);
     };
     const move = (ev: PointerEvent) => {
@@ -99,21 +110,27 @@ export function useReorder(
       place();
     };
     const end = (keep: boolean) => {
+      if (over) return;
+      over = true;
       window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", onKey, true);
+      box.removeEventListener("scroll", place);
       cancelAnimationFrame(frame);
-      stop.current = () => {};
       if (!d.card) return;
       d.card.style.transform = "";
       d.card.removeAttribute("data-dragging");
       d.mark?.removeAttribute("data-drop");
       box.removeAttribute("data-reordering");
-      if (keep && d.to !== from) live.current.onMove(from, d.to);
+      if (keep && d.to !== from) live.current(from, d.to);
+    };
+    const release = () => {
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      stop.current = () => {};
     };
     const up = () => {
-      // The release of a drag is a click on the picture too.
+      release();
+      // The release of a drag is a click on the picture too, also after Escape.
       if (d.card) {
         const swallow = (ev: Event) => { ev.stopPropagation(); ev.preventDefault(); };
         window.addEventListener("click", swallow, { capture: true, once: true });
@@ -121,7 +138,7 @@ export function useReorder(
       }
       end(true);
     };
-    const cancel = () => end(false);
+    const cancel = () => { release(); end(false); };
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape" || !d.card) return;
       ev.preventDefault();

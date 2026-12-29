@@ -691,3 +691,36 @@ it("comes back from another tab at the shot it was left at", () => {
   expect(front()?.getAttribute("data-shot")).toBe("2");
   expect(document.activeElement).toBe(front());
 });
+describe("dragging a shot", () => {
+  /** Shots of 100 by 100 pixels, `across` to a row. */
+  const laid = (across: number) => vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function box(this: HTMLElement) {
+    const n = Number(this.dataset.shot);
+    return Number.isNaN(n) ? new DOMRect(0, 0, 1000, 1000) : new DOMRect((n % across) * 100, Math.floor(n / across) * 100, 100, 100);
+  });
+  const picture = () => shot(1).querySelector(".shots__picture")!;
+  const press = (x: number, y: number) => fireEvent.pointerDown(picture(), { button: 0, clientX: x, clientY: y, pointerId: 1 });
+  const move = (x: number, y: number) => fireEvent.pointerMove(window, { clientX: x, clientY: y, pointerId: 1 });
+
+  it("does not ask for a picture when the button goes up after Escape", () => {
+    const { id } = mount();
+    laid(3);
+    const ask = vi.fn();
+    window.addEventListener("spark:dialog:openFile", ask);
+    press(50, 20); move(70, 40);
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    fireEvent.click(picture());
+    expect(ask).not.toHaveBeenCalled();
+    expect(doc(id).raw).toBe(FILE);
+    window.removeEventListener("spark:dialog:openFile", ask);
+  });
+
+  it("counts by height on a board of one column", () => {
+    const { id } = mount();
+    laid(1);
+    press(10, 20); move(10, 180);
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(names(id)).toEqual(["Reveal", "Hook", "Close"]);
+  });
+});
+

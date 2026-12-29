@@ -441,7 +441,7 @@ function Shots({ docId, raw }: { docId: string; raw: string }) {
   };
 
   /* ---------- Parts ---------- */
-  const startReorder = useReorder(scrollRef, view === "list", move);
+  const startReorder = useReorder(scrollRef, move);
   const surface = useMemo<Surface>(() => ({
     docPath, aspect, count: shots.length, edit, write, patch, pending, drafts, step, select, addAfter, duplicate, move, remove,
     chooseFrame, pasteFrame, openFrame, startReorder,
