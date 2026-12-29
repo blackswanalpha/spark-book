@@ -265,7 +265,9 @@
   border-radius: inherit;
   pointer-events: none;
 }
-.shots__picture { display: block; width: 100%; height: 100%; padding: 0; color: var(--text-muted); touch-action: none; }
+/* Out of the flow: as a percentage of a height that only the ratio gives,
+   WebKit draws up every guide again for each letter typed on the board. */
+.shots__picture { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; color: var(--text-muted); touch-action: none; }
 /* Not the little button that an icon is: it is as wide as the shot. */
 .shots__picture:active { scale: none; }
 .shots .shots__picture:focus-visible { box-shadow: inset 0 0 0 3px var(--accent); }
