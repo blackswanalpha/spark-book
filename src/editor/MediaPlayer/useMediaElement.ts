@@ -41,16 +41,18 @@ const EVENTS = [
 
 /** A clock that moved this recently is running. */
 const MOVES_MS = 250;
-/** How long after a seek the picture may take to go on. */
-const STUCK_MS = 2000;
+/** How long after a seek the picture may take to go on. It goes on within
+    300 ms on a busy machine, or not at all. */
+const STUCK_MS = 800;
 /** For how long the clock has to stand still then. */
-const STILL_MS = 500;
+const STILL_MS = 400;
 
 /** Now and then WebKitGTK stays on the frame it was sent to while it says
-    that it plays with all the data it needs. Asked again, it goes on. */
+    that it plays. Asked again, it goes on. What it says of the data it has
+    is no help: a streamed film plays all along with none ahead. */
 function keepGoing(el: HTMLMediaElement): () => void {
   let timer = 0;
-  const plays = () => !el.paused && !el.ended && !el.seeking && el.readyState >= 3;
+  const plays = () => !el.paused && !el.ended && !el.seeking && el.readyState >= 2;
   const onSeeked = () => {
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {

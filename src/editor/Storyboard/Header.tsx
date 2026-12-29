@@ -1,5 +1,6 @@
 /* Title, format, target length, and what can be done with the whole. */
-import { memo } from "react";
+import { memo, useId } from "react";
+import { chosenMark, motion } from "@motion/index";
 import { Button } from "@ui/Button";
 import { DropdownContent, DropdownRoot, DropdownTrigger } from "@ui/Dropdown";
 import { Icon } from "@ui/Icon";
@@ -47,6 +48,7 @@ export const Header = memo(function Header({ board, fallbackTitle, view, onView,
 }) {
   const { edit } = useSurface();
   const { aspect, target } = board;
+  const id = useId();
   return (
     <header className="shots__head">
       <div className="shots__about">
@@ -89,8 +91,9 @@ export const Header = memo(function Header({ board, fallbackTitle, view, onView,
       </div>
       <div className="shots__actions">
         <div className="shots__views" role="group" aria-label="View">
-          {([["board", "Board", "grid"], ["list", "List", "list-ul"]] as const).map(([id, label, icon]) => (
-            <button key={id} type="button" aria-pressed={view === id} aria-label={label} title={label} onClick={() => onView(id)}>
+          {([["board", "Board", "grid"], ["list", "List", "list-ul"]] as const).map(([value, label, icon]) => (
+            <button key={value} type="button" aria-pressed={view === value} aria-label={label} title={label} onClick={() => onView(value)}>
+              {view === value && <motion.i className="shots__chosen" {...chosenMark(id)} />}
               <Icon name={icon} size={15} />
               <span>{label}</span>
             </button>

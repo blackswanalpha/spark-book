@@ -7,6 +7,7 @@
    or a handler attached to the wrong element. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
+import { WindowBoundary } from "../WindowBoundary";
 
 /* `vi.mock` is hoisted above every top-level binding, so the spies have
    to live somewhere the factory can reach at call time rather than at
@@ -405,4 +406,21 @@ describe("TerminalView — moving a shell between windows", () => {
     second.unmount();
     expect(ptyKill).toHaveBeenCalledWith("pty-1");
   });
+});
+
+/* Last in the file: what it tells the views is meant for a page that is
+   about to be loaded again, and is not taken back. */
+it("leaves the shells running when the whole window fails", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  ptyKill.mockClear();
+  const Rest = ({ broken }: { broken: boolean }) => { if (broken) throw new Error("bad state"); return null; };
+  const view = (broken: boolean) => (
+    <WindowBoundary><TerminalView cwd="/tmp" privilege="user" /><Rest broken={broken} /></WindowBoundary>
+  );
+  const { rerender } = render(view(false));
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  rerender(view(true));
+  expect(screen.getByRole("alert").textContent).toMatch(/sparkBook stopped working/);
+  screen.getByRole("button", { name: "Load again" });
+  expect(ptyKill).not.toHaveBeenCalled();
 });

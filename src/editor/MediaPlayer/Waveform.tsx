@@ -10,7 +10,7 @@ import { useEffect, useRef } from "react";
 import { formatTime } from "./time";
 import { resamplePeaks } from "./peaks";
 import type { MediaRange } from "./session";
-import { TimelineMarks, useScrub, type Mark } from "./parts";
+import { TimelineMarks, TimelineTip, useScrub, type Mark } from "./parts";
 
 const BAR = 2;
 const GAP = 1;
@@ -71,7 +71,6 @@ export function Waveform({ peaks, time, duration, range, marks, onSeek }: {
   const known = Number.isFinite(duration) && duration > 0;
   const shown = drag ?? time;
   const frac = known ? Math.max(0, Math.min(1, shown / duration)) : 0;
-  const pct = (t: number) => `${known ? Math.max(0, Math.min(100, (t / duration) * 100)) : 0}%`;
   const tip = drag ?? hover;
 
   return (
@@ -92,7 +91,7 @@ export function Waveform({ peaks, time, duration, range, marks, onSeek }: {
       <TimelineMarks range={range} marks={marks} duration={duration} />
       <div className="mp-wave__head" style={{ left: `${frac * 100}%` }} />
       {tip != null && known && (
-        <div className="mp-wave__tip" style={{ left: pct(tip) }}>{formatTime(mark?.time ?? tip, duration)}{mark && ` ${mark.text}`}</div>
+        <TimelineTip className="mp-wave__tip" at={tip / duration}>{formatTime(mark?.time ?? tip, duration)}{mark && ` ${mark.text}`}</TimelineTip>
       )}
     </div>
   );

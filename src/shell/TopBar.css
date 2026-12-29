@@ -54,7 +54,7 @@
 .topbar__sep { margin: 0 5px 0 1px; color: var(--text-faint); }
 .topbar__folder { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-faint); }
 .topbar__file { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 500; }
-.topbar__dirty { flex: none; width: 7px; height: 7px; margin-left: 8px; border-radius: 50%; background: var(--text-muted); }
+.topbar__dirty { flex: none; width: 7px; height: 7px; margin-left: 8px; border-radius: 50%; background: var(--text-muted); animation: m-tick var(--t-med) var(--ease-out); }
 
 @media (hover: hover) and (pointer: fine) {
   .topbar__btn:hover, .topbar__project:hover { background: var(--surface-3); color: var(--text); }

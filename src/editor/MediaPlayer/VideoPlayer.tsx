@@ -12,7 +12,7 @@ import { Icon } from "@ui/Icon";
 import { Button } from "@ui/Button";
 import { isTauri, openWithOS, extname, mediaMime } from "@bridge/commands";
 import { fromFolderOf } from "./paths";
-import { BLOB_LIMIT, useMediaSource, useMediaInfo, useMediaFailure, type MediaErrorInfo } from "./source";
+import { BLOB_LIMIT, preloadOf, useMediaSource, useMediaInfo, useMediaFailure, type MediaErrorInfo } from "./source";
 import type { MediaAction } from "./keymap";
 import type { MediaInfo } from "./probe";
 import { useMediaElement } from "./useMediaElement";
@@ -30,7 +30,7 @@ import { Desk, type CropSettings } from "./Desk";
 import { CropGuide } from "./CropGuide";
 import {
   Seekbar, VolumeControl, MenuPanel, MenuItem, SpeedList, BezelView, ErrorPanel,
-  ShortcutSheet, actionFor, keepFocusOnPlayer, useKeepFocus, usePlayerWidths, useTabbedRing,
+  ShortcutSheet, StateIcon, useChanged, actionFor, keepFocusOnPlayer, useKeepFocus, usePlayerWidths, useTabbedRing,
 } from "./parts";
 
 type Menu = "speed" | "subs" | "settings";
@@ -39,6 +39,10 @@ type Menu = "speed" | "subs" | "settings";
 const IDLE_MS = 2500;
 /** Caption height as a share of the picture height. */
 const SUB_SCALE: Record<SubtitleSize, number> = { s: 0.04, m: 0.052, l: 0.068 };
+/** Where captions stand: this share of the height from the bottom, or as
+    many pixels while the controls are under them. */
+const SUB_REST = 0.06;
+const SUB_CLEAR = 74;
 
 export function VideoPlayer({ doc }: { doc: OpenDoc }) {
   const src = useMediaSource(doc);
@@ -48,7 +52,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
   // ffmpeg reads much that the engine cannot play, so exports work for both.
   const playable = useMediaInfo(snap.ready ? src.bytes : null);
   const info = playable ?? unplayable;
-  const frames = useFrames(video, info?.video?.fps ?? null);
+  const frames = useFrames(video, info?.video ?? null);
   const meta = useMemo(() => ({ title: doc.name }), [doc.name]);
   // At the very end the last frame is still up. Out goes after it.
   const markTime = useCallback((edge: "in" | "out") => (
@@ -56,7 +60,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
   ), [video, frames]);
   const t = useTransport(video, snap, doc, meta, { onceOnly: src.served && src.size > BLOB_LIMIT, noLoop: src.served }, markTime);
   const subs = useSubtitles(doc.id, doc.path);
-  const thumbs = useThumbnailer(src.url);
+  const thumbs = useThumbnailer(snap.width ? src.url : null);
   const rootRef = useRef<HTMLDivElement>(null);
   const fs = useFullscreen(rootRef);
   const pip = usePictureInPicture(video);
@@ -105,6 +109,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
     } : null,
   }), [doc.name, doc.path, duration, width, height, info, t.range, framing, cropAt, subs.active, subs.delay, subs.encoding]);
   const desk = useDesk({ doc, kind: "video", el: video, t, frame: frames.now, root: rootRef, fullscreen: fs.active, request });
+  const deskMoved = useChanged(desk.open);
   const current = desk.notes.reduce((last, n, i) => (n.time <= snap.time ? i : last), -1);
   const guided = desk.open && desk.tab === "export" && framing === "crop" ? guide : null;
 
@@ -180,18 +185,22 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
     if (at != null && Number.isFinite(snap.duration)) thumbs.request(at, snap.duration);
   }, [thumbs, snap.duration]);
 
+  const shape = snap.width / snap.height;
   const preview = useCallback(
-    () => (thumbs.available ? <canvas ref={thumbs.setTarget} className="mp-seek__preview" aria-hidden /> : null),
-    [thumbs.available, thumbs.setTarget],
+    () => (thumbs.available ? <div ref={thumbs.setTarget} className="mp-seek__preview" style={{ ["--mp-shape" as string]: shape }} aria-hidden /> : null),
+    [thumbs.available, thumbs.setTarget, shape],
   );
 
   /* ---------- Derived view state ---------- */
   const shownCues = subs.active ? cuesAt(subs.cues, snap.time - subs.delay) : [];
   const subPx = Math.max(13, Math.min(56, stage.height * SUB_SCALE[subSize]));
+  const subRest = stage.height * SUB_REST;
   const timeLabel = remaining && Number.isFinite(snap.duration)
     ? formatRemaining(snap.time, snap.duration)
     : formatTime(snap.time, snap.duration);
   const started = snap.time > 0 || !snap.paused;
+  // Going backwards it is paused as far as the element knows.
+  const moving = t.shuttle < 0 || !(snap.paused || snap.ended);
 
   const cls = [
     "mp", "mp--video",
@@ -218,7 +227,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
             ref={setVideo}
             className="mp__video"
             src={src.url}
-            preload="metadata"
+            preload={preloadOf(doc.path ?? doc.name)}
             playsInline
             style={{ objectFit: fill ? "cover" : "contain" }}
             onClick={onVideoClick}
@@ -230,7 +239,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
         {shownCues.length > 0 && (
           <div
             className="mp-captions"
-            style={{ fontSize: `${subPx}px`, bottom: controlsShown ? "calc(var(--mp-bar-h) + 14px)" : "6%" }}
+            style={{ fontSize: `${subPx}px`, bottom: subRest, translate: `0 ${controlsShown ? subRest - SUB_CLEAR : 0}px` }}
             aria-live="off"
           >
             {shownCues.map((c, ci) =>
@@ -310,8 +319,8 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
         />
         <div className="mp__bar">
           <button type="button" className="mp-btn mp-btn--play" onClick={t.toggle}
-            aria-label={snap.paused ? "Play" : "Pause"} title={snap.paused ? "Play (Space)" : "Pause (Space)"}>
-            <Icon name={snap.paused || snap.ended ? "play" : "pause"} size={20} weight="fill" />
+            aria-label={moving ? "Pause" : "Play"} title={moving ? "Pause (Space)" : "Play (Space)"}>
+            <StateIcon name={moving ? "pause" : "play"} size={20} weight="fill" />
           </button>
           <button type="button" className="mp-btn mp-btn--skip" onClick={() => t.seekBy(-10)} aria-label="Back 10 seconds" title="Back 10 s">
             <Icon name="clock-counter-clockwise" size={18} />
@@ -351,7 +360,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
             <button type="button" className={`mp-btn ${subs.active ? "is-on" : ""}`}
               onClick={() => setMenu(menu === "subs" ? null : "subs")}
               aria-label="Subtitles" aria-haspopup="dialog" aria-expanded={menu === "subs"} title="Subtitles (V)">
-              <Icon name="closed-captioning" size={19} weight={subs.active ? "fill" : "regular"} />
+              <StateIcon name="closed-captioning" state={!!subs.active} size={19} weight={subs.active ? "fill" : "regular"} />
             </button>
             {menu === "subs" && (
               <MenuPanel title="Subtitles" onClose={() => setMenu(null)}>
@@ -421,13 +430,13 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
           )}
           <button type="button" className="mp-btn" onClick={() => void fs.toggle()}
             aria-label={fs.active ? "Exit fullscreen" : "Fullscreen"} title={fs.active ? "Exit fullscreen (F)" : "Fullscreen (F)"}>
-            <Icon name={fs.active ? "corners-in" : "corners-out"} size={19} />
+            <StateIcon name={fs.active ? "corners-in" : "corners-out"} size={19} />
           </button>
         </div>
       </div>
       </div>
       {desk.open && (
-        <Desk desk={desk} t={t} el={video} kind="video" duration={snap.duration} current={current} request={request} crop={crop} />
+        <Desk desk={desk} t={t} el={video} kind="video" duration={snap.duration} current={current} request={request} crop={crop} arrives={deskMoved} />
       )}
       </div>
 

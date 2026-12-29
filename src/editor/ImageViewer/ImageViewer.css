@@ -46,11 +46,12 @@
   width: 22px;
   height: 22px;
   padding: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
-.img-view__swatch:hover { border-color: var(--border-strong); }
+.img-view__swatch:hover { border-color: var(--text-muted); }
+.img-view__swatch:active { scale: 0.9; }
 /* Room for the ring around the chosen one. */
 .img-view__swatch + .img-view__swatch { margin-left: 4px; }
 .img-view__swatch.is-active {
@@ -90,12 +91,14 @@
 }
 
 .img-view[data-backdrop="checker"] .img-view__viewport {
+  /* From the text colour, so the squares stand out on a dark theme too. */
+  --check: color-mix(in srgb, var(--text) 11%, transparent);
   background-color: var(--surface-3);
   background-image:
-    linear-gradient(45deg, rgba(0, 0, 0, 0.09) 25%, transparent 25%),
-    linear-gradient(-45deg, rgba(0, 0, 0, 0.09) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, rgba(0, 0, 0, 0.09) 75%),
-    linear-gradient(-45deg, transparent 75%, rgba(0, 0, 0, 0.09) 75%);
+    linear-gradient(45deg, var(--check) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--check) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--check) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--check) 75%);
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }
@@ -109,7 +112,11 @@
   user-select: none;
   -webkit-user-drag: none;
   will-change: transform;
+  /* Until its size is known it cannot be placed. */
+  visibility: hidden;
 }
+.img-view__img[data-ready] { visibility: visible; animation: m-fade var(--t-med) var(--ease-out); }
+.img-view__img[data-eased] { transition: transform var(--t-med) var(--ease-out); }
 
 .img-view__empty {
   display: grid;

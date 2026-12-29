@@ -5,7 +5,8 @@
 
    Shape of the thing:
    • The document (src/editor/ImageEditor/model.ts) is a stack of
-     offscreen canvases. Tools write to exactly one of them.
+     offscreen canvases. Tools write to exactly one of them, and
+     every edit makes a new document (`edit` below).
    • Strokes land on a scratch canvas first and are composited on
      pointer-up. That is what makes brush opacity behave — a single
      stroke crossing itself must not darken.
@@ -20,7 +21,7 @@
      type the canvas cannot write stay in the layers (session.ts)
      until they are saved under another name.
    ============================================================ */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDocs } from "@store/documents";
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
@@ -28,19 +29,21 @@ import { Popover, PopoverContent, PopoverTrigger } from "@ui/Popover";
 import { imageMime, extname } from "@bridge/commands";
 import { base64ToObjectUrl, loadImage, formatBytes, base64ByteLength } from "@lib/binary";
 import {
-  BLEND_MODES, NEUTRAL_ADJUSTMENTS, HISTORY_LIMIT,
-  compose, cloneLayer, createLayer, cropDoc, ctx2d, filterString, flipDoc,
-  floodFill, isNeutral, layerFromImage, makeCanvas, mergeDown, parseColor,
-  pickColor, resizeDoc, restoreSnapshot, rotateDoc, snapshot, bakeFilter,
+  BLEND_MODES, NEUTRAL_ADJUSTMENTS,
+  adjusted, clipTo, compose, cloneLayer, createLayer, cropDoc, ctx2d, flipDoc,
+  floodFill, isNeutral, layerFromImage, makeCanvas, mergeDown, paintOn, parseColor,
+  pickColor, pixelsIn, remember, resizeDoc, rotateDoc,
   type Adjustments, type BlendMode, type ImageDoc, type Layer, type Rect,
 } from "./model";
 import { FORMATS, canEncode, renamedFor, typeLabel, writableMime } from "./output";
 import {
-  commitEdits, flushEdits, markEdited, queueCommit, sessionFor, startSession, type ImageSession,
+  commitEdits, flushEdits, looksLike, markEdited, queueCommit, sessionFor, startSession, type ImageSession,
 } from "./session";
 import { ColorField } from "../SvgEditor/ColorField";
+import { NumberField } from "../SvgEditor/NumberField";
+import { arrive, refuse, settle, useGlide } from "../SvgEditor/motion";
 import { useRoom } from "../SvgEditor/room";
-import { takesText } from "../SvgEditor/undoKeys";
+import { takesText, undoWay, undoesItself } from "../SvgEditor/undoKeys";
 import "./ImageEditor.css";
 import "../editor.css";
 
@@ -73,22 +76,31 @@ const FONTS = [
 const ZOOM_MIN = 0.05;
 const ZOOM_MAX = 32;
 
-/** Normalized rect with positive width/height. */
-function normRect(r: Rect): Rect {
-  return {
-    x: Math.min(r.x, r.x + r.w),
-    y: Math.min(r.y, r.y + r.h),
-    w: Math.abs(r.w),
-    h: Math.abs(r.h),
-  };
-}
+/** How many pixels an adjustment is worked out on while its slider moves. A
+    larger picture is shown coarser until it rests. */
+const PREVIEW_PIXELS = 1_500_000;
 
+interface Bounds { left: number; top: number; right: number; bottom: number }
+const nowhere = (): Bounds => ({ left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
+
+/** What the pointer has done since it went down. The layer is drawn on when
+    it comes up. */
 interface Stroke {
   tool: Tool;
   start: { x: number; y: number };
   last: { x: number; y: number };
-  /** Snapshot of the active layer, used by the move tool. */
-  origin?: HTMLCanvasElement;
+  color: string;
+  /** 0..1, for the stroke as a whole. */
+  opacity: number;
+  /** How far the edge fades, in pixels. */
+  blur: number;
+  /** Where it has been, with its width. */
+  reach: Bounds;
+  /** The same since it was last shown. Null when all is still to be shown:
+      drawing a whole photo takes longer than a frame. */
+  fresh: Bounds | null;
+  /** The selection it may not leave. */
+  within: Rect | null;
 }
 
 export function ImageEditor({ docId }: { docId: string }) {
@@ -99,9 +111,6 @@ export function ImageEditor({ docId }: { docId: string }) {
   const [image, setImage] = useState<ImageDoc | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  /** Bumped whenever a layer bitmap mutates: canvases live outside React. */
-  const [rev, setRev] = useState(0);
-  const bump = useCallback(() => setRev((r) => r + 1), []);
 
   /* ---------- View ---------- */
   const [zoom, setZoom] = useState(1);
@@ -129,6 +138,12 @@ export function ImageEditor({ docId }: { docId: string }) {
 
   /* ---------- Adjustments (live preview on the active layer) ---------- */
   const [adjust, setAdjust] = useState<Adjustments>(NEUTRAL_ADJUSTMENTS);
+  /** The adjustments once their slider has come to rest. */
+  const [rested, setRested] = useState(adjust);
+  useEffect(() => {
+    const t = setTimeout(() => setRested(adjust), 200);
+    return () => clearTimeout(t);
+  }, [adjust]);
 
   /* ---------- Output ---------- */
   const fileName = doc?.path ?? doc?.name ?? "";
@@ -152,8 +167,10 @@ export function ImageEditor({ docId }: { docId: string }) {
 
   /* ---------- Refs ---------- */
   const viewRef = useRef<HTMLCanvasElement>(null);
-  const overlayRef = useRef<HTMLCanvasElement>(null);
+  const overlayRef = useRef<SVGSVGElement>(null);
+  /** The stroke alone, and the layer it is drawn on with the stroke on it. */
   const scratchRef = useRef<HTMLCanvasElement | null>(null);
+  const inHandRef = useRef<HTMLCanvasElement | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const stageWrapRef = useRef<HTMLDivElement>(null);
   // The option bar runs out of room first: the text tool, with a selection.
@@ -162,13 +179,9 @@ export function ImageEditor({ docId }: { docId: string }) {
   const imageRef = useRef<ImageDoc | null>(null);
   imageRef.current = image;
 
-  const activeLayer = useMemo(
-    () => image?.layers.find((l) => l.id === activeId) ?? null,
-    // `rev` is deliberate: layer bitmaps mutate in place, so the identity
-    // of the layer object is not enough to re-derive panel state.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [image, activeId, rev],
-  );
+  const activeLayer = image?.layers.find((l) => l.id === activeId) ?? null;
+  const layersRef = useRef<HTMLUListElement>(null);
+  useGlide(layersRef, image?.layers.map((l) => l.id).join(" ") ?? "");
 
   /* Hand the layers to the document (session.ts). */
   const scheduleSync = useCallback(() => queueCommit(docId), [docId]);
@@ -179,8 +192,8 @@ export function ImageEditor({ docId }: { docId: string }) {
      ============================================================== */
   /* Before the load below, which may replace the session. */
   useEffect(() => {
-    if (sessionRef.current && image) Object.assign(sessionRef.current, { image, activeId, selection });
-  }, [image, activeId, selection]);
+    if (sessionRef.current) Object.assign(sessionRef.current, { activeId, selection });
+  }, [activeId, selection]);
 
   const raw = doc?.raw;
   const dirty = doc?.dirty;
@@ -227,7 +240,9 @@ export function ImageEditor({ docId }: { docId: string }) {
         const h = img.naturalHeight || 1;
         show(startSession(docId, { width: w, height: h, layers: [layerFromImage(img, w, h, "Background")] }, now, fileName));
       } catch {
-        if (!cancelled) setLoadError("These bytes could not be decoded as an image.");
+        if (!cancelled) setLoadError(imageMime(fileName) === "image/avif"
+          ? "This picture is an AVIF, which the web engine on this computer may not be able to show."
+          : "These bytes could not be decoded as an image.");
       } finally {
         if (url) URL.revokeObjectURL(url);
       }
@@ -251,38 +266,45 @@ export function ImageEditor({ docId }: { docId: string }) {
   /* ==============================================================
      History
      ============================================================== */
-  const pushHistory = useCallback(() => {
+  /** Put a picture on screen and in the session. */
+  const put = useCallback((next: ImageDoc, active: string | null) => {
     const session = sessionRef.current;
     if (!session) return;
-    session.past = [...session.past, snapshot(session.image, activeId)].slice(-HISTORY_LIMIT);
-    session.future = [];
-    setHistoryDepth({ past: session.past.length, future: 0 });
-  }, [activeId]);
+    session.image = next;
+    session.activeId = active;
+    imageRef.current = next;
+    setImage(next);
+    setActiveId(active);
+    setHistoryDepth({ past: session.past.length, future: session.future.length });
+    scheduleSync();
+  }, [scheduleSync]);
 
-  /* Snapshots decode asynchronously. Steps wait for each other, or a second
-     Ctrl+Z would record the picture the first one is about to replace. */
-  const stepsRef = useRef<Promise<void>>(Promise.resolve());
+  /** The one way the picture changes: `change` gives the new one, or the one
+      it got when there is nothing to do, which is then nothing to undo. A
+      change made little by little has the same `run` all along, and is one
+      step in all. */
+  const edit = useCallback((change: (cur: ImageDoc) => ImageDoc, opts: { active?: string; run?: string } = {}) => {
+    const session = sessionRef.current;
+    const next = session && change(session.image);
+    if (!session || !next || next === session.image) return;
+    if (!opts.run || opts.run !== session.run) {
+      session.past = remember(session.past, { image: session.image, activeId: session.activeId });
+    }
+    session.run = opts.run;
+    session.future = [];
+    put(next, opts.active ?? session.activeId);
+  }, [put]);
+
   const step = useCallback((from: "past" | "future", to: "past" | "future") => {
-    stepsRef.current = stepsRef.current.then(async () => {
-      const session = sessionRef.current;
-      const target = session?.[from].at(-1);
-      if (!session || !target) return;
-      const here = snapshot(session.image, session.activeId);
-      const restored = await restoreSnapshot(target);
-      // Other bytes, or a new stroke, came in meanwhile.
-      if (session !== sessionRef.current || session[from].at(-1) !== target) return;
-      session[from] = session[from].slice(0, -1);
-      session[to] = [...session[to], here].slice(-HISTORY_LIMIT);
-      session.image = restored;
-      session.activeId = target.activeId ?? restored.layers.at(-1)?.id ?? null;
-      imageRef.current = restored;
-      setImage(restored);
-      setActiveId(session.activeId);
-      setHistoryDepth({ past: session.past.length, future: session.future.length });
-      bump();
-      scheduleSync();
-    });
-  }, [bump, scheduleSync]);
+    const session = sessionRef.current;
+    const target = session?.[from].at(-1);
+    // Not under the brush: the stroke would land on another picture.
+    if (!session || !target || strokeRef.current) return;
+    session[from] = session[from].slice(0, -1);
+    session[to] = [...session[to], { image: session.image, activeId: session.activeId }];
+    session.run = undefined;
+    put(target.image, target.activeId);
+  }, [put]);
   const undo = useCallback(() => step("past", "future"), [step]);
   const redo = useCallback(() => step("future", "past"), [step]);
 
@@ -306,83 +328,56 @@ export function ImageEditor({ docId }: { docId: string }) {
   /* ==============================================================
      Rendering
      ============================================================== */
-  const previewFilter = useMemo(() => filterString(adjust), [adjust]);
-
-  useEffect(() => {
+  const paint = useCallback(() => {
     const view = viewRef.current;
     if (!view || !image) return;
-    compose(image, view, {
-      previewLayerId: isNeutral(adjust) ? null : activeId,
-      previewFilter,
-    });
-    // The in-flight stroke lives on the scratch canvas, drawn on top with
-    // the brush's opacity so the user sees the real result while dragging.
-    const scratch = scratchRef.current;
-    if (scratch && strokeRef.current) {
-      const c = ctx2d(view);
+    let shown = activeLayer?.canvas;
+    let only: Rect | undefined;
+    let scale = 1;
+    const stroke = strokeRef.current;
+    if (activeLayer && stroke && inHandRef.current) {
+      const { fresh, blur } = stroke;
+      if (fresh && stroke.tool !== "move" && isNeutral(adjust)) {
+        const edge = 3 * blur + 2;
+        only = pixelsIn(image, {
+          x: fresh.left - edge, y: fresh.top - edge,
+          w: fresh.right - fresh.left + 2 * edge, h: fresh.bottom - fresh.top + 2 * edge,
+        }) ?? { x: 0, y: 0, w: 0, h: 0 };
+      }
+      stroke.fresh = nowhere();
+      shown = inHandRef.current;
+      const c = ctx2d(shown);
       c.save();
-      c.globalAlpha = brushOpacity / 100;
-      if (strokeRef.current.tool === "eraser") c.globalCompositeOperation = "destination-out";
-      c.filter = softFilter(hardness, brushSize, strokeRef.current.tool);
-      c.drawImage(scratch, 0, 0);
+      if (only) clipTo(c, only);
+      c.clearRect(0, 0, image.width, image.height);
+      lay(c, activeLayer.canvas, stroke, scratchRef.current, only);
       c.restore();
     }
-  }, [image, rev, adjust, activeId, previewFilter, brushOpacity, hardness, brushSize]);
-
-  /* Overlay: selection marquee, crop box, brush ring. Drawn in document
-     coordinates with line widths divided by zoom so they stay 1px on
-     screen at any magnification. */
-  useEffect(() => {
-    const ov = overlayRef.current;
-    if (!ov || !image) return;
-    if (ov.width !== image.width) ov.width = image.width;
-    if (ov.height !== image.height) ov.height = image.height;
-    const c = ctx2d(ov);
-    c.clearRect(0, 0, ov.width, ov.height);
-    const px = 1 / zoom;
-
-    const marquee = (r: Rect, stroke: string) => {
-      const n = normRect(r);
-      c.save();
-      c.lineWidth = px * 1.5;
-      c.setLineDash([px * 5, px * 4]);
-      c.strokeStyle = "rgba(0,0,0,0.75)";
-      c.strokeRect(n.x, n.y, n.w, n.h);
-      c.setLineDash([]);
-      c.lineWidth = px;
-      c.strokeStyle = stroke;
-      c.strokeRect(n.x, n.y, n.w, n.h);
-      c.restore();
-    };
-
-    if (cropRect) {
-      const n = normRect(cropRect);
-      c.save();
-      c.fillStyle = "rgba(0,0,0,0.45)";
-      c.beginPath();
-      c.rect(0, 0, ov.width, ov.height);
-      c.rect(n.x + n.w, n.y, -n.w, n.h);   // reverse winding punches the hole
-      c.fill("evenodd");
-      c.restore();
-      marquee(cropRect, "#ffffff");
+    if (shown && !isNeutral(adjust)) {
+      const coarse = Math.sqrt(PREVIEW_PIXELS / (image.width * image.height));
+      // At rest it has as many as the screen can show. All of a photo takes seconds.
+      scale = Math.min(1, adjust === rested ? Math.max(coarse, zoom * window.devicePixelRatio) : coarse);
+      shown = adjusted(shown, adjust, scale);
     }
-    if (selection) marquee(selection, "#ffffff");
+    compose(image, view, activeLayer && shown ? { layerId: activeLayer.id, canvas: shown } : null, only, scale);
+  }, [image, activeLayer, adjust, rested, zoom]);
 
-    if (pointerPos && (tool === "brush" || tool === "eraser")) {
-      c.save();
-      c.lineWidth = px;
-      c.strokeStyle = "rgba(0,0,0,0.85)";
-      c.beginPath();
-      c.arc(pointerPos.x, pointerPos.y, brushSize / 2, 0, Math.PI * 2);
-      c.stroke();
-      c.strokeStyle = "rgba(255,255,255,0.9)";
-      c.lineWidth = px;
-      c.beginPath();
-      c.arc(pointerPos.x, pointerPos.y, brushSize / 2 + px, 0, Math.PI * 2);
-      c.stroke();
-      c.restore();
-    }
-  }, [image, selection, cropRect, pointerPos, tool, brushSize, zoom, rev]);
+  const paintRef = useRef(paint);
+  paintRef.current = paint;
+  const frameRef = useRef(0);
+  /** Once per frame, however fast a stroke or a slider moves. */
+  const paintSoon = useCallback(() => {
+    cancelAnimationFrame(frameRef.current);
+    frameRef.current = requestAnimationFrame(() => paintRef.current());
+  }, []);
+  useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
+  /* A new size has just cleared the canvas, so not a frame later. */
+  useLayoutEffect(() => {
+    if (strokeRef.current) strokeRef.current.fresh = null;
+    paintRef.current();
+  }, [image, activeLayer]);
+  useEffect(paintSoon, [paintSoon, adjust, rested]);
+  useEffect(() => { if (!isNeutral(adjust)) paintSoon(); }, [paintSoon, adjust, zoom]);
 
   /* ---------- Fit ---------- */
   const computeFit = useCallback(() => {
@@ -402,130 +397,184 @@ export function ImageEditor({ docId }: { docId: string }) {
     return () => ro.disconnect();
   }, [fit, computeFit]);
 
-  useEffect(() => { if (fit) setZoom(computeFit()); }, [fit, computeFit, image?.width, image?.height]);
+  useLayoutEffect(() => { if (fit) setZoom(computeFit()); }, [fit, computeFit, image?.width, image?.height]);
+
+  /** What to keep in place when the zoom changes: a point of the picture, and
+      where on screen it is. `rest` is where the pane was left with it. */
+  const holdRef = useRef<{ x: number; y: number; left: number; top: number; rest?: string } | null>(null);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const restOf = (wrap: HTMLElement) => `${wrap.scrollLeft} ${wrap.scrollTop} ${zoomRef.current}`;
+  /** Where what a button did to the view starts from, until it is on screen. */
+  const fromRef = useRef<Keyframe | null>(null);
+  /** Zoom to `next` around a point on screen, or the middle of the pane. */
+  const zoomTo = useCallback((next: (z: number) => number, at?: { x: number; y: number }) => {
+    const pane = stageWrapRef.current;
+    settle(overlayRef.current?.parentElement);
+    const stage = overlayRef.current?.getBoundingClientRect();
+    fromRef.current = at ? null : {};
+    if (pane && stage?.width) {
+      const wrap = pane.getBoundingClientRect();
+      const left = at?.x ?? wrap.left + wrap.width / 2, top = at?.y ?? wrap.top + wrap.height / 2;
+      const held = holdRef.current;
+      // A picture smaller than the pane sits in its middle, whatever is held.
+      // Still held from there on, the point comes back once there is room.
+      if (held?.rest !== restOf(pane) || held.left !== left || held.top !== top) {
+        holdRef.current = { x: (left - stage.left) / stage.width, y: (top - stage.top) / stage.height, left, top };
+      }
+    }
+    setFit(false);
+    setZoom((z) => Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, next(z))));
+  }, []);
+  useLayoutEffect(() => {
+    const hold = holdRef.current;
+    const wrap = stageWrapRef.current;
+    const stage = overlayRef.current?.getBoundingClientRect();
+    if (!hold || !wrap || !stage) return;
+    wrap.scrollLeft += stage.left + hold.x * stage.width - hold.left;
+    wrap.scrollTop += stage.top + hold.y * stage.height - hold.top;
+    hold.rest = restOf(wrap);
+  }, [zoom]);
+  const drawnZoom = useRef(zoom);
+  useLayoutEffect(() => {
+    const from = fromRef.current;
+    // A turned picture is fitted before it is shown.
+    if (from && fit && zoom !== computeFit()) return;
+    fromRef.current = null;
+    const stage = overlayRef.current?.parentElement;
+    const hold = holdRef.current;
+    if (from && stage) {
+      // A zoom is around the point that stays where it is, a turn in place.
+      const zooms = Object.keys(from).length === 0;
+      stage.style.transformOrigin = hold && zooms && !fit ? `${hold.x * 100}% ${hold.y * 100}%` : "";
+      arrive(stage, { scale: String(drawnZoom.current / zoom), ...from });
+    }
+    drawnZoom.current = zoom;
+  }, [zoom, image, fit, computeFit]);
+
+  /* React listens for the wheel without the right to stop it, and the pane
+     would scroll as well as zoom. */
+  useEffect(() => {
+    const wrap = stageWrapRef.current;
+    if (!wrap) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      zoomTo((z) => z * (e.deltaY < 0 ? 1.12 : 1 / 1.12), { x: e.clientX, y: e.clientY });
+    };
+    wrap.addEventListener("wheel", onWheel, { passive: false });
+    return () => wrap.removeEventListener("wheel", onWheel);
+  }, [zoomTo, loadError]);
 
   /* ==============================================================
      Pointer → document coordinates
      ============================================================== */
   const toDoc = useCallback((e: React.PointerEvent | React.MouseEvent) => {
-    const ov = overlayRef.current;
-    if (!ov) return { x: 0, y: 0 };
-    const r = ov.getBoundingClientRect();
-    return {
-      x: (e.clientX - r.left) / zoom,
-      y: (e.clientY - r.top) / zoom,
-    };
+    const r = overlayRef.current?.getBoundingClientRect();
+    if (!r) return { x: 0, y: 0 };
+    return { x: (e.clientX - r.left) / zoom, y: (e.clientY - r.top) / zoom };
   }, [zoom]);
 
-  /** Clip a context to the active selection so tools respect it. */
-  const clipToSelection = useCallback((c: CanvasRenderingContext2D) => {
-    if (!selection) return;
-    const n = normRect(selection);
-    c.beginPath();
-    c.rect(n.x, n.y, n.w, n.h);
-    c.clip();
-  }, [selection]);
+  /** The pixels of `cur` that tools may touch: the selection, or all. */
+  const reachable = useCallback((cur: ImageDoc): Rect | null => (
+    pixelsIn(cur, selection ?? { x: 0, y: 0, w: cur.width, h: cur.height })
+  ), [selection]);
 
-  const ensureScratch = useCallback((): HTMLCanvasElement | null => {
-    if (!image) return null;
-    let s = scratchRef.current;
-    if (!s || s.width !== image.width || s.height !== image.height) {
-      s = makeCanvas(image.width, image.height);
-      scratchRef.current = s;
-    } else {
-      ctx2d(s).clearRect(0, 0, s.width, s.height);
-    }
-    return s;
-  }, [image]);
+  /** The layer in use, if it may be drawn on. Its lock says so if not. */
+  const drawable = useCallback((): Layer | null => {
+    if (!activeLayer?.locked) return activeLayer;
+    refuse(rootRef.current?.querySelector(".imged__layer.is-active [data-lock]") ?? null);
+    return null;
+  }, [activeLayer]);
+
+  const ready = (ref: React.MutableRefObject<HTMLCanvasElement | null>, w: number, h: number) => {
+    if (ref.current?.width !== w || ref.current.height !== h) ref.current = makeCanvas(w, h);
+    ctx2d(ref.current).clearRect(0, 0, w, h);
+    return ref.current;
+  };
 
   /* ==============================================================
      Tool handlers
      ============================================================== */
   const onPointerDown = useCallback((e: React.PointerEvent) => {
     if (!image || e.button !== 0) return;
+    settle(overlayRef.current?.parentElement);
     const p = toDoc(e);
-    const layer = image.layers.find((l) => l.id === activeId);
+    const paintIn = e.altKey ? altColor : color;
 
     if (tool === "eyedropper") {
       const view = viewRef.current;
-      const hex = view ? pickColor(view, p.x, p.y) : null;
-      if (hex) (e.altKey ? setAltColor : setColor)(hex);
-      return;
-    }
-
-    if (tool === "select" || tool === "crop") {
-      (e.target as Element).setPointerCapture?.(e.pointerId);
-      strokeRef.current = { tool, start: p, last: p };
-      if (tool === "select") setSelection({ x: p.x, y: p.y, w: 0, h: 0 });
-      else setCropRect({ x: p.x, y: p.y, w: 0, h: 0 });
-      return;
-    }
-
-    if (!layer || layer.locked) return;
-
-    if (tool === "text") {
-      pushHistory();
-      const c = ctx2d(layer.canvas);
-      c.save();
-      clipToSelection(c);
-      c.fillStyle = color;
-      c.textBaseline = "alphabetic";
-      c.font = `${fontItalic ? "italic " : ""}${fontBold ? "700 " : "400 "}${fontSize}px ${fontFamily}`;
-      c.fillText(textValue, p.x, p.y);
-      c.restore();
-      bump();
-      scheduleSync();
-      return;
-    }
-
-    if (tool === "bucket") {
-      pushHistory();
-      const c = ctx2d(layer.canvas);
-      const region = selection ? normRect(selection) : { x: 0, y: 0, w: layer.canvas.width, h: layer.canvas.height };
-      const rx = Math.max(0, Math.floor(region.x));
-      const ry = Math.max(0, Math.floor(region.y));
-      const rw = Math.max(1, Math.min(layer.canvas.width - rx, Math.floor(region.w)));
-      const rh = Math.max(1, Math.min(layer.canvas.height - ry, Math.floor(region.h)));
-      const data = c.getImageData(rx, ry, rw, rh);
-      const changed = floodFill(data, p.x - rx, p.y - ry, parseColor(e.altKey ? altColor : color), tolerance);
-      if (changed) {
-        c.putImageData(data, rx, ry);
-        bump();
-        scheduleSync();
+      const hex = view ? pickColor(view, p.x * view.width / image.width, p.y * view.height / image.height) : null;
+      if (hex) {
+        (e.altKey ? setAltColor : setColor)(hex);
+        const swatches = rootRef.current?.querySelectorAll(".imged__optionbar .colorfield input[type=color]");
+        arrive(swatches?.[e.altKey ? 1 : 0] ?? null, { scale: "1.3" });
       }
       return;
     }
 
-    (e.target as Element).setPointerCapture?.(e.pointerId);
-    pushHistory();
-
-    if (tool === "move") {
-      const origin = makeCanvas(layer.canvas.width, layer.canvas.height);
-      ctx2d(origin).drawImage(layer.canvas, 0, 0);
-      strokeRef.current = { tool, start: p, last: p, origin };
+    const stroke: Stroke = {
+      tool, start: p, last: p, within: null,
+      color: tool === "eraser" ? "#000000" : paintIn,
+      opacity: 1, blur: 0,
+      reach: nowhere(), fresh: null,
+    };
+    if (tool === "select" || tool === "crop") {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      strokeRef.current = stroke;
+      (tool === "select" ? setSelection : setCropRect)({ x: p.x, y: p.y, w: 0, h: 0 });
       return;
     }
 
-    const scratch = ensureScratch();
-    if (!scratch) return;
-    strokeRef.current = { tool, start: p, last: p };
+    const layer = drawable();
+    if (!layer) return;
+
+    if (tool === "text") {
+      edit((cur) => paintOn(cur, layer.id, (c) => {
+        const r = reachable(cur);
+        if (r) clipTo(c, r);
+        c.fillStyle = color;
+        c.textBaseline = "alphabetic";
+        c.font = `${fontItalic ? "italic " : ""}${fontBold ? "700 " : "400 "}${fontSize}px ${fontFamily}`;
+        c.fillText(textValue, p.x, p.y);
+      }));
+      return;
+    }
+
+    if (tool === "bucket") {
+      edit((cur) => {
+        const r = reachable(cur);
+        if (!r) return cur;
+        const data = ctx2d(layer.canvas).getImageData(r.x, r.y, r.w, r.h);
+        if (!floodFill(data, p.x - r.x, p.y - r.y, parseColor(paintIn), tolerance)) return cur;
+        return paintOn(cur, layer.id, (c) => c.putImageData(data, r.x, r.y));
+      });
+      return;
+    }
+
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    ready(inHandRef, image.width, image.height);
+    const scratch = ready(scratchRef, image.width, image.height);
+    strokeRef.current = stroke;
+    if (tool === "move") return;
+    stroke.within = selection && reachable(image);
 
     if (tool === "brush" || tool === "eraser") {
+      stroke.opacity = brushOpacity / 100;
+      stroke.blur = softness(hardness, brushSize);
+      stretch(stroke, p, brushSize / 2);
       const c = ctx2d(scratch);
-      c.save();
-      clipToSelection(c);
-      c.fillStyle = tool === "eraser" ? "#000000" : (e.altKey ? altColor : color);
+      c.fillStyle = stroke.color;
       c.beginPath();
       c.arc(p.x, p.y, brushSize / 2, 0, Math.PI * 2);
       c.fill();
-      c.restore();
       markEdited(docId);
+      paintSoon();
     }
-    bump();
   }, [
-    image, activeId, tool, toDoc, color, altColor, brushSize, tolerance, selection,
+    image, tool, toDoc, color, altColor, brushSize, brushOpacity, hardness, tolerance, selection,
     textValue, fontSize, fontFamily, fontBold, fontItalic,
-    pushHistory, clipToSelection, ensureScratch, bump, scheduleSync, docId,
+    drawable, reachable, edit, paintSoon, docId,
   ]);
 
   const onPointerMove = useCallback((e: React.PointerEvent) => {
@@ -533,29 +582,22 @@ export function ImageEditor({ docId }: { docId: string }) {
     setPointerPos(p);
     const s = strokeRef.current;
     if (!s || !image) return;
-    const layer = image.layers.find((l) => l.id === activeId);
+    const drawn = { x: s.start.x, y: s.start.y, w: p.x - s.start.x, h: p.y - s.start.y };
 
-    if (s.tool === "select") { setSelection({ x: s.start.x, y: s.start.y, w: p.x - s.start.x, h: p.y - s.start.y }); return; }
-    if (s.tool === "crop")   { setCropRect({ x: s.start.x, y: s.start.y, w: p.x - s.start.x, h: p.y - s.start.y }); return; }
-    if (!layer) return;
-    markEdited(docId);
-
-    if (s.tool === "move" && s.origin) {
-      const c = ctx2d(layer.canvas);
-      c.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-      c.drawImage(s.origin, Math.round(p.x - s.start.x), Math.round(p.y - s.start.y));
-      bump();
+    if (s.tool === "select" || s.tool === "crop") {
+      const r = pixelsIn(image, drawn) ?? { x: s.start.x, y: s.start.y, w: 0, h: 0 };
+      (s.tool === "select" ? setSelection : setCropRect)(r);
       return;
     }
 
     const scratch = scratchRef.current;
     if (!scratch) return;
     const c = ctx2d(scratch);
+    // Shift constrains to 0/45/90°, the way every editor does it.
+    const end = s.tool === "line" && e.shiftKey ? constrain(s.start, p) : p;
 
     if (s.tool === "brush" || s.tool === "eraser") {
-      c.save();
-      clipToSelection(c);
-      c.strokeStyle = s.tool === "eraser" ? "#000000" : color;
+      c.strokeStyle = s.color;
       c.lineWidth = brushSize;
       c.lineCap = "round";
       c.lineJoin = "round";
@@ -563,224 +605,198 @@ export function ImageEditor({ docId }: { docId: string }) {
       c.moveTo(s.last.x, s.last.y);
       c.lineTo(p.x, p.y);
       c.stroke();
-      c.restore();
-      s.last = p;
-      bump();
-      return;
-    }
-
-    if (s.tool === "rect" || s.tool === "ellipse" || s.tool === "line") {
+      stretch(s, s.last, brushSize / 2);
+      stretch(s, p, brushSize / 2);
+    } else if (s.tool !== "move") {
       c.clearRect(0, 0, scratch.width, scratch.height);
-      c.save();
-      clipToSelection(c);
-      c.fillStyle = color;
+      // Where it was as well, to take it away there.
+      for (const at of [s.start, s.last, end]) stretch(s, at, strokeWidth + 1);
+      c.fillStyle = s.color;
       c.strokeStyle = altColor;
       c.lineWidth = strokeWidth;
       c.lineCap = "round";
-      const r = normRect({ x: s.start.x, y: s.start.y, w: p.x - s.start.x, h: p.y - s.start.y });
+      const x = Math.min(s.start.x, p.x), y = Math.min(s.start.y, p.y);
+      const w = Math.abs(drawn.w), h = Math.abs(drawn.h);
       if (s.tool === "rect") {
-        if (shapeFilled) c.fillRect(r.x, r.y, r.w, r.h);
-        if (strokeWidth > 0) c.strokeRect(r.x, r.y, r.w, r.h);
+        if (shapeFilled) c.fillRect(x, y, w, h);
+        if (strokeWidth > 0) c.strokeRect(x, y, w, h);
       } else if (s.tool === "ellipse") {
         c.beginPath();
-        c.ellipse(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, r.h / 2, 0, 0, Math.PI * 2);
+        c.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
         if (shapeFilled) c.fill();
         if (strokeWidth > 0) c.stroke();
       } else {
-        c.strokeStyle = color;
+        c.strokeStyle = s.color;
         c.lineWidth = Math.max(1, strokeWidth);
         c.beginPath();
         c.moveTo(s.start.x, s.start.y);
-        // Shift constrains to 0/45/90°, the way every editor does it.
-        const end = e.shiftKey ? constrain(s.start, p) : p;
         c.lineTo(end.x, end.y);
         c.stroke();
       }
-      c.restore();
-      s.last = p;
-      bump();
     }
-  }, [image, activeId, toDoc, color, altColor, brushSize, strokeWidth, shapeFilled, clipToSelection, bump, docId]);
+    s.last = end;
+    paintSoon();
+  }, [image, toDoc, altColor, brushSize, strokeWidth, shapeFilled, paintSoon]);
 
   const onPointerUp = useCallback(() => {
     const s = strokeRef.current;
-    if (!s || !image) { strokeRef.current = null; return; }
     strokeRef.current = null;
+    if (!s) return;
+    // A click clears the marquee.
+    const kept = (cur: Rect | null) => (cur && cur.w >= 2 && cur.h >= 2 ? cur : null);
+    if (s.tool === "select") { setSelection(kept); return; }
+    if (s.tool === "crop") { setCropRect(kept); return; }
 
-    if (s.tool === "select") {
-      setSelection((cur) => {
-        if (!cur) return null;
-        const n = normRect(cur);
-        return n.w < 2 || n.h < 2 ? null : n;   // a click clears the marquee
-      });
-      return;
-    }
-    if (s.tool === "crop") {
-      setCropRect((cur) => (cur && Math.abs(cur.w) > 2 && Math.abs(cur.h) > 2 ? normRect(cur) : null));
-      return;
-    }
-    if (s.tool === "move") { bump(); scheduleSync(); return; }
-
-    const layer = image.layers.find((l) => l.id === activeId);
+    const byHand = s.tool === "brush" || s.tool === "eraser";
     const scratch = scratchRef.current;
-    if (layer && scratch) {
-      const c = ctx2d(layer.canvas);
-      c.save();
-      c.globalAlpha = brushOpacity / 100;
-      if (s.tool === "eraser") c.globalCompositeOperation = "destination-out";
-      c.filter = softFilter(hardness, brushSize, s.tool);
-      c.drawImage(scratch, 0, 0);
-      c.restore();
-      ctx2d(scratch).clearRect(0, 0, scratch.width, scratch.height);
-    }
-    bump();
-    scheduleSync();
-  }, [image, activeId, brushOpacity, hardness, brushSize, bump, scheduleSync]);
+    // A click with any other tool leaves nothing. It can report a move of nothing.
+    if (!activeId || !scratch || (!byHand && s.last.x === s.start.x && s.last.y === s.start.y)) return;
+    edit((cur) => paintOn(cur, activeId, (c) => {
+      if (s.tool !== "move") { leave(c, s, scratch); return; }
+      const layer = cur.layers.find((l) => l.id === activeId);
+      c.clearRect(0, 0, cur.width, cur.height);
+      if (layer) lay(c, layer.canvas, s, null);
+    }));
+  }, [activeId, edit]);
 
   /* ==============================================================
      Layer operations
      ============================================================== */
-  const withHistory = useCallback((fn: () => void) => {
-    pushHistory();
-    fn();
-    bump();
-    scheduleSync();
-  }, [pushHistory, bump, scheduleSync]);
+  const addLayer = useCallback(() => {
+    const cur = imageRef.current;
+    if (!cur) return;
+    const l = createLayer(cur.width, cur.height, `Layer ${cur.layers.length + 1}`);
+    edit((doc) => ({ ...doc, layers: [...doc.layers, l] }), { active: l.id });
+  }, [edit]);
 
-  const addLayer = useCallback(() => withHistory(() => {
-    setImage((cur) => {
-      if (!cur) return cur;
-      const l = createLayer(cur.width, cur.height, `Layer ${cur.layers.length + 1}`);
-      setActiveId(l.id);
-      return { ...cur, layers: [...cur.layers, l] };
-    });
-  }), [withHistory]);
+  const duplicateLayer = useCallback(() => {
+    if (!activeLayer) return;
+    const copy = cloneLayer(activeLayer);
+    edit((cur) => ({ ...cur, layers: cur.layers.flatMap((l) => (l === activeLayer ? [l, copy] : [l])) }), { active: copy.id });
+  }, [edit, activeLayer]);
 
-  const duplicateLayer = useCallback(() => withHistory(() => {
-    setImage((cur) => {
-      if (!cur || !activeId) return cur;
-      const idx = cur.layers.findIndex((l) => l.id === activeId);
-      if (idx < 0) return cur;
-      const copy = cloneLayer(cur.layers[idx]);
-      setActiveId(copy.id);
-      const layers = cur.layers.slice();
-      layers.splice(idx + 1, 0, copy);
-      return { ...cur, layers };
-    });
-  }), [withHistory, activeId]);
+  const deleteLayer = useCallback(() => {
+    const layers = imageRef.current?.layers ?? [];
+    const idx = layers.findIndex((l) => l.id === activeId);
+    if (idx < 0 || layers.length <= 1) return;
+    const left = layers.filter((l) => l.id !== activeId);
+    edit((cur) => ({ ...cur, layers: left }), { active: left[Math.min(idx, left.length - 1)].id });
+  }, [edit, activeId]);
 
-  const deleteLayer = useCallback(() => withHistory(() => {
-    setImage((cur) => {
-      if (!cur || !activeId || cur.layers.length <= 1) return cur;
-      const idx = cur.layers.findIndex((l) => l.id === activeId);
-      const layers = cur.layers.filter((l) => l.id !== activeId);
-      setActiveId(layers[Math.min(idx, layers.length - 1)]?.id ?? null);
-      return { ...cur, layers };
-    });
-  }), [withHistory, activeId]);
+  const moveLayer = useCallback((dir: 1 | -1) => edit((cur) => {
+    const idx = cur.layers.findIndex((l) => l.id === activeId);
+    const next = idx + dir;
+    if (idx < 0 || next < 0 || next >= cur.layers.length) return cur;
+    const layers = cur.layers.slice();
+    [layers[idx], layers[next]] = [layers[next], layers[idx]];
+    return { ...cur, layers };
+  }), [edit, activeId]);
 
-  const moveLayer = useCallback((dir: 1 | -1) => withHistory(() => {
-    setImage((cur) => {
-      if (!cur || !activeId) return cur;
-      const idx = cur.layers.findIndex((l) => l.id === activeId);
-      const next = idx + dir;
-      if (idx < 0 || next < 0 || next >= cur.layers.length) return cur;
-      const layers = cur.layers.slice();
-      [layers[idx], layers[next]] = [layers[next], layers[idx]];
-      return { ...cur, layers };
-    });
-  }), [withHistory, activeId]);
+  const mergeLayerDown = useCallback(() => {
+    const layers = imageRef.current?.layers ?? [];
+    const under = layers[layers.findIndex((l) => l.id === activeId) - 1];
+    if (activeId && under) edit((cur) => mergeDown(cur, activeId) ?? cur, { active: under.id });
+  }, [edit, activeId]);
 
-  const mergeLayerDown = useCallback(() => withHistory(() => {
-    setImage((cur) => {
-      if (!cur || !activeId) return cur;
-      const merged = mergeDown(cur, activeId);
-      if (!merged) return cur;
-      const idx = cur.layers.findIndex((l) => l.id === activeId);
-      setActiveId(cur.layers[idx - 1].id);
-      return merged;
-    });
-  }), [withHistory, activeId]);
+  /** Change how a layer is shown. `run` is for a slider. */
+  const patchLayer = useCallback((id: string, patch: Partial<Pick<Layer, "visible" | "opacity" | "blend">>, run?: string) => {
+    edit((cur) => ({ ...cur, layers: cur.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)) }), { run });
+  }, [edit]);
 
-  const patchLayer = useCallback((id: string, patch: Partial<Layer>) => {
-    setImage((cur) =>
-      cur ? { ...cur, layers: cur.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)) } : cur,
-    );
-    scheduleSync();
-  }, [scheduleSync]);
+  /** Change what only this editor knows of a layer. The file has no place
+      for it, so there is nothing to save, nor a step to undo. */
+  const labelLayer = useCallback((id: string, patch: Partial<Pick<Layer, "name" | "locked">>) => {
+    const session = sessionRef.current;
+    if (!session) return;
+    const label = (image: ImageDoc) => {
+      const next = { ...image, layers: image.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)) };
+      looksLike(next, image);
+      return next;
+    };
+    // In the history as well, or undoing a stroke would take the name back.
+    for (const way of ["past", "future"] as const) {
+      session[way] = session[way].map((s) => ({ ...s, image: label(s.image) }));
+    }
+    session.image = label(session.image);
+    imageRef.current = session.image;
+    setImage(session.image);
+  }, []);
 
   /* ==============================================================
      Selection / transform actions
      ============================================================== */
-  const fillSelection = useCallback((c: string) => withHistory(() => {
-    const layer = imageRef.current?.layers.find((l) => l.id === activeId);
+  const onRegion = useCallback((paint: (c: CanvasRenderingContext2D, r: Rect) => void) => {
+    const layer = drawable();
     if (!layer) return;
-    const ctx = ctx2d(layer.canvas);
-    const r = selection ? normRect(selection) : { x: 0, y: 0, w: layer.canvas.width, h: layer.canvas.height };
-    ctx.fillStyle = c;
-    ctx.fillRect(r.x, r.y, r.w, r.h);
-  }), [withHistory, activeId, selection]);
+    edit((cur) => {
+      const r = reachable(cur);
+      return r ? paintOn(cur, layer.id, (c) => paint(c, r)) : cur;
+    });
+  }, [drawable, edit, reachable]);
+  const fillSelection = useCallback((color: string) => onRegion((c, r) => {
+    c.fillStyle = color;
+    c.fillRect(r.x, r.y, r.w, r.h);
+  }), [onRegion]);
+  const clearSelection = useCallback(() => onRegion((c, r) => c.clearRect(r.x, r.y, r.w, r.h)), [onRegion]);
 
-  const clearSelection = useCallback(() => withHistory(() => {
-    const layer = imageRef.current?.layers.find((l) => l.id === activeId);
-    if (!layer) return;
-    const ctx = ctx2d(layer.canvas);
-    const r = selection ? normRect(selection) : { x: 0, y: 0, w: layer.canvas.width, h: layer.canvas.height };
-    ctx.clearRect(r.x, r.y, r.w, r.h);
-  }), [withHistory, activeId, selection]);
-
+  const dropMarks = useCallback(() => { setSelection(null); setCropRect(null); }, []);
   const applyCrop = useCallback(() => {
     const r = cropRect ?? selection;
     if (!r) return;
-    withHistory(() => {
-      setImage((cur) => (cur ? cropDoc(cur, r) : cur));
-      setCropRect(null);
-      setSelection(null);
-    });
-  }, [cropRect, selection, withHistory]);
+    edit((cur) => cropDoc(cur, r));
+    dropMarks();
+  }, [cropRect, selection, edit, dropMarks]);
 
-  const applyRotate = useCallback((dir: 1 | -1) => withHistory(() => {
-    setImage((cur) => (cur ? rotateDoc(cur, dir) : cur));
-    setSelection(null);
-    setCropRect(null);
-  }), [withHistory]);
+  const applyRotate = useCallback((dir: 1 | -1) => {
+    edit((cur) => rotateDoc(cur, dir));
+    fromRef.current = { rotate: `${dir * -90}deg` };
+    dropMarks();
+  }, [edit, dropMarks]);
 
-  const applyFlip = useCallback((axis: "x" | "y") => withHistory(() => {
-    setImage((cur) => (cur ? flipDoc(cur, axis) : cur));
-  }), [withHistory]);
+  const applyFlip = useCallback((axis: "x" | "y") => {
+    edit((cur) => flipDoc(cur, axis));
+    fromRef.current = { scale: axis === "x" ? "-1 1" : "1 -1" };
+  }, [edit]);
 
-  const applyResize = useCallback(() => withHistory(() => {
-    setImage((cur) => (cur ? resizeDoc(cur, resizeW, resizeH) : cur));
-    setSelection(null);
-    setCropRect(null);
+  const applyResize = useCallback(() => {
+    edit((cur) => (cur.width === resizeW && cur.height === resizeH ? cur : resizeDoc(cur, resizeW, resizeH)));
+    dropMarks();
     setShowResize(false);
-  }), [withHistory, resizeW, resizeH]);
+  }, [edit, dropMarks, resizeW, resizeH]);
 
   const bakeAdjustments = useCallback(() => {
-    if (isNeutral(adjust) || !activeLayer) return;
-    withHistory(() => {
-      const layer = imageRef.current?.layers.find((l) => l.id === activeId);
-      if (layer) bakeFilter(layer, filterString(adjust));
-      setAdjust(NEUTRAL_ADJUSTMENTS);
-    });
-  }, [adjust, activeLayer, activeId, withHistory]);
+    if (isNeutral(adjust)) return;
+    const layer = drawable();
+    if (!layer) return;
+    edit((cur) => ({
+      ...cur, layers: cur.layers.map((l) => (l.id === layer.id ? { ...l, canvas: adjusted(l.canvas, adjust) } : l)),
+    }));
+    setAdjust(NEUTRAL_ADJUSTMENTS);
+  }, [adjust, drawable, edit]);
 
   /* ==============================================================
      Keyboard
      ============================================================== */
+  const pickTool = useCallback((next: Tool) => {
+    setTool(next);
+    // The buttons that apply or drop it go with the tool.
+    if (next !== "crop") setCropRect(null);
+  }, []);
+
   const onKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (takesText(e.target)) return;
-    const mod = e.ctrlKey || e.metaKey;
-    if (mod && (e.key === "z" || e.key === "Z")) {
+    const way = undoWay(e);
+    if (way && !undoesItself(e.target)) {
       e.preventDefault();
-      if (e.shiftKey) redo(); else undo();
+      if (way === "undo") undo(); else redo();
       return;
     }
-    if (mod && (e.key === "y" || e.key === "Y")) { e.preventDefault(); redo(); return; }
+    if (takesText(e.target)) return;
+    const mod = e.ctrlKey || e.metaKey;
     if (mod && (e.key === "d" || e.key === "D")) { e.preventDefault(); setSelection(null); return; }
     if (mod) return;
     if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); clearSelection(); return; }
-    if (e.key === "Escape") { setSelection(null); setCropRect(null); return; }
+    if (e.key === "Escape") { dropMarks(); return; }
+    if (e.key === "Enter" && cropRect && !(e.target as Element).closest("button")) { e.preventDefault(); applyCrop(); return; }
     if (e.key === "[") { e.preventDefault(); setBrushSize((s) => Math.max(1, Math.round(s * 0.8))); return; }
     if (e.key === "]") { e.preventDefault(); setBrushSize((s) => Math.min(600, Math.round(s * 1.25) + 1)); return; }
     if (e.key === "x" || e.key === "X") {
@@ -789,15 +805,8 @@ export function ImageEditor({ docId }: { docId: string }) {
       return;
     }
     const hit = TOOLS.find((t) => t.key === e.key.toUpperCase());
-    if (hit) { e.preventDefault(); setTool(hit.id); }
-  }, [undo, redo, clearSelection, altColor, color]);
-
-  const onWheel = useCallback((e: React.WheelEvent) => {
-    if (!(e.ctrlKey || e.metaKey)) return;
-    e.preventDefault();
-    setFit(false);
-    setZoom((z) => Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z * (e.deltaY < 0 ? 1.12 : 1 / 1.12))));
-  }, []);
+    if (hit) { e.preventDefault(); pickTool(hit.id); }
+  }, [undo, redo, clearSelection, applyCrop, dropMarks, cropRect, pickTool, altColor, color]);
 
   if (!doc) return null;
 
@@ -855,13 +864,13 @@ export function ImageEditor({ docId }: { docId: string }) {
 
         <div className="imged__group">
           <Button size="sm" variant="ghost" icon="minus" aria-label="Zoom out"
-            onClick={() => { setFit(false); setZoom((z) => Math.max(ZOOM_MIN, z / 1.25)); }} />
+            onClick={() => zoomTo((z) => z / 1.25)} />
           <span className="imged__zoom">{Math.round(zoom * 100)}%</span>
           <Button size="sm" variant="ghost" icon="plus" aria-label="Zoom in"
-            onClick={() => { setFit(false); setZoom((z) => Math.min(ZOOM_MAX, z * 1.25)); }} />
-          <Button size="sm" variant={fit ? "secondary" : "ghost"} onClick={() => setFit(true)}>Fit</Button>
+            onClick={() => zoomTo((z) => z * 1.25)} />
+          <Button size="sm" variant={fit ? "secondary" : "ghost"} onClick={() => { if (!fit) fromRef.current = {}; setFit(true); }}>Fit</Button>
           <Button size="sm" variant={!fit && zoom === 1 ? "secondary" : "ghost"}
-            onClick={() => { setFit(false); setZoom(1); }}>1:1</Button>
+            onClick={() => zoomTo(() => 1)}>1:1</Button>
         </div>
 
         <div className="imged__sep" aria-hidden />
@@ -920,18 +929,16 @@ export function ImageEditor({ docId }: { docId: string }) {
         <div className="imged__resizebar">
           <label className="imged__field">
             <span>Width</span>
-            <input type="number" min={1} max={8192} value={resizeW}
-              onChange={(e) => {
-                const w = Math.max(1, +e.target.value || 1);
+            <NumberField min={1} max={8192} value={resizeW}
+              onChange={(w) => {
                 setResizeW(w);
                 if (keepAspect) setResizeH(Math.max(1, Math.round((w * image.height) / image.width)));
               }} />
           </label>
           <label className="imged__field">
             <span>Height</span>
-            <input type="number" min={1} max={8192} value={resizeH}
-              onChange={(e) => {
-                const h = Math.max(1, +e.target.value || 1);
+            <NumberField min={1} max={8192} value={resizeH}
+              onChange={(h) => {
                 setResizeH(h);
                 if (keepAspect) setResizeW(Math.max(1, Math.round((h * image.width) / image.height)));
               }} />
@@ -996,7 +1003,7 @@ export function ImageEditor({ docId }: { docId: string }) {
               <input type="text" aria-label="Text" value={textValue} onChange={(e) => setTextValue(e.target.value)} />
             </label>
             <label className="imged__field"><span>Size</span>
-              <input type="number" min={6} max={400} value={fontSize} onChange={(e) => setFontSize(+e.target.value || 12)} />
+              <NumberField min={6} max={400} value={fontSize} onChange={setFontSize} />
             </label>
             <label className="imged__field imged__field--font"><span>Font</span>
               <select aria-label="Font" value={fontFamily} onChange={(e) => setFontFamily(e.target.value)}>
@@ -1040,7 +1047,7 @@ export function ImageEditor({ docId }: { docId: string }) {
               aria-label={t.label}
               aria-pressed={tool === t.id}
               title={`${t.label} (${t.key})`}
-              onClick={() => setTool(t.id)}
+              onClick={() => pickTool(t.id)}
             >
               <Icon name={t.icon} size={17} />
             </button>
@@ -1048,7 +1055,7 @@ export function ImageEditor({ docId }: { docId: string }) {
         </nav>
 
         {/* Stage */}
-        <div ref={stageWrapRef} className="imged__stagewrap" onWheel={onWheel}>
+        <div ref={stageWrapRef} className="imged__stagewrap">
           {image && (
             <div
               className="imged__stage"
@@ -1059,21 +1066,41 @@ export function ImageEditor({ docId }: { docId: string }) {
                 className="imged__canvas"
                 width={image.width}
                 height={image.height}
-                style={{ width: image.width * zoom, height: image.height * zoom }}
+                // Enlarged, to look at the pixels. Made smaller that way, a photo is jagged.
+                style={{ width: image.width * zoom, height: image.height * zoom, imageRendering: zoom > 1 ? "pixelated" : undefined }}
               />
-              <canvas
+              {/* Drawn over the picture and not in it, so that a line is as
+                  thin and as sharp at 5% as it is at 3200%. */}
+              <svg
                 ref={overlayRef}
                 className="imged__overlay"
                 data-tool={tool}
-                width={image.width}
-                height={image.height}
-                style={{ width: image.width * zoom, height: image.height * zoom }}
+                data-aim={brushSize * zoom < 6 || undefined}
+                viewBox={`0 0 ${image.width} ${image.height}`}
+                preserveAspectRatio="none"
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
                 onPointerCancel={onPointerUp}
                 onPointerLeave={() => setPointerPos(null)}
-              />
+              >
+                {cropRect && (
+                  <path className="imged__shade" fillRule="evenodd"
+                    d={`M0 0H${image.width}V${image.height}H0Z M${cropRect.x} ${cropRect.y}h${cropRect.w}v${cropRect.h}h${-cropRect.w}z`} />
+                )}
+                {[cropRect, selection].map((r, i) => r && (
+                  <g key={i} className="imged__marquee">
+                    <rect x={r.x} y={r.y} width={r.w} height={r.h} />
+                    <rect x={r.x} y={r.y} width={r.w} height={r.h} />
+                  </g>
+                ))}
+                {pointerPos && (tool === "brush" || tool === "eraser") && (
+                  <g className="imged__ring">
+                    <circle cx={pointerPos.x} cy={pointerPos.y} r={brushSize / 2} />
+                    <circle cx={pointerPos.x} cy={pointerPos.y} r={brushSize / 2 + 1 / zoom} />
+                  </g>
+                )}
+              </svg>
             </div>
           )}
         </div>
@@ -1093,7 +1120,7 @@ export function ImageEditor({ docId }: { docId: string }) {
                   onClick={deleteLayer} disabled={(image?.layers.length ?? 0) <= 1} />
               </div>
             </header>
-            <ul className="imged__layers">
+            <ul ref={layersRef} className="imged__layers">
               {[...(image?.layers ?? [])].reverse().map((l) => (
                 <li
                   key={l.id}
@@ -1107,23 +1134,24 @@ export function ImageEditor({ docId }: { docId: string }) {
                     title={l.visible ? "Hide layer" : "Show layer"}
                     onClick={(e) => { e.stopPropagation(); patchLayer(l.id, { visible: !l.visible }); }}
                   >
-                    <Icon name={l.visible ? "eye" : "eye-slash"} size={14} />
+                    <Icon key={String(l.visible)} name={l.visible ? "eye" : "eye-slash"} size={14} />
                   </button>
                   <button
                     type="button"
                     className="imged__layervis"
+                    data-lock
                     aria-label={l.locked ? `Unlock ${l.name}` : `Lock ${l.name}`}
                     title={l.locked ? "Unlock layer" : "Lock layer"}
-                    onClick={(e) => { e.stopPropagation(); patchLayer(l.id, { locked: !l.locked }); }}
+                    onClick={(e) => { e.stopPropagation(); labelLayer(l.id, { locked: !l.locked }); }}
                   >
-                    <Icon name={l.locked ? "lock" : "unlock"} size={14} />
+                    <Icon key={String(l.locked)} name={l.locked ? "lock" : "unlock"} size={14} />
                   </button>
                   <input
                     className="imged__layername"
                     value={l.name}
                     aria-label={`Layer name for ${l.name}`}
                     onClick={(e) => e.stopPropagation()}
-                    onChange={(e) => patchLayer(l.id, { name: e.target.value })}
+                    onChange={(e) => labelLayer(l.id, { name: e.target.value })}
                   />
                   <span className="imged__layerpct">{Math.round(l.opacity * 100)}%</span>
                 </li>
@@ -1134,7 +1162,9 @@ export function ImageEditor({ docId }: { docId: string }) {
               <div className="imged__layerprops">
                 <label className="imged__field"><span>Opacity</span>
                   <input type="range" min={0} max={100} value={Math.round(activeLayer.opacity * 100)}
-                    onChange={(e) => patchLayer(activeLayer.id, { opacity: +e.target.value / 100 })} />
+                    // Each time it is taken hold of is a step of its own.
+                    onPointerDown={() => { if (sessionRef.current) sessionRef.current.run = undefined; }}
+                    onChange={(e) => patchLayer(activeLayer.id, { opacity: +e.target.value / 100 }, `opacity ${activeLayer.id}`)} />
                   <b>{Math.round(activeLayer.opacity * 100)}%</b>
                 </label>
                 <label className="imged__field"><span>Blend</span>
@@ -1208,13 +1238,59 @@ const ADJUST_FIELDS: Array<{ key: keyof Adjustments; label: string; min: number;
   { key: "invert",     label: "Invert",     min: 0,    max: 100, unit: "%" },
 ];
 
-/** Soft brushes are a blur on the composited stroke, not a per-stamp
-    gradient: one filter pass keeps the edge even along the whole path. */
-function softFilter(hardness: number, size: number, tool: Tool): string {
-  if (tool !== "brush" && tool !== "eraser") return "none";
-  if (hardness >= 100) return "none";
-  const radius = ((100 - hardness) / 100) * (size / 4);
-  return radius < 0.4 ? "none" : `blur(${radius.toFixed(2)}px)`;
+/** How far the edge of a brush fades, in pixels. */
+function softness(hardness: number, size: number): number {
+  const blur = ((100 - hardness) / 100) * (size / 4);
+  return blur < 0.4 ? 0 : blur;
+}
+
+/** Take in a dab of `radius` at `p`. */
+function stretch(s: Stroke, p: { x: number; y: number }, radius: number): void {
+  for (const b of [s.reach, s.fresh]) {
+    if (!b) continue;
+    b.left = Math.min(b.left, p.x - radius);
+    b.top = Math.min(b.top, p.y - radius);
+    b.right = Math.max(b.right, p.x + radius);
+    b.bottom = Math.max(b.bottom, p.y + radius);
+  }
+}
+
+/** `layer` with the stroke on it, onto a clear `c`. `c` may be clipped to
+    `only`, and then what is outside need not be right. */
+function lay(
+  c: CanvasRenderingContext2D, layer: HTMLCanvasElement, s: Stroke, scratch: HTMLCanvasElement | null, only?: Rect,
+): void {
+  const moved = s.tool === "move";
+  c.drawImage(layer, moved ? Math.round(s.last.x - s.start.x) : 0, moved ? Math.round(s.last.y - s.start.y) : 0);
+  if (!moved && scratch) leave(c, s, scratch, only);
+}
+
+/** Put the stroke in `scratch` on `c`, all of it at once: where it crosses
+    itself it is no darker, and its edge fades evenly along the whole way. */
+function leave(c: CanvasRenderingContext2D, s: Stroke, scratch: HTMLCanvasElement, only?: Rect): void {
+  c.save();
+  if (s.within) clipTo(c, s.within);
+  c.globalAlpha = s.opacity;
+  if (s.tool === "eraser") c.globalCompositeOperation = "destination-out";
+  if (s.blur === 0) {
+    c.drawImage(scratch, 0, 0);
+  } else {
+    // A shadow is a blurred copy in one colour, which is what a soft stroke
+    // is. The stroke that casts it stays beside the picture. WebKit has no
+    // `filter` on a canvas to blur it with.
+    // It takes time by its size, so no more of it than fades into `only`.
+    const near = only ? 3 * s.blur : Infinity;
+    const x = Math.floor(Math.max(0, s.reach.left, (only?.x ?? 0) - near));
+    const y = Math.floor(Math.max(0, s.reach.top, (only?.y ?? 0) - near));
+    const w = Math.ceil(Math.min(scratch.width, s.reach.right, only ? only.x + only.w + near : Infinity)) - x;
+    const h = Math.ceil(Math.min(scratch.height, s.reach.bottom, only ? only.y + only.h + near : Infinity)) - y;
+    const aside = 2 * scratch.width;
+    c.shadowColor = s.color;
+    c.shadowBlur = 2 * s.blur;
+    c.shadowOffsetX = aside;
+    if (w > 0 && h > 0) c.drawImage(scratch, x, y, w, h, x - aside, y, w, h);
+  }
+  c.restore();
 }
 
 /** Snap `p` to the nearest 45° ray from `origin`. */

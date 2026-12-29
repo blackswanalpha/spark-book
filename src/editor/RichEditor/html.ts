@@ -61,6 +61,27 @@ function unsupportedIn(raw: string, page: Document): Set<string> {
   return found;
 }
 
+/** Pasted `html` with a line for each row of a table, and a "|" between
+    its cells. Rich text has no tables, and without them the cells of a row ran
+    together. A table that only lays out a page is left as it is. */
+export function rowsAsLines(html: string): string {
+  if (!/<table/i.test(html)) return html;
+  const page = document.createElement("template");
+  page.innerHTML = html;
+  for (const table of page.content.querySelectorAll("table")) {
+    if (table.querySelector("table, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, hr, :is(p, div) + :is(p, div)")) continue;
+    // A block would end the line it is in.
+    for (const block of table.querySelectorAll("p, div")) block.replaceWith(" ", ...block.childNodes, " ");
+    const rows = [...table.rows].map((row) => [...row.cells]);
+    table.replaceWith(...[...(table.caption ? [[table.caption]] : []), ...rows].map((cells) => {
+      const line = document.createElement("p");
+      cells.forEach((cell, i) => line.append(...(i ? [" | "] : []), ...cell.childNodes));
+      return line;
+    }));
+  }
+  return page.innerHTML;
+}
+
 /**
  * The text under `root` with the tags around each run of it. Paragraphs,
  * code tags inside pre, and the order of nested marks are left out: the

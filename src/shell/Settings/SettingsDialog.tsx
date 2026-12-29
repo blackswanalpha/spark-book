@@ -23,7 +23,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import * as RD from "@radix-ui/react-dialog";
 import { motion, AnimatePresence } from "@motion/index";
-import { overlayBackdropVariants, modalVariants } from "@motion/index";
+import { chosenMark, overlayBackdropVariants, modalVariants } from "@motion/index";
 import { Icon } from "@ui/Icon";
 import { useFocusReturn } from "@ui/useFocusReturn";
 import { useTheme, type ThemeId } from "@theme/ThemeProvider";
@@ -507,6 +507,7 @@ function Segmented({
           aria-pressed={value === o.value}
           onClick={() => onChange(o.value)}
         >
+          {value === o.value && <motion.i className="seg__mark" {...chosenMark(`seg-${label}`)} />}
           {o.label}
         </button>
       ))}

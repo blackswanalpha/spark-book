@@ -13,12 +13,12 @@ vi.mock("@bridge/commands", async (importOriginal) => ({
 vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => `asset://${path}` }));
 vi.mock("./renderMd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./renderMd")>();
-  return { ...actual, renderBlocks: (src: string) => { host.render(); return actual.renderBlocks(src); } };
+  return { ...actual, render: (...args: Parameters<typeof actual.render>) => { host.render(); return actual.render(...args); } };
 });
 
 import { cmView, mount, openDoc, resetDocs } from "@editor/shared/text/testing";
 import { MarkdownEditor } from "./index";
-import { renderBlocks } from "./renderMd";
+import { render, renderBlocks } from "./renderMd";
 
 URL.createObjectURL = vi.fn(() => "blob:picture");
 URL.revokeObjectURL = vi.fn();
@@ -62,16 +62,33 @@ describe("an edit", () => {
   });
 });
 
+const parts = ["**a", "[x](y)", "b**", "`", "~~", "*", "- i", "- [x] t", "  - n", "1. n", "> q", "# h", "```", "\n", "\n\n", "  \n", "<p>", "</p>", "![i](j.png)", "---", "|", "| a | b |", "\n|-|-|\n", "<!--", "-->", "_", "__", "<br>", "https://e.x", "\\", "    ", "[x]: y", "==="];
+const dice = (seed: number) => () => (seed = (seed * 48271) % 2147483647);
+
 it("is one element for each block, whatever the text", () => {
-  const parts = ["**a", "[x](y)", "b**", "`", "~~", "*", "- i", "- [x] t", "  - n", "1. n", "> q", "# h", "```", "\n", "\n\n", "  \n", "<p>", "</p>", "![i](j.png)", "---", "|", "| a | b |", "\n|-|-|\n", "<!--", "-->", "_", "__", "<br>", "https://e.x", "\\", "    ", "[x]: y", "==="];
-  let seed = 7;
-  const next = () => (seed = (seed * 48271) % 2147483647);
+  const next = dice(7);
   for (let i = 0; i < 2_000; i++) {
     const md = Array.from({ length: 1 + (next() % 12) }, () => parts[next() % parts.length]).join(next() % 2 ? " " : "");
     const blocks = renderBlocks(md);
     const box = document.createElement("div");
     box.innerHTML = blocks.map((b) => b.html).join("");
     expect(box.children.length, JSON.stringify(md)).toBe(blocks.length);
+  }
+});
+
+it("after an edit is what the whole text gives", () => {
+  const next = dice(11);
+  const piece = (n: number) => Array.from({ length: next() % n }, () => parts[next() % parts.length] + ["", " ", "\n", "\n\n"][next() % 4]).join("");
+  for (let i = 0; i < 400; i++) {
+    let md = (i % 5 ? "" : "---\na: b\n---\n") + piece(40);
+    let page = render(md);
+    for (let edits = 0; edits < 8; edits++) {
+      const at = next() % (md.length + 1);
+      const edited = md.slice(0, at) + piece(4) + md.slice(at + (next() % 3 ? 0 : next() % 12));
+      page = render(edited, page);
+      expect(page.blocks, JSON.stringify([md, edited])).toEqual(renderBlocks(edited));
+      md = edited;
+    }
   }
 });
 

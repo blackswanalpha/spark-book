@@ -27,8 +27,9 @@ import { go as goLang } from "@codemirror/lang-go";
 import { yaml as yamlLang } from "@codemirror/lang-yaml";
 import { sql as sqlLang } from "@codemirror/lang-sql";
 import { TaskList, type LeafBlock, type MarkdownConfig } from "@lezer/markdown";
-import { markdown as mdLang } from "@codemirror/lang-markdown";
-import type { Extension } from "@codemirror/state";
+import { insertNewlineContinueMarkupCommand, markdown as mdLang } from "@codemirror/lang-markdown";
+import { Prec, type Extension } from "@codemirror/state";
+import { keymap } from "@codemirror/view";
 
 void t;
 
@@ -1202,11 +1203,16 @@ const Lists: MarkdownConfig = {
   }],
 };
 
+/** Enter on an empty item ends the list. The stock key puts a blank line
+    above the item first, which spreads the whole list out. */
+const ENDS_LIST = Prec.high(keymap.of([{ key: "Enter", run: insertNewlineContinueMarkupCommand({ nonTightLists: false }) }]));
+
 /** Markdown, with the code between its fences in the colours of its own
     language unless the text is large. */
 export function markdownWithCode(length = 0): LanguageSupport {
   const extensions = Lists;
-  return mdLang(length > CODE_COLOURED_UP_TO ? { extensions } : { extensions, codeLanguages: fenceLanguage });
+  const { language, support } = mdLang(length > CODE_COLOURED_UP_TO ? { extensions } : { extensions, codeLanguages: fenceLanguage });
+  return new LanguageSupport(language, [ENDS_LIST, support]);
 }
 
 export function guessLang(name: string): string {

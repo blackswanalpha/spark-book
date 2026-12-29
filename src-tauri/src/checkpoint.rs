@@ -557,6 +557,16 @@ pub fn init(app: &tauri::AppHandle, manager: &CheckpointManager) {
     inner.path = path;
 }
 
+/// A page is starting. It takes up what the one before it left, the way a
+/// launch takes up what the last run left: one that died had claimed the
+/// plan, and one that starts counts its writes from 1 again.
+pub fn begin_page(manager: &CheckpointManager) {
+    let mut inner = manager.guard();
+    let left = serde_json::to_value(inner.to_disk()).ok();
+    let (path, exiting) = (inner.path.take(), inner.exiting);
+    *inner = Inner { path, exiting, ..Inner::open(left, now_ms()) };
+}
+
 /// The app is quitting. What was still on its way to disk is written now,
 /// and so is every save that comes after.
 pub fn mark_exiting(manager: &CheckpointManager) {
@@ -1101,5 +1111,25 @@ mod tests {
         }
         let mut inner = manager.guard();
         assert!(inner.save_window(win("main", "/a", 1), T).accepted);
+    }
+
+    #[test]
+    fn a_page_that_starts_over_finds_the_session_and_can_save_it() {
+        let manager = CheckpointManager::with_inner(Inner::open(None, T));
+        {
+            let mut inner = manager.guard();
+            inner.path = Some("/nowhere/checkpoint.json".into());
+            inner.claim_restore();
+            assert!(inner.save_window(win("main", "/a", 7), T).accepted);
+            assert!(inner.save_project(proj("/a", "main", 9), T).accepted);
+        }
+        begin_page(&manager);
+        let mut inner = manager.guard();
+        assert!(inner.path.is_some(), "it still goes to disk");
+        let plan = inner.claim_restore().expect("the plan is there again");
+        assert_eq!(plan[0].project_id.as_deref(), Some("/a"));
+        // The new page counts from 1, below what the old one had got to.
+        assert!(inner.save_window(win("main", "/a", 1), T).accepted);
+        assert!(inner.save_project(proj("/a", "main", 1), T).accepted);
     }
 }

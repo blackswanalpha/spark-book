@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@ui/Button";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/Popover";
-import { atDay, dayOf, fullDayLabel, monthDays, monthLabel, parseTime, shiftDay, shiftMonth, timeLabel, timeOf, todayIs, weekdayLabel, whenLabel } from "./when";
+import { atDay, dayOf, fullDayLabel, monthDays, monthLabel, parseTime, shiftDay, shiftMonth, timeOf, timeText, todayIs, weekdayLabel, whenLabel } from "./when";
 
 interface PickerProps {
   value: string | null;
@@ -31,7 +31,12 @@ export function DatePicker({ value, onChange, onDone }: PickerProps) {
     grid.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
   }, [cursor]);
 
-  const turn = (by: number) => setCursor(`${shiftMonth(month, by)}-01`);
+  /** How often the month was turned by its buttons, and which way last. */
+  const [turned, setTurned] = useState({ times: 0, by: 0 });
+  const turn = (by: number) => {
+    setTurned(({ times }) => ({ times: times + 1, by }));
+    setCursor(`${shiftMonth(month, by)}-01`);
+  };
   const move = (day: string) => { byKey.current = true; setCursor(day); };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -50,7 +55,7 @@ export function DatePicker({ value, onChange, onDone }: PickerProps) {
         <Button size="sm" variant="icon" icon="chevron-left" aria-label="Previous month" onClick={() => turn(-1)} />
         <Button size="sm" variant="icon" icon="chevron-right" aria-label="Next month" onClick={() => turn(1)} />
       </div>
-      <div className="soc-cal__grid" ref={grid} role="grid" aria-label={monthLabel(month)} onKeyDown={onKeyDown}>
+      <div key={turned.times} className="soc-cal__grid" data-turned={turned.by || undefined} ref={grid} role="grid" aria-label={monthLabel(month)} onKeyDown={onKeyDown}>
         <div role="row" className="soc-cal__row">
           {days.slice(0, 7).map((d) => <span key={d} role="columnheader" className="soc-cal__weekday">{weekdayLabel(d).slice(0, 2)}</span>)}
         </div>
@@ -88,7 +93,7 @@ export function DatePicker({ value, onChange, onDone }: PickerProps) {
 }
 
 function TimeInput({ value, onChange, onDone }: { value: string; onChange: (time: string) => void; onDone: () => void }) {
-  const shown = value ? timeLabel(value) : "";
+  const shown = value ? timeText(value) : "";
   const [typed, setTyped] = useState(shown);
   const [bad, setBad] = useState(false);
   useEffect(() => { setTyped(shown); setBad(false); }, [shown]);

@@ -181,6 +181,40 @@ describe("editing", () => {
   });
 });
 
+describe("keys on the canvas", () => {
+  it("move, delete and let go of the chosen shape", () => {
+    const id = open(svg('<rect x="1" y="2"/>'));
+    fireEvent.keyDown(stage(), { key: "ArrowRight" });
+    fireEvent.keyDown(stage(), { key: "ArrowUp", shiftKey: true });
+    expect(rawOf(id)).toBe(svg('<rect x="2" y="-8"/>'));
+    fireEvent.keyDown(stage(), { key: "Escape" });
+    fireEvent.keyDown(stage(), { key: "Delete" });
+    expect(rawOf(id)).toBe(svg('<rect x="2" y="-8"/>'));
+    fireEvent.click(layers()[0]);
+    fireEvent.keyDown(stage(), { key: "Delete" });
+    expect(rawOf(id)).toBe(svg(""));
+  });
+
+  it("belong to a field that has focus", () => {
+    const id = open(svg('<rect x="1"/>'));
+    for (const key of ["Backspace", "Delete", "ArrowLeft"]) fireEvent.keyDown(field("Fill"), { key });
+    expect(rawOf(id)).toBe(svg('<rect x="1"/>'));
+  });
+});
+
+describe("a new shape", () => {
+  it.each([
+    ["0 0 800 600", ["100", "100", "160", "100"]],
+    ["0 0 24 24", ["3", "6", "4.8", "3"]],
+    ["-4000 -3000 8000 6000", ["-3000", "-2000", "1600", "1000"]],
+  ])("lies inside a drawing of %s", (viewBox, want) => {
+    const id = open(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}"></svg>`);
+    fireEvent.click(screen.getByRole("button", { name: "Add rectangle" }));
+    const rect = new DOMParser().parseFromString(rawOf(id), "image/svg+xml").querySelector("rect")!;
+    expect(["x", "y", "width", "height"].map((a) => rect.getAttribute(a))).toEqual(want);
+  });
+});
+
 describe("a file with its own styles", () => {
   const STYLED = svg('<style>.a{fill:red}</style><g fill="#0000ff"><rect id="r" class="a" x="1"/></g>');
 

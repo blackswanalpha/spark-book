@@ -8,17 +8,19 @@
    ============================================================ */
 import { Editor, Extension } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
-import type { Node as PMNode } from "@tiptap/pm/model";
-import { EditorState, Selection } from "@tiptap/pm/state";
+import { DOMParser, type Node as PMNode, type ParseOptions } from "@tiptap/pm/model";
+import { EditorState, Plugin, Selection } from "@tiptap/pm/state";
+import { ReplaceStep } from "@tiptap/pm/transform";
 import StarterKit from "@tiptap/starter-kit";
 import Code from "@tiptap/extension-code";
 import Link from "@tiptap/extension-link";
+import { ChangeSet, Text } from "@codemirror/state";
 import { useDocs } from "@store/documents";
-import { bomOf, lineBreakOf } from "@editor/shared/text/lineEndings";
+import { applyToRaw, bomOf, lineBreakOf, toEditorText } from "@editor/shared/text/lineEndings";
 import { pictureIn } from "@editor/shared/text/pictures";
 import { toast } from "@editor/shared/text/toast";
 import { Find } from "./find";
-import { loadHtml } from "./html";
+import { loadHtml, rowsAsLines } from "./html";
 import { ListItem } from "./listItem";
 import { loadMarkdown, richFormat, type RichContent, type RichFormat } from "./markdown";
 import { toMarkdown } from "./toMarkdown";
@@ -53,8 +55,67 @@ const Details = Extension.create({
   },
 });
 
+/* Typed text is read back from the page, a paragraph at a time. The stock
+   reader makes hard breaks of the newlines a paragraph is wrapped with, so
+   one letter put a "\" at the end of each of its lines in the file. The
+   same goes for text that was copied here. In HTML from elsewhere, which is
+   read without `preserveWhitespace`, a newline is still a space.
+
+   A paragraph that becomes a heading or is joined to the one above gets the
+   same hard breaks from ProseMirror. The newlines are put back, but not for
+   a code block that becomes a paragraph: there each was a line. */
+class PageReader extends DOMParser {
+  private keep(options?: ParseOptions): ParseOptions | undefined {
+    return options?.preserveWhitespace ? { ...options, preserveWhitespace: "full" } : options;
+  }
+  parse(dom: Node, options?: ParseOptions) { return super.parse(dom, this.keep(options)); }
+  parseSlice(dom: Node, options?: ParseOptions) { return super.parseSlice(dom, this.keep(options)); }
+}
+const Newlines = Extension.create({
+  name: "sparkNewlines",
+  addProseMirrorPlugins() {
+    const { schema } = this.editor;
+    return [new Plugin({
+      props: { domParser: new PageReader(schema, DOMParser.fromSchema(schema).rules) },
+      appendTransaction(trs, _was, state) {
+        const back = state.tr;
+        trs.forEach((tr, t) => tr.steps.forEach((step, i) => {
+          // The first step is the change itself. The breaks come after it.
+          if (!i || !(step instanceof ReplaceStep) || step.slice.content.firstChild?.type !== schema.nodes.hardBreak) return;
+          const was = tr.docs[i].nodeAt(step.from);
+          if (!was?.isText || tr.docs[i].textBetween(step.from, step.to) !== "\n") return;
+          if (tr.before.resolve(tr.mapping.slice(0, i).invert().map(step.from)).parent.type.spec.code) return;
+          const at = trs.slice(t + 1).reduce((pos, later) => later.mapping.map(pos), tr.mapping.slice(i + 1).map(step.from));
+          back.replaceWith(at, at + 1, schema.text("\n", was.marks));
+        }));
+        return back.docChanged ? back : null;
+      },
+    })];
+  },
+});
+
+/* Text typed behind a link is not part of it. Text typed over one is, so
+   this looks at how the caret got there and is not left to the mark's
+   `inclusive`. */
+const LinkEnds = Extension.create({
+  name: "sparkLinkEnds",
+  addProseMirrorPlugins() {
+    const { link } = this.editor.schema.marks;
+    return [new Plugin({
+      appendTransaction(trs, _was, state) {
+        const { empty, $from } = state.selection;
+        if (!empty || trs.some((tr) => tr.docChanged) || !trs.some((tr) => tr.selectionSet)) return null;
+        const marks = $from.marks();
+        const here = link.isInSet(marks);
+        if (!here || here.isInSet($from.nodeAfter?.marks ?? [])) return null;
+        return state.tr.setStoredMarks(here.removeFromSet(marks));
+      },
+    })];
+  },
+});
+
 /* Module-level, so the markdown parser built from them is built once.
-   FormatKeys and Find add no schema, so the markdown schema is unaffected. */
+   FormatKeys, Newlines, LinkEnds and Find add no schema, so the markdown schema is unaffected. */
 export const EXTENSIONS = [
   StarterKit.configure({ code: false, listItem: false, codeBlock: { HTMLAttributes: { class: "rich-code" } } }),
   // The stock mark refuses all others, which strips the link and the bold
@@ -67,6 +128,8 @@ export const EXTENSIONS = [
   ListItem,
   Details,
   FormatKeys,
+  Newlines,
+  LinkEnds,
   Find,
 ];
 
@@ -93,6 +156,19 @@ function loadFor(name: string | null, file: string): RichLoad {
   return { format: null, content: "", readOnlyReason: null, normalises: false };
 }
 
+/** `raw` with `text` for its text. The lines that both have keep the line
+    breaks they had. */
+function putInto(raw: string, text: string, eol: string): string {
+  const was = toEditorText(raw);
+  const most = Math.min(was.length, text.length);
+  let head = 0;
+  while (head < most && was[head] === text[head]) head++;
+  let tail = 0;
+  while (tail < most - head && was[was.length - 1 - tail] === text[text.length - 1 - tail]) tail++;
+  const change = { from: head, to: was.length - tail, insert: Text.of(text.slice(head, text.length - tail).split("\n")) };
+  return applyToRaw(raw, ChangeSet.of(change, was.length), eol);
+}
+
 export function refusePicture(): void {
   toast("info", "Rich text cannot hold pictures", "Switch to Markdown to add one.");
 }
@@ -114,9 +190,9 @@ export class RichSession {
       of its closing animation. */
   mounted = false;
   private eol: string;
-  /** The file as it was loaded, the line breaks it ends in, and what the
-      editor made of it. */
-  private file: { raw: string; ending: string; doc: PMNode };
+  /** The file as it was loaded, the line breaks it ends in, whether it has
+      more than one kind of them, and what the editor made of it. */
+  private file: { raw: string; ending: string; mixed: boolean; doc: PMNode };
 
   constructor(private readonly docId: string, name: string | null, private raw: string) {
     this.load = loadFor(name, raw);
@@ -128,9 +204,15 @@ export class RichSession {
       // A read-only page takes the focus too, or no key reaches it.
       editorProps: {
         attributes: { tabindex: "0" },
-        handleDOMEvents: { paste: refusesPicture, drop: refusesPicture },
+        handleDOMEvents: {
+          paste: refusesPicture,
+          drop: refusesPicture,
+          // The browser puts the caret of a page that is given the focus at
+          // its start. ProseMirror puts that right later, and scrolls there.
+          focus: (view) => { view.focus(); },
+        },
         // HTML has no task lists. A file with a box in it opens read-only.
-        transformPastedHTML: (html) => (this.load.format === "html" ? html.replace(/<input\b[^>]*>/gi, "") : html),
+        transformPastedHTML: (html) => rowsAsLines(this.load.format === "html" ? html.replace(/<input\b[^>]*>/gi, "") : html),
       },
       onUpdate: () => this.write(),
     });
@@ -138,7 +220,8 @@ export class RichSession {
   }
 
   private loaded(raw: string) {
-    return { raw, ending: raw ? /[\r\n]*$/.exec(raw)![0] : this.eol, doc: this.editor.state.doc };
+    const mixed = new Set(raw.match(/\r\n?|\n/g)).size > 1;
+    return { raw, ending: raw ? /[\r\n]*$/.exec(raw)![0] : this.eol, mixed, doc: this.editor.state.doc };
   }
 
   get writable(): boolean {
@@ -158,13 +241,13 @@ export class RichSession {
     // Markdown stays markdown. Writing HTML here is what used to turn a
     // .md file into HTML on the first keystroke.
     const { doc } = this.editor.state;
-    const { raw, ending } = this.file;
+    const { raw, ending, mixed } = this.file;
     if (doc.eq(this.file.doc)) {
       // Everything is undone, so the file is what it was to the byte.
       this.raw = raw;
     } else {
       const text = this.load.format === "markdown" ? toMarkdown(doc).replace(/\n$/, "") : this.editor.getHTML();
-      this.raw = bomOf(raw) + text.replaceAll("\n", this.eol) + ending;
+      this.raw = mixed ? putInto(this.raw, text + toEditorText(ending), this.eol) : bomOf(raw) + text.replaceAll("\n", this.eol) + ending;
     }
     useDocs.getState().setRaw(this.docId, this.raw);
   }

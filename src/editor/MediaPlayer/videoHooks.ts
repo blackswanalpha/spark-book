@@ -14,7 +14,8 @@ import {
 } from "./subtitles";
 import { dirOf, sibling } from "./paths";
 import { useViewState } from "./session";
-import { estimateFps, lastMoment } from "./time";
+import type { VideoInfo } from "./probe";
+import { estimateFps, evenStart, frameIndex, lastMoment } from "./time";
 
 /* ---------- Subtitles ---------- */
 
@@ -114,65 +115,49 @@ export function useSubtitles(docId: string, videoPath: string | null): SubtitleS
 
 /* ---------- Scrubber thumbnails ---------- */
 
-const THUMB_WIDTH = 160;
-const THUMB_CACHE = 150;
-
 /**
- * Frames for the scrubber tooltip, grabbed from a second, muted <video>
- * on the same URL so the main picture never moves. Requests are
- * coalesced: while one seek is in flight only the latest hover position
- * is kept, and finished frames are cached per time bucket.
+ * The frame under the pointer, for the scrubber tooltip: a second, muted
+ * <video> on the same URL, so the main picture never moves. It is put in
+ * the tooltip itself. A copy on a canvas stays empty in WebKitGTK when the
+ * graphics card decodes the film. Requests are coalesced: while one seek
+ * is in flight only the latest hover position is kept.
  */
 export function useThumbnailer(url: string | null) {
   const s = useRef({
     video: null as HTMLVideoElement | null,
-    cache: new Map<number, HTMLCanvasElement>(),
+    box: null as HTMLElement | null,
     want: null as number | null,
     inFlight: null as number | null,
-    target: null as HTMLCanvasElement | null,
-    failed: false,
+    shown: null as number | null,
   });
-  const [available, setAvailable] = useState(true);
-
-  const draw = useCallback((key: number) => {
-    const frame = s.current.cache.get(key);
-    const target = s.current.target;
-    if (!frame || !target) return;
-    if (target.width !== frame.width || target.height !== frame.height) {
-      target.width = frame.width;
-      target.height = frame.height;
-    }
-    target.getContext("2d")?.drawImage(frame, 0, 0);
-  }, []);
+  const [failed, setFailed] = useState<string | null>(null);
 
   const next = useCallback(() => {
     const st = s.current;
     const v = st.video;
     if (!v || st.inFlight != null || st.want == null || v.readyState < 1) return;
-    if (st.cache.has(st.want)) { draw(st.want); return; }
+    // Until the first frame is there, and when the tooltip comes back, what
+    // it holds is of another time.
+    if (st.shown === st.want) { v.classList.add("is-there"); return; }
     st.inFlight = st.want;
     v.currentTime = st.want;
-  }, [draw]);
+  }, []);
 
   useEffect(() => {
     const st = s.current;
-    setAvailable(!!url);
-    st.failed = false;
     return () => {
       if (st.video) {
+        st.video.remove();
         st.video.removeAttribute("src");
         st.video.load();
       }
-      st.video = null;
-      st.cache.clear();
-      st.want = null;
-      st.inFlight = null;
+      Object.assign(st, { video: null, want: null, inFlight: null, shown: null });
     };
   }, [url]);
 
   const ensure = useCallback(() => {
     const st = s.current;
-    if (st.video || !url || st.failed) return;
+    if (st.video || !url) return;
     const v = document.createElement("video");
     v.muted = true;
     // "auto" makes WebKitGTK copy the whole film into /var/tmp first.
@@ -180,40 +165,36 @@ export function useThumbnailer(url: string | null) {
     v.playsInline = true;
     v.addEventListener("loadedmetadata", next);
     v.addEventListener("seeked", () => {
-      const key = st.inFlight;
-      st.inFlight = null;
-      if (key != null && v.videoWidth > 0) {
-        const c = document.createElement("canvas");
-        c.width = THUMB_WIDTH;
-        c.height = Math.max(1, Math.round((THUMB_WIDTH * v.videoHeight) / v.videoWidth));
-        c.getContext("2d")?.drawImage(v, 0, 0, c.width, c.height);
-        st.cache.set(key, c);
-        if (st.cache.size > THUMB_CACHE) st.cache.delete(st.cache.keys().next().value as number);
-        if (st.want === key) draw(key);
+      if (st.inFlight != null) {
+        st.shown = st.inFlight;
+        st.inFlight = null;
+        v.classList.add("is-there");
       }
       next();
     });
-    v.addEventListener("error", () => { st.failed = true; setAvailable(false); });
+    v.addEventListener("error", () => setFailed(url));
     v.src = url;
     st.video = v;
-  }, [url, next, draw]);
+    st.box?.append(v);
+  }, [url, next]);
 
   const request = useCallback((t: number, duration: number) => {
-    if (!url || s.current.failed) return;
+    if (!url || failed === url) return;
     const step = duration > 1800 ? 5 : duration > 300 ? 2 : duration > 60 ? 1 : 0.25;
-    const key = Math.min(Math.max(0, duration - 0.05), Math.round(t / step) * step);
-    s.current.want = key;
-    if (s.current.cache.has(key)) { draw(key); return; }
+    s.current.want = Math.min(Math.max(0, duration - 0.05), Math.round(t / step) * step);
     ensure();
     next();
-  }, [url, ensure, next, draw]);
+  }, [url, failed, ensure, next]);
 
-  const setTarget = useCallback((c: HTMLCanvasElement | null) => {
-    s.current.target = c;
-    if (c && s.current.want != null) draw(s.current.want);
-  }, [draw]);
+  const setTarget = useCallback((box: HTMLElement | null) => {
+    const { video } = s.current;
+    s.current.box = box;
+    if (!box || !video) return;
+    video.classList.remove("is-there");
+    box.append(video);
+  }, []);
 
-  return { available, request, setTarget };
+  return { available: !!url && failed !== url, request, setTarget };
 }
 
 /* ---------- Frames ---------- */
@@ -241,13 +222,21 @@ export interface Frames {
  * The frame on screen and the way to the next one. `currentTime` says
  * where playback is, which is anywhere inside a frame, and a seek to the
  * very edge of a frame may land on either side of it. So steps aim at the
- * middle of a frame, and look at which one came up: where frames differ in
+ * middle of a frame.
+ *
+ * What the engine says of a frame is when it starts, except in WebKitGTK
+ * after a seek: there it is the time that was asked for. So where a frame
+ * starts comes from the file's own list, or from its rate. Without a list
+ * a step looks at which frame came up, because where frames differ in
  * length the middle of the next can still be this one.
  */
-export function useFrames(video: HTMLVideoElement | null, stated: number | null): Frames {
+export function useFrames(video: HTMLVideoElement | null, file: Pick<VideoInfo, "fps" | "starts"> | null): Frames {
   const [measured, setMeasured] = useState<number | null>(null);
-  const fps = stated ?? measured;
+  const fps = file?.fps ?? measured;
+  const starts = file?.starts;
   const shown = useRef<number | null>(null);
+  /** What `shown` holds is only the time of a seek. */
+  const sought = useRef(false);
   const onShown = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -257,8 +246,11 @@ export function useFrames(video: HTMLVideoElement | null, stated: number | null)
     if (!v || typeof v.requestVideoFrameCallback !== "function") return;
     let handle = 0;
     let times: number[] = [];
+    let seeked = false;
     const onFrame = (_: number, meta: FrameMeta) => {
       shown.current = meta.mediaTime;
+      sought.current = seeked && Math.abs(meta.mediaTime - v.currentTime) < 0.001;
+      seeked = v.seeking;
       onShown.current?.();
       if (v.paused || v.seeking) times = [];
       else if (times.length < MEASURE) {
@@ -269,8 +261,14 @@ export function useFrames(video: HTMLVideoElement | null, stated: number | null)
     };
     handle = v.requestVideoFrameCallback(onFrame);
     const forget = () => { shown.current = null; };
+    const onSeek = () => { seeked = true; };
     v.addEventListener("emptied", forget);
-    return () => { v.cancelVideoFrameCallback?.(handle); v.removeEventListener("emptied", forget); };
+    v.addEventListener("seeking", onSeek);
+    return () => {
+      v.cancelVideoFrameCallback?.(handle);
+      v.removeEventListener("emptied", forget);
+      v.removeEventListener("seeking", onSeek);
+    };
   }, [video]);
 
   const length = 1 / (fps ?? 30);
@@ -278,9 +276,13 @@ export function useFrames(video: HTMLVideoElement | null, stated: number | null)
     if (!video) return 0;
     const at = video.currentTime;
     const start = shown.current;
-    // Mid-seek the frame on screen is still the old one.
-    return start != null && at >= start - 0.002 && at - start < 1.1 && !video.seeking ? start : at;
-  }, [video]);
+    // Mid-seek the frame on screen is still the old one. The clock can stop
+    // a little before the frame that came up last.
+    const known = start != null && at > start - 0.1 && at - start < 1.1 && !video.seeking;
+    const t = known ? start : at;
+    if (starts) return starts[frameIndex(starts, t)];
+    return fps && (!known || sought.current) ? evenStart(t, fps) : t;
+  }, [video, starts, fps]);
 
   const queue = useRef(0);
   const stepping = useRef(false);
@@ -303,7 +305,13 @@ export function useFrames(video: HTMLVideoElement | null, stated: number | null)
     });
     const one = async (way: number) => {
       const from = shown.current;
-      const base = from ?? video.currentTime;
+      const base = now();
+      if (starts) {
+        const next = frameIndex(starts, base) + way;
+        const end = starts[next + 1] ?? video.duration;
+        await land(next < 0 ? 0 : next < starts.length ? (starts[next] + end) / 2 : lastMoment(video.duration));
+        return;
+      }
       for (let tries = 0; tries < 8; tries++) {
         const t = way > 0 ? base + (tries + 1.5) * length : base - (tries + 0.5) * length;
         if (t < 0 || t > video.duration) {
@@ -323,7 +331,7 @@ export function useFrames(video: HTMLVideoElement | null, stated: number | null)
       queue.current = 0;
       stepping.current = false;
     })();
-  }, [video, length]);
+  }, [video, starts, length, now]);
 
   return useMemo(() => ({ fps, now, step }), [fps, now, step]);
 }

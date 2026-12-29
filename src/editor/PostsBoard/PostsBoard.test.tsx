@@ -167,6 +167,18 @@ describe("the board", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show 3 older" }));
     expect(titles("Posted")).toHaveLength(15);
   });
+
+  it("shows the older posts when a card that is moved goes among them", async () => {
+    const many = Array.from({ length: 12 }, (_, i) => `/p/old-${i}.post.md`);
+    many.forEach((p, i) => disk.files.set(p, file(`Old ${i}`, "posted", `2026-11-${String(i + 1).padStart(2, "0")}`)));
+    disk.files.set(A, file("Alpha", "scheduled"));
+    await show({ paths: [...PATHS, ...many] });
+    await waitFor(() => expect(titles("Posted")).toHaveLength(12));
+    act(() => cardOf("Alpha").focus());
+    fireEvent.keyDown(cardOf("Alpha"), { key: "ArrowRight", altKey: true });
+    expect(titles("Posted")).toContain("Alpha");
+    expect(document.activeElement).toBe(cardOf("Alpha"));
+  });
 });
 
 describe("posts open in the editor", () => {
@@ -371,6 +383,7 @@ describe("dragging", () => {
     fireEvent.click(cardOf("Alpha"));
     expect(disk.opened).toEqual([]);
     expect(titles("Ready")).toEqual(["Alpha"]);
+    expect(document.activeElement).toBe(cardOf("Alpha"));
     expect(document.querySelector(".pb-ghost")).toBeNull();
     await waitFor(() => expect(disk.files.get(A)).toBe(file("Alpha", "ready")));
   });
@@ -381,6 +394,17 @@ describe("dragging", () => {
     lift("Beta", "Thursday, December 31, 2026");
     fire(window, "pointerup", at(60, 60));
     await waitFor(() => expect(disk.files.get(B)).toContain("date: 2026-12-31T09:00\n"));
+  });
+
+  it("drops on what the wheel has brought under the pointer", async () => {
+    await show();
+    lift("Alpha", "Draft");
+    under = screen.getByRole("region", { name: "Ready" });
+    fireEvent.scroll(document);
+    expect(screen.getByRole("region", { name: "Ready" }).hasAttribute("data-over")).toBe(true);
+    fire(window, "pointerup", at(60, 60));
+    fireEvent.click(cardOf("Alpha"));
+    expect(titles("Ready")).toEqual(["Alpha"]);
   });
 
   it("stops at Escape", async () => {

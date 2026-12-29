@@ -9,6 +9,7 @@
    Behaviours:
    • Resolves relative href/src against the document's
      parent directory (doc.path).
+   • Stays where it was scrolled to while the page is edited.
    • Leaves http(s)://, data:, blob:, // URLs untouched.
    • Shows bundled warnings inline.
    • Code ↔ Preview split toggle (CodeMirror for editing).
@@ -24,8 +25,9 @@ import { html as htmlLang } from "@codemirror/lang-html";
 import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, HighlightStyle } from "@codemirror/language";
 import { tagExtension } from "../CodeEditor/highlightBridge";
 import { useDocs } from "@store/documents";
-import { restoreViewState } from "@editor/CodeEditor/viewState";
-import { useKept } from "@editor/shared/kept";
+import { caretStays, restoreViewState, trackScroll } from "@editor/CodeEditor/viewState";
+import { keep, recall, useKept } from "@editor/shared/kept";
+import { arrive } from "../SvgEditor/motion";
 import { useTheme } from "@theme/ThemeProvider";
 import { Button } from "@ui/Button";
 import { bundleHtml } from "./bundle";
@@ -40,11 +42,27 @@ import "../editor.css";
 /** Where the stylesheet makes the toolbar roomier, in pixels. */
 const STEPS = [520] as const;
 
+/** Every pause in the typing is a new page, which would start at its top. So
+    the page tells where it is scrolled to, and the next one goes there. The
+    frame is closed to the app, and only messages get out of it. */
+const scrolledTo = ([left, top]: [number, number]) => `<script>(() => {
+  document.currentScript.remove();
+  const go = () => scrollTo({ left: ${left}, top: ${top}, behavior: "instant" });
+  addEventListener("DOMContentLoaded", go);
+  // Again once the pictures have their size.
+  addEventListener("load", go);
+  addEventListener("scroll", () => parent.postMessage({ sparkBookScroll: [scrollX, scrollY] }, "*"));
+})()</script>`;
+
 export function HtmlPreview({ docId }: { docId: string }) {
   const doc = useDocs((s) => s.docs[docId]);
   const { isDark } = useTheme();
 
-  const [srcDoc, setSrcDoc] = useState<string>(doc?.raw ?? "");
+  // Empty until it is bundled: a page shown before that runs its scripts twice.
+  const [srcDoc, setSrcDoc] = useState("");
+  /** Goes up to start the frame over. The same page again would not, and a
+      link can have led away from it. */
+  const [turn, setTurn] = useState(0);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [showCode, setShowCode] = useKept(docId, "code", true);
   const [device, setDevice] = useKept<"desktop" | "mobile">(docId, "device", "desktop");
@@ -69,6 +87,7 @@ export function HtmlPreview({ docId }: { docId: string }) {
         editorSettings(docId),
         text.extensions,
         findPanels,
+        caretStays,
         highlightActiveLine(),
         bracketMatching(),
         htmlLang(),
@@ -86,16 +105,17 @@ export function HtmlPreview({ docId }: { docId: string }) {
     });
     const v = new EditorView({ state, parent: ref.current });
     viewRef.current = v;
-    const cancelRestore = restoreViewState(v, doc.cursor, doc.scrollTop);
+    const { setCursor, setScroll } = useDocs.getState();
+    const cancelRestore = restoreViewState(v, doc.cursor, doc.scrollTop, docId);
+    const stopTracking = trackScroll(v, docId, (top) => setScroll(docId, top));
     return () => {
       cancelRestore();
+      stopTracking();
       // An inactive tab is unmounted, so this is the only chance to record
       // where it was left.
       const { head } = v.state.selection.main;
       const line = v.state.doc.lineAt(head);
-      const { setCursor, setScroll } = useDocs.getState();
       setCursor(docId, { line: line.number, col: head - line.from + 1 });
-      setScroll(docId, Math.round(v.scrollDOM.scrollTop));
       v.destroy();
       viewRef.current = null;
     };
@@ -119,19 +139,33 @@ export function HtmlPreview({ docId }: { docId: string }) {
   const path = doc?.path ?? null;
   const pictures = useRef(new Map<string, Promise<string>>()).current;
   const latest = useRef(0);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      const to = e.source === frameRef.current?.contentWindow ? e.data?.sparkBookScroll : null;
+      if (Array.isArray(to) && to.length === 2 && to.every(Number.isFinite)) keep(docId, "scrolled", to);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [docId]);
   const rebuild = useCallback(async () => {
     if (raw === undefined) return;
     const mine = ++latest.current;
-    const page = await bundleHtml(raw, path, pictures)
+    const page = await bundleHtml(raw, path, pictures, scrolledTo(recall(docId, "scrolled") ?? [0, 0]))
       .catch((e) => ({ html: raw, warnings: [String(e?.message ?? e)] }));
     // An earlier text can take longer, when a file it names is slow to read.
     if (mine !== latest.current) return;
     setSrcDoc(page.html);
     setWarnings(page.warnings);
-  }, [raw, path, pictures]);
-  const reload = () => {
+  }, [raw, path, pictures, docId]);
+  const reload = (e: React.MouseEvent) => {
+    arrive(e.currentTarget.querySelector("svg"), { rotate: "-360deg" }, "--t-slower");
     pictures.clear();
-    void rebuild();
+    void rebuild().then(() => setTurn((n) => n + 1));
+  };
+  const show = (next: "desktop" | "mobile") => {
+    if (next !== device) arrive(frameRef.current, { opacity: 0.3, scale: next === "mobile" ? "1.04" : "0.96" });
+    setDevice(next);
   };
 
   // Once the typing pauses.
@@ -154,8 +188,8 @@ export function HtmlPreview({ docId }: { docId: string }) {
           {showCode ? "Hide code" : "Show code"}
         </Button>
         <span className="html-preview__divider" />
-        <Button size="sm" variant={device === "desktop" ? "secondary" : "ghost"} icon="desktop" aria-pressed={device === "desktop"} aria-label="Desktop" onClick={() => setDevice("desktop")} title="Full width">Desktop</Button>
-        <Button size="sm" variant={device === "mobile" ? "secondary" : "ghost"} icon="mobile" aria-pressed={device === "mobile"} aria-label="Mobile" onClick={() => setDevice("mobile")} title="390 pixels wide, as on a phone">Mobile</Button>
+        <Button size="sm" variant={device === "desktop" ? "secondary" : "ghost"} icon="desktop" aria-pressed={device === "desktop"} aria-label="Desktop" onClick={() => show("desktop")} title="Full width">Desktop</Button>
+        <Button size="sm" variant={device === "mobile" ? "secondary" : "ghost"} icon="mobile" aria-pressed={device === "mobile"} aria-label="Mobile" onClick={() => show("mobile")} title="390 pixels wide, as on a phone">Mobile</Button>
         <span className="html-preview__divider" />
         <Button size="sm" variant="ghost" icon="minus" onClick={() => zoomBy(-0.1)} title="Zoom out" />
         <Button size="sm" variant="ghost" className="html-preview__zoom" onClick={() => setZoom(1)} title="Back to 100%">{Math.round(zoom * 100)}%</Button>
@@ -176,6 +210,8 @@ export function HtmlPreview({ docId }: { docId: string }) {
         </div>
         <div className="html-preview__frame-wrap" style={{ zoom: zoom as any }}>
           <iframe
+            key={turn}
+            ref={frameRef}
             title="HTML preview"
             className={`html-preview__frame ${device === "mobile" ? "html-preview__frame--mobile" : ""}`}
             srcDoc={srcDoc}

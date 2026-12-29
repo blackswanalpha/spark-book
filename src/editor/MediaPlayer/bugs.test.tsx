@@ -28,7 +28,7 @@ vi.mock("@bridge/commands", async (importOriginal) => {
 import { useDocs, type DocMode } from "@store/documents";
 import { fake, key, load, media, pause, play, ready, root } from "./fakeMedia";
 import { MediaPlayer } from "./index";
-import { usePictureInPicture } from "./videoHooks";
+import { useFrames, usePictureInPicture } from "./videoHooks";
 
 function open(name: string, mode: DocMode = "video", raw = "AAAA") {
   return useDocs.getState().open({ name, path: `/media/${name}`, mode, raw });
@@ -163,6 +163,14 @@ describe("the clock", () => {
   });
 });
 
+it("has an Ogg file read to its end, where its length is, and no other", async () => {
+  for (const [name, mode, want] of [["song.ogg", "audio", "auto"], ["voice.opus", "audio", "auto"], ["song.mp3", "audio", "metadata"], ["teaser.mp4", "video", "metadata"]] as const) {
+    const { unmount } = await mount(open(name, mode));
+    expect(media().preload).toBe(want);
+    unmount();
+  }
+});
+
 describe("files that cannot be played", () => {
   it("a missing file can be tried again once it is back", async () => {
     await mount(open("gone.mp4", "video", ""));
@@ -240,18 +248,20 @@ describe("a streamed file", () => {
     try {
       await mount(open("streamed.mp4"));
       ready(60);
+      // All that WebKitGTK ever says of a streamed film, playing or stuck.
+      fake(media()).readyState = 2;
       act(() => { root().focus(); key(" "); });
       play.mockClear();
       act(() => { media().currentTime = 1; media().dispatchEvent(new Event("seeked")); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
       expect(play).toHaveBeenCalledTimes(1);
       expect(fake(media()).paused).toBe(false);
 
-      // Not while it plays, waits for data or is paused.
+      // Not while it plays, has no picture yet or is paused.
       play.mockClear();
       act(() => { media().dispatchEvent(new Event("seeked")); });
       for (let i = 0; i < 40; i++) { fake(media()).currentTime += 0.1; await act(async () => { await vi.advanceTimersByTimeAsync(100); }); }
-      fake(media()).readyState = 2;
+      fake(media()).readyState = 1;
       act(() => { media().dispatchEvent(new Event("seeked")); });
       await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
       fake(media()).readyState = 4;
@@ -289,6 +299,39 @@ describe("a streamed file", () => {
     expect(media().currentTime).toBe(0);
   });
 
+  it("stands still at its end when it is sent there while it plays, unless it loops", async () => {
+    await mount(open("streamed.mp4"));
+    ready(60);
+    act(() => { root().focus(); key(" "); key("End"); });
+    expect(media().paused).toBe(true);
+    expect(document.querySelector(".mp-time")!.textContent).toBe("1:00/1:00");
+    act(() => { key(" "); });
+    act(() => { key("r"); });
+    act(() => { key("End"); });
+    expect(media().paused).toBe(false);
+  });
+
+  it("stays paused after fast forward, though the engine plays on when its speed was changed first", async () => {
+    await mount(open("streamed.mp4"));
+    ready(60);
+    act(() => { root().focus(); key("l"); key("l"); });
+    expect(media().playbackRate).toBe(2);
+    const speeds: number[] = [];
+    pause.mockImplementationOnce(function (this: HTMLMediaElement) {
+      speeds.push(this.playbackRate);
+      fake(this).paused = true;
+      this.dispatchEvent(new Event("pause"));
+    });
+    act(() => { key("k"); });
+    expect(speeds).toEqual([2]);
+    expect(media().playbackRate).toBe(1);
+    // As when the speed menu was used just before.
+    act(() => { fake(media()).paused = false; media().dispatchEvent(new Event("play")); });
+    expect(media().paused).toBe(true);
+    act(() => { key("k"); });
+    expect(media().paused).toBe(false);
+  });
+
   it("is not read from start to end for a thumbnail", async () => {
     await mount(open("streamed.mp4"));
     ready(60);
@@ -298,6 +341,85 @@ describe("a streamed file", () => {
     create.mockRestore();
     expect(made.map((v) => v.preload)).toEqual(["metadata"]);
   });
+});
+
+describe("stepping through frames", () => {
+  /** Paused, and as WebKitGTK does it: after a seek, the frame that comes up
+      is said to start at the time that was asked for. */
+  class Engine extends EventTarget {
+    paused = true; ended = false; seeking = false; readyState = 4; duration = 1; isConnected = true;
+    private at = 0;
+    private next: ((now: number, meta: { mediaTime: number }) => void) | null = null;
+    pause() {}
+    requestVideoFrameCallback(cb: Engine["next"]) { this.next = cb; return 1; }
+    cancelVideoFrameCallback() {}
+    get currentTime() { return this.at; }
+    set currentTime(t: number) {
+      this.at = t;
+      this.dispatchEvent(new Event("seeking"));
+      queueMicrotask(() => { const cb = this.next; this.next = null; cb?.(0, { mediaTime: t }); });
+    }
+  }
+  const even = Float64Array.from({ length: 25 }, (_, i) => i / 25);
+  const uneven = Float64Array.of(0, 0.04, 0.24, 0.28, 0.6, 0.64);
+  it.each([
+    ["listed, of one length", { fps: 25, starts: even }, [40, 80, 120, 80, 40, 0, 0]],
+    ["listed, of different lengths", { fps: 6, starts: uneven }, [40, 240, 280, 240, 40, 0, 0]],
+    ["known by their rate", { fps: 25 }, [40, 80, 120, 80, 40, 0, 0]],
+  ])("comes to every one of them, there and back, when they are %s", async (_, file, want) => {
+    const engine = new Engine();
+    const { result } = renderHook(() => useFrames(engine as unknown as HTMLVideoElement, file));
+    const seen: number[] = [];
+    for (const dir of [1, 1, 1, -1, -1, -1, -1] as const) {
+      await act(async () => { result.current.step(dir); });
+      seen.push(Math.round(result.current.now() * 1000));
+    }
+    expect(seen).toEqual(want);
+  });
+});
+
+it("shows the frame under the pointer as a film of its own, because WebKitGTK draws none on a canvas", async () => {
+  await mount(open("a.mp4"));
+  ready(60);
+  const bar = document.querySelector(".mp-seek")!;
+  const shown = () => document.querySelector<HTMLVideoElement>(".mp-seek__tip video");
+  fireEvent.pointerMove(bar, { clientX: 40 });
+  const film = shown()!;
+  expect(film).not.toBeNull();
+  const seeked = () => act(() => { fake(film).readyState = 4; film.dispatchEvent(new Event("loadedmetadata")); film.dispatchEvent(new Event("seeked")); });
+  // Nothing to see before the first frame, and not the old one when the pointer comes back.
+  expect(film.className).toBe("");
+  seeked();
+  expect(film.className).toBe("is-there");
+  fireEvent.pointerLeave(bar);
+  expect(shown()).toBeNull();
+  fireEvent.pointerMove(bar, { clientX: 40 });
+  expect(shown()).toBe(film);
+});
+
+it("has no empty box over the seek bar when the file has no picture", async () => {
+  await mount(open("sound.mp4"));
+  fake(media()).videoWidth = 0;
+  ready(60);
+  fireEvent.pointerMove(document.querySelector(".mp-seek")!, { clientX: 40 });
+  expect(document.querySelector(".mp-seek__tip")).not.toBeNull();
+  expect(document.querySelector(".mp-seek__preview")).toBeNull();
+});
+
+it("keeps a menu inside the screen, which is low and narrow with the desk below it", async () => {
+  await mount(open("teaser.mp4"));
+  ready(8);
+  const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom }) as DOMRect;
+  const rects = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.matches(".mp__screen") ? box(260, 80, 580, 300) : box(390, 260, 434, 294);
+  });
+  const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(210);
+  fireEvent.click(screen.getByRole("button", { name: "Playback speed" }));
+  const { maxHeight, right } = screen.getByRole("dialog", { name: "Speed" }).style;
+  rects.mockRestore();
+  width.mockRestore();
+  // Its top is 8 below the screen's and its left 8 inside.
+  expect([maxHeight, right]).toEqual(["164px", "-44px"]);
 });
 
 it("draws its focus ring for someone who tabs to it, and not because it opened or a key was pressed", async () => {

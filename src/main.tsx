@@ -6,6 +6,8 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { MotionConfig } from "@motion/index";
+import { reportError } from "@bridge/page";
+import { WindowBoundary } from "@shell/WindowBoundary";
 import App from "./App";
 
 /* Coding typography: JetBrains Mono Variable (woff2-variations, normal+italic)
@@ -16,12 +18,18 @@ import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 import "./theme/tokens.css";
 import "./theme/base.css";
 import "./theme/density.css";
+import "./motion/motion.css";
+
+window.addEventListener("error", (e) => reportError("script", e.error ?? e.message));
+window.addEventListener("unhandledrejection", (e) => reportError("promise", e.reason));
 
 const root = document.getElementById("root")!;
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
     <MotionConfig reducedMotion="user">
-      <App />
+      <WindowBoundary>
+        <App />
+      </WindowBoundary>
     </MotionConfig>
   </React.StrictMode>,
 );

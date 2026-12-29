@@ -66,6 +66,11 @@ filedescriptor = "0.8"
 # signals to what a closed terminal leaves running. In the tree already.
 libc = "0.2"
 
+# The signals WebKit gives when a page's process dies or stops answering,
+# which wry passes on for macOS alone. Held at the version wry holds.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
+
 # ShellExecuteExW, which opens a path or an address without a shell. The
 # version the other crates here already use.
 [target.'cfg(windows)'.dependencies]

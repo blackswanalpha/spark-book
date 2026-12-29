@@ -14,6 +14,13 @@ export function takesText(target: EventTarget | null): boolean {
     && target.closest("input, select, textarea, [contenteditable]:not([contenteditable='false'])") !== null;
 }
 
+/** True when Ctrl+Z on `target` is for what was typed there. A slider, a tick
+    box and a colour take keys too, but have nothing of their own to undo. */
+export function undoesItself(target: EventTarget | null): boolean {
+  return takesText(target)
+    && !(target as Element).matches("select, input:is([type=range], [type=checkbox], [type=radio], [type=color])");
+}
+
 export type UndoWay = "undo" | "redo";
 
 /** The way a key press goes through the history. Null for any other key. */
@@ -40,7 +47,7 @@ export function useUndoKeys(root: RefObject<HTMLElement>, docId: string, go?: (w
       const way = undoWay(e);
       if (!way || e.defaultPrevented) return;
       const ours = e.target === document.body || root.current?.contains(e.target as Node);
-      if (!ours || takesText(e.target)) return;
+      if (!ours || undoesItself(e.target)) return;
       e.preventDefault();
       if (latest.current) latest.current(way);
       else useDocs.getState()[way](docId);

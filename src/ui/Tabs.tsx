@@ -7,6 +7,7 @@ import { useEffect, useRef } from "react";
 import { FileIcon } from "./FileIcon";
 import { Icon } from "./Icon";
 import { startReorder } from "./reorder";
+import { arrive } from "@motion/index";
 import "./Tabs.css";
 
 export interface Tab {
@@ -81,6 +82,7 @@ export function Tabs({
             // Not a button: it holds one, and a button inside a button is invalid.
             <div
               key={t.id}
+              ref={arrive}
               data-id={t.id}
               data-opens-file
               role="tab"

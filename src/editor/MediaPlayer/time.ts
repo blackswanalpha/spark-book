@@ -75,3 +75,27 @@ export function estimateFps(times: readonly number[]): number | null {
   const near = gaps.filter((g) => g < least * 1.5);
   return snapFps(near.length / near.reduce((sum, g) => sum + g, 0));
 }
+
+/** How much earlier than it starts a frame may be asked for, in seconds.
+    Times are rounded on the way. */
+const EARLY = 0.0005;
+
+/** Row of the frame that is up at `t` in a list of when each starts. */
+export function frameIndex(starts: Float64Array, t: number): number {
+  let low = 0;
+  let high = starts.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    if (starts[mid] <= t + EARLY) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
+/** The same without a list, where frames come at an even rate. */
+export function evenStart(t: number, fps: number): number {
+  // 23.976 is 24000/1001. Over a film the difference grows to a frame.
+  const ntsc = Math.round(fps * 1.001) / 1.001;
+  const rate = Math.abs(ntsc - fps) < 0.002 ? ntsc : fps;
+  return Math.floor(t * rate + 0.05) / rate;
+}

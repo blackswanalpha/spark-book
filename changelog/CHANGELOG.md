@@ -26,6 +26,10 @@ One window with every open project beside the others, and three new surfaces: so
 - **Pictures can be pasted or dropped into Markdown.** They are written beside the file.
 - **Find and replace in Rich text**, with the same panel as the other text editors.
 - **Colours in fenced code**, in Markdown and its preview.
+- **The window comes back when its page crashes or freezes**, on Linux. Tabs, unsaved text and running terminals are as they were. After a second crash in a row no file is in front, and after a third the app asks whether to quit or try again. The cause is written to the log.
+- **An editor that fails takes down only itself.** The rest of the window goes on, and the file can be opened as source.
+- **Movement throughout the app.** Tabs, menus, dialogs, panels, cards and controls answer to what is done with them. Closing is instant, and nothing moves with the system's reduced motion setting.
+- **Every match in Find can be selected and typed over at once**, and Ctrl+D adds the next one.
 
 ### Changed
 
@@ -40,6 +44,28 @@ One window with every open project beside the others, and three new surfaces: so
 
 ### Fixed
 
+- **Print colours in a PDF are right.** Magenta showed as pink and black as slate: CMYK was guessed at and colour profiles were ignored. Fonts and character maps that a file leaves out now come with the app.
+- **Selected and found text in a PDF stays readable.** Selecting printed the text a second time over the page, and search marks turned black ink brown.
+- **The session is saved while a terminal keeps changing its title.** Each change put the save off again, so a crash could bring back an old one.
+- **Typing in a wrapped paragraph of Rich text no longer puts a `\` at the end of its lines**, and neither does joining it or making it a heading. A file with mixed line endings keeps them.
+- **A text tab comes back to its line and its caret.** It came back at the top, and the next key was typed there.
+- **Typing beside the preview of a long Markdown file is fast.** At 1 MB one key could hold the window for nearly two seconds.
+- **Find takes `\n` and `\t` as typed** unless Regex is on. Replacing with `C:\temp\new` wrote a tab and a line break.
+- **The Markdown buttons take back what they did**, work on every selected line, and a divider no longer makes a heading of the line above.
+- **Undoing every edit of an image gives back the very file.** It was encoded again. A stroke on a large photo no longer waits ten seconds, and the Adjust sliders work on Linux.
+- **One Undo takes back a whole typed number, colour or nudge** in drawings and animations. Every key was a step.
+- **A new shape lands inside a small SVG**, and Delete, the arrow keys and Escape act on the chosen one.
+- **The selection frame of an animation turns and scales with its layer.**
+- **The HTML preview finds deferred scripts, imported styles and `srcset` pictures**, and stays where it was scrolled to while you type.
+- **Frame steps in a video show every frame**, and Save this frame saves the one on screen.
+- **A video plays on after a drag along the bar**, stops when told to after fast forward, and stays at its end.
+- **The picture over the seek bar shows the film.** It was a black box on Linux.
+- **An Ogg or Opus file shows its whole length.**
+- **Copying one post of a thread ticks that one only.**
+- **Scrolling while a card or a shot is dragged keeps the drop under the pointer.**
+- **A storyboard with many shots no longer lags while you type.**
+- **Empty checkboxes are no longer white in the dark themes.**
+- **Dragging over tabs and labels does not select their text**, on Linux and macOS.
 - **A failed save is never reported as saved**, and a save cannot be cut short: the new file is written in full before it takes the old one's place.
 - **Saving never replaces a file the app can no longer read as text.** It asks, as with any other change on disk.
 - **Saving, renaming and closing at the same moment keep the edit in one file.** A rename during a save left it under the old name.

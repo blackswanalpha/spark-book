@@ -13,6 +13,7 @@ import { DropdownContent, DropdownRoot, DropdownTrigger, type DropdownEntry } fr
 import { FileIcon } from "@ui/FileIcon";
 import { Icon } from "@ui/Icon";
 import { startReorder } from "@ui/reorder";
+import { arrive } from "@motion/index";
 import { projectGitBranches, revealInOS } from "@bridge/commands";
 import { hostErrorMessage } from "@bridge/checkpoint";
 import { basename, groupOf, useDocs } from "@store/documents";
@@ -275,7 +276,7 @@ function ProjectGroup({ project, index, count, branch, front, folded, onFold }: 
       </div>
 
       {open && (
-        <ul className="pnav__children">
+        <ul className="pnav__children" ref={arrive}>
           {shells.map((s) => (
             <li key={s.id}>
               <button

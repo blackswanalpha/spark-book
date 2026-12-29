@@ -18,6 +18,7 @@ import {
 } from "@/content/clips";
 import type { ExportRequest } from "./exports";
 import type { MediaKind } from "./keymap";
+import { StateIcon, useChanged } from "./parts";
 import type { Note } from "./notes";
 import type { Desk as DeskApi } from "./useDesk";
 import type { Transport } from "./useTransport";
@@ -41,17 +42,20 @@ interface DeskProps {
   current: number;
   request: ExportRequest;
   crop?: CropSettings;
+  /** It was opened just now, not with the file. */
+  arrives: boolean;
 }
 
 export const Desk = memo(function Desk(props: DeskProps) {
   const { desk, t, el, duration } = props;
   const uid = useId();
+  const turned = useChanged(desk.tab);
   const tabs = [
     { id: "notes" as const, label: "Notes", count: desk.notes.length },
     { id: "export" as const, label: "Export", count: 0 },
   ];
   return (
-    <aside className="mp-desk" aria-label="Notes and export">
+    <aside className={`mp-desk ${props.arrives ? "is-arriving" : ""}`} aria-label="Notes and export">
       <div className="mp-desk__head">
         <button type="button" className="mp-desk__now" onClick={desk.copyTime} title="Copy timecode (C)" aria-label="Copy timecode">
           <Now el={el} now={desk.now} />
@@ -79,7 +83,7 @@ export const Desk = memo(function Desk(props: DeskProps) {
           </button>
         ))}
       </div>
-      <div className="mp-desk__panel" role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-${desk.tab}`}>
+      <div key={desk.tab} className={`mp-desk__panel ${turned ? "is-turned" : ""}`} role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-${desk.tab}`}>
         {desk.tab === "notes" ? <Notes {...props} /> : <Exports {...props} problemId={`${uid}-range`} />}
       </div>
     </aside>
@@ -140,7 +144,7 @@ function RangeRow({ t, duration, problemId }: { t: Transport; duration: number; 
         : <span className="mp-desk__length" title="Length of the range">{length == null ? "Whole file" : `${formatTimecode(length)} long`}</span>}
       <button type="button" className="mp-desk__icon" onClick={t.toggleLoop} aria-pressed={t.loop}
         aria-label={set ? "Loop the range" : "Loop the whole file"} title={set ? "Loop the range (R)" : "Loop the whole file (R)"}>
-        <Icon name="repeat" size={15} />
+        <StateIcon name="repeat" state={t.loop} size={15} />
       </button>
       <button type="button" className="mp-desk__icon" onClick={() => t.run({ type: "clearRange" })} disabled={!set}
         aria-label="Clear In and Out" title="Clear In and Out (X)">
@@ -155,6 +159,7 @@ function TimeField({ label, shortcut, value, max, placeholder, onNow, onValue }:
   onNow: () => void; onValue: (t: number | null) => void;
 }) {
   const written = value == null ? "" : formatTimecode(value);
+  const moved = useChanged(written);
   const [text, setText] = useState(written);
   const [bad, setBad] = useState(false);
   useEffect(() => { setText(written); setBad(false); }, [written]);
@@ -164,20 +169,29 @@ function TimeField({ label, shortcut, value, max, placeholder, onNow, onValue }:
     if (!text.trim()) { onValue(null); return true; }
     const t = parseTimecode(text);
     if (t == null) return false;
-    onValue(Number.isFinite(max) ? Math.min(t, max) : t);
-    setText(formatTimecode(t));
+    const within = Number.isFinite(max) ? Math.min(t, max) : t;
+    onValue(within);
+    setText(formatTimecode(within));
     return true;
   };
   return (
     <span className="mp-desk__field">
-      <button type="button" onClick={onNow} title={`Set ${label} here (${shortcut})`} aria-label={`Set ${label} here`}>{label}</button>
+      <button type="button" onClick={onNow} title={`Set ${label} here (${shortcut})`} aria-label={`Set ${label} here`}>
+        <span key={written} className={moved ? "mp-ticked" : undefined}>{label}</span>
+      </button>
       <input value={text} placeholder={placeholder} aria-label={`${label}, as a timecode`} aria-invalid={bad || undefined}
         spellCheck={false} autoComplete="off" inputMode="decimal"
         onChange={(e) => { setText(e.currentTarget.value); setBad(false); }}
+        onMouseDown={(e) => {
+          // Left to itself, the click would put the caret in what focus selected.
+          if (document.activeElement === e.currentTarget) return;
+          e.preventDefault();
+          e.currentTarget.focus();
+        }}
         onFocus={(e) => e.currentTarget.select()}
         onBlur={() => { if (!commit()) { setText(written); setBad(false); } }}
         onKeyDown={(e) => {
-          if (e.key === "Enter") { e.preventDefault(); if (commit()) e.currentTarget.blur(); else setBad(true); }
+          if (e.key === "Enter") { e.preventDefault(); if (commit()) e.currentTarget.closest<HTMLElement>(".mp")?.focus({ preventScroll: true }); else setBad(true); }
           if (e.key === "Escape") { e.stopPropagation(); setText(written); setBad(false); }
         }} />
     </span>
@@ -205,9 +219,11 @@ function Notes({ desk, current }: DeskProps) {
   const rows = notes.map((n, i) => (
     typing?.note && typing.note.line === n.line
       ? <NoteInput key="typing" desk={desk} time={n.time} initial={n.text} />
-      : <NoteRow key={`${n.line}:${n.source}`} desk={desk} note={n} current={i === current} />
+      // A note keeps its row, and the row its focus, while its text, its box
+      // and the lines above it change.
+      : <NoteRow key={`${n.time}:${i - notes.findIndex((o) => o.time === n.time)}`} desk={desk} note={n} current={i === current} />
   ));
-  if (draft) rows.splice(at, 0, <NoteInput key="typing" desk={desk} time={draft.time} initial="" />);
+  if (draft) rows.splice(at, 0, <NoteInput key="typing" desk={desk} time={draft.time} initial="" isNew />);
 
   return (
     <>
@@ -243,8 +259,9 @@ function Notes({ desk, current }: DeskProps) {
 
 function NoteRow({ desk, note, current }: { desk: DeskApi; note: Note; current: boolean }) {
   const label = note.text || "Note with no text";
+  const ticked = useChanged(note.done);
   return (
-    <li className={`mp-note ${note.done ? "is-done" : ""} ${current ? "is-current" : ""}`}>
+    <li className={`mp-note ${note.done ? "is-done" : ""} ${ticked && note.done ? "is-ticked" : ""} ${current ? "is-current" : ""} ${desk.fresh === note.time ? "is-fresh" : ""}`}>
       <input type="checkbox" checked={note.done} aria-label={`Done: ${label}`}
         onChange={(e) => desk.check(note, e.currentTarget.checked)} />
       <button type="button" className="mp-note__go" aria-current={current || undefined}
@@ -268,14 +285,14 @@ function NoteRow({ desk, note, current }: { desk: DeskApi; note: Note; current: 
   );
 }
 
-function NoteInput({ desk, time, initial }: { desk: DeskApi; time: number; initial: string }) {
+function NoteInput({ desk, time, initial, isNew }: { desk: DeskApi; time: number; initial: string; isNew?: boolean }) {
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
     ref.current?.focus();
     ref.current?.scrollIntoView?.({ block: "nearest" });
   }, []);
   return (
-    <li className="mp-note is-typing">
+    <li className={`mp-note is-typing ${isNew ? "is-new" : ""}`}>
       <span className="mp-note__time">{formatTimecode(time)}</span>
       <input ref={ref} className="mp-note__input" defaultValue={initial} placeholder="What needs to change here?"
         aria-label={`Note at ${formatTimecode(time)}`}
@@ -323,7 +340,7 @@ function Exports({ desk, kind, request, crop, problemId }: DeskProps & { problem
       {kind === "video" && row("frame", "camera", "Save this frame", "PNG at full size, into frames/")}
       {crop && (
         <section className="mp-exports__shapes" aria-label="Other shapes">
-          <div className="mp-exports__framing" role="radiogroup" aria-label="How the picture is fitted">
+          <div className="mp-exports__framing" data-at={crop.framing} role="radiogroup" aria-label="How the picture is fitted">
             {([["crop", "Crop"], ["fit", "Blurred bars"]] as const).map(([id, label]) => (
               <button key={id} type="button" role="radio" aria-checked={crop.framing === id} tabIndex={crop.framing === id ? 0 : -1}
                 onClick={() => crop.setFraming(id)}
@@ -382,7 +399,7 @@ function Command({ command, onClose }: { command: string; onClose: () => void })
       <p>There is no terminal in the browser. Run this in the folder the file is in:</p>
       <pre tabIndex={0}>{command}</pre>
       <div className="mp-command__actions">
-        <Button size="sm" variant="primary" icon={copied ? "check" : "copy"}
+        <Button size="sm" variant="primary" icon={copied ? "check" : "copy"} className={copied ? "is-copied" : undefined}
           onClick={() => { void writeClipboardText(command).then(setCopied); }}>{copied ? "Copied" : "Copy command"}</Button>
         <Button size="sm" variant="ghost" onClick={onClose}>Close</Button>
       </div>

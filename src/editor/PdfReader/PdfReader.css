@@ -84,8 +84,8 @@
   flex: 1;
   min-height: 0;
 }
-.pdfv__body[data-side="thumbs"],
-.pdfv__body[data-side="outline"] { grid-template-columns: 170px 1fr; }
+.pdfv__body:not([data-side="none"]) { grid-template-columns: 170px 1fr; }
+.pdfv__body[data-side="matches"] { grid-template-columns: 240px 1fr; }
 
 .pdfv__side {
   overflow-y: auto;
@@ -94,6 +94,8 @@
   border-right: 1px solid var(--border);
   padding: var(--sp-2);
 }
+
+.pdfv__side > * { animation: m-left var(--t-med) var(--ease-out); }
 
 .pdfv__thumbs { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
 .pdfv__thumb {
@@ -156,7 +158,12 @@
   background: #ffffff;
   box-shadow: 0 2px 14px rgba(0, 0, 0, 0.24);
 }
-.pdfv__canvas { display: block; }
+/* The size of the page, not of the drawing: between two steps of the zoom the
+   last drawing fills the new page. */
+.pdfv__canvas { display: block; width: 100%; height: 100%; }
+/* A page comes up out of the white when it is first drawn, and not again
+   while it is zoomed: it stays painted through that. */
+.pdfv__page[data-painted] .pdfv__canvas { animation: m-fade var(--t-med) var(--ease); }
 .pdfv__pagehint {
   position: absolute;
   inset: 0;
@@ -176,25 +183,10 @@
 }
 .pdfv__state--error { color: var(--danger); }
 
-.pdfv__results {
-  width: min(720px, 100%);
-  margin-top: var(--sp-3);
-  padding: var(--sp-3);
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-}
-.pdfv__results h4 {
-  margin: 0 0 var(--sp-2);
-  font-size: var(--size-sm);
-  font-weight: 600;
-  color: var(--text-muted);
-}
-.pdfv__results ul { list-style: none; margin: 0; padding: 0; }
+.pdfv__results { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
 .pdfv__results button {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
+  display: grid;
+  gap: 2px;
   width: 100%;
   text-align: left;
   border: 0;
@@ -207,10 +199,12 @@
   border-radius: 4px;
   cursor: pointer;
 }
-.pdfv__results button:hover { background: var(--surface-2); }
-.pdfv__results b { color: var(--accent); font-family: var(--font-code); flex: none; }
-.pdfv__results span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pdfv__results em { margin-left: auto; font-style: normal; color: var(--text-faint); flex: none; }
+.pdfv__results button:hover { background: var(--surface-3); }
+.pdfv__results button[aria-current="true"] { background: var(--accent-soft); color: var(--text); }
+.pdfv__results button > span { overflow-wrap: anywhere; }
+.pdfv__resulthead { display: flex; justify-content: space-between; gap: var(--sp-2); }
+.pdfv__results b { color: var(--accent); font-family: var(--font-code); }
+.pdfv__results em { font-style: normal; color: var(--text-faint); }
 
 /* ---------- Status ---------- */
 .pdfv__status {
@@ -227,12 +221,24 @@
 .pdfv__dot { opacity: 0.5; }
 .pdfv__hint { opacity: 0.75; }
 
-/* ---------- pdf.js text layer ---------- */
+/* ---------- pdf.js text layer ----------
+   Everything here lies over the printed page, so it is multiplied with it:
+   a mark tints the paper and leaves the ink as dark as it was. The page is
+   white in every theme, so these colours do not follow the theme. */
 .pdfv .textLayer {
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  color-scheme: only light;
+  mix-blend-mode: multiply;
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  overflow: clip;
   line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
   text-align: initial;
   text-size-adjust: none;
   forced-color-adjust: none;
@@ -252,21 +258,20 @@
   cursor: text;
   transform-origin: 0% 0%;
 }
-.pdfv .textLayer span.is-hit {
-  background: rgba(255, 205, 0, 0.42);
-  border-radius: 2px;
+.pdfv .textLayer > :not(.markedContent),
+.pdfv .textLayer .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
 }
-.pdfv .textLayer ::selection { background: rgba(31, 94, 208, 0.32); }
-/* pdf.js appends this sentinel to make drag-selection past the last line
-   behave; it must not intercept pointer events. */
-.pdfv .textLayer .endOfContent {
-  position: absolute;
-  inset: 100% 0 0;
-  display: block;
-  z-index: 0;
-  cursor: default;
-  user-select: none;
-}
+.pdfv .textLayer .markedContent { display: contents; }
+.pdfv .textLayer span.is-hit { background: #ffe066; border-radius: 2px; }
+/* The app's own ::selection gives selected text a colour, which would print
+   these letters a second time over the page. */
+.pdfv .textLayer ::selection { background: #a9c7ff; color: transparent; }
+.pdfv .textLayer br::selection { background: transparent; }
 
 /* ---------- Narrow ---------- */
 .pdfv[data-room="tight"] .pdfv__hint { display: none; }

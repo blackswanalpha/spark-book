@@ -62,6 +62,8 @@ export interface EngineLimits {
 const RESUME_EVERY = 5;
 /** Fastest the shuttle goes. */
 const SHUTTLE_MAX = 8;
+/** For how long after a pause playback that nobody asked for is undone. */
+const STAY_MS = 1000;
 
 /** `range` with one end moved. An end that would pass the other clears it,
     as marking a new In after the old Out does in an editing suite. */
@@ -270,9 +272,20 @@ export function useTransport(
     return () => { el.removeEventListener("pause", onStop); el.removeEventListener("ended", onStop); };
   }, [el, endShuttle]);
 
+  /** Paused while a new speed is still taking hold, WebKitGTK plays on by
+      itself. */
+  const pausedAt = useRef(-Infinity);
+  useEffect(() => {
+    if (!el) return;
+    const onPlay = () => { if (performance.now() - pausedAt.current < STAY_MS) el.pause(); };
+    el.addEventListener("play", onPlay);
+    return () => el.removeEventListener("play", onPlay);
+  }, [el]);
+
   /* ---------- Actions ---------- */
   const play = useCallback(() => {
     if (!el) return;
+    pausedAt.current = -Infinity;
     if (el.ended || el.currentTime >= lastMoment(el.duration)) el.currentTime = 0;
     else if (loop && range.out != null && el.currentTime >= range.out) el.currentTime = range.in ?? 0;
     // AbortError (a newer load or pause won) and NotAllowedError are both
@@ -282,8 +295,10 @@ export function useTransport(
 
   const pause = useCallback(() => {
     if (!el) return;
-    endShuttle();
-    if (!el.paused) el.pause();
+    if (el.paused) { endShuttle(); return; }
+    // The speed goes back once it stands still, see the shuttle above.
+    pausedAt.current = performance.now();
+    el.pause();
   }, [el, endShuttle]);
 
   const toggle = useCallback(() => {
@@ -311,9 +326,11 @@ export function useTransport(
     if (shuttling.current < 0) endShuttle();
     const d = el.duration;
     const clamped = Math.max(0, Number.isFinite(d) ? Math.min(lastMoment(d), t) : t);
+    // Told to play on at the very end, WebKitGTK starts the film over.
+    if (!loop && clamped >= lastMoment(d)) pause();
     seen.current = clamped;
     el.currentTime = clamped;
-  }, [el, endShuttle]);
+  }, [el, endShuttle, loop, pause]);
 
   const seekBy = useCallback((s: number) => {
     if (!el) return;

@@ -54,6 +54,9 @@ export interface TerminalTabSnapshot {
   label: string;
   /** Name the user gave the tab; absent when it has none. */
   name?: string;
+  /** The host's id of the shell that ran in it. It is still running if the
+      page died and the app did not. */
+  session?: string;
 }
 
 export interface TerminalSnapshot {
@@ -209,11 +212,13 @@ function coerceTerminal(raw: unknown): TerminalSnapshot {
       const cwd = str(t.cwd);
       if (!cwd) continue;
       const name = str(t.name);
+      const session = str(t.session);
       tabs.push({
         cwd,
         privilege: t.privilege === "root" ? "root" : "user",
         label: str(t.label) ?? `Terminal ${tabs.length + 1}`,
         ...(name ? { name } : {}),
+        ...(session ? { session } : {}),
       });
       if (tabs.length >= MAX_RESTORE_SHELLS) break;
     }

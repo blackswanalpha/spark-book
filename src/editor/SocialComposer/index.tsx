@@ -4,11 +4,12 @@
    Writes one post for several platforms, over a `*.post.md` file. It
    ends at the clipboard: posting is done on the platform's own page.
    ============================================================ */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDocs } from "@store/documents";
 import { keep, recall, useKept } from "@editor/shared/kept";
 import { Button } from "@ui/Button";
 import { useWidthSteps } from "@ui/useWidthSteps";
+import { arrive, chosenMark, motion } from "@motion/index";
 import { DropdownContent, DropdownRoot, DropdownTrigger } from "@ui/Dropdown";
 import { Icon } from "@ui/Icon";
 import { isTauri, openFileDialog, openUrl } from "@bridge/commands";
@@ -69,6 +70,7 @@ function Composer({ docId }: { docId: string }) {
   const path = useDocs((s) => s.docs[docId]?.path ?? null);
   const { post, type, commit, flush } = usePostDraft(docId);
   const root = useRef<HTMLDivElement>(null);
+  const id = useId();
   useWidthSteps(root, WIDTHS);
   const box = useRef<HTMLTextAreaElement>(null);
   const title = useRef<HTMLInputElement>(null);
@@ -78,6 +80,7 @@ function Composer({ docId }: { docId: string }) {
   const [showAll, setShowAll] = useState(() => localStorage.getItem(SHOW_KEY) === "all");
   const [sizes, setSizes] = useState<Record<string, Size>>({});
   const [copied, setCopied] = useState<(CopyState & { platform: PlatformId; text: string }) | null>(null);
+  const [copiedTitle, setCopiedTitle] = useState<string | null>(null);
   const [said, setSaid] = useState("");
 
   const chosen = post.platforms;
@@ -114,31 +117,36 @@ function Composer({ docId }: { docId: string }) {
     const text = textFor(post, platform);
     const { posts } = measure(platform, text);
     const was = copyState(platform);
-    const at = index ?? (was && !was.done ? was.last + 1 : 0);
+    const at = index ?? was?.next ?? 0;
     if (!posts[at]) return null;
     if (!(await writeClipboardText(posts[at]))) {
       toast("error", "The text could not be copied", "The clipboard did not take it. Select the text and copy it by hand.");
       return null;
     }
     const { name } = PLATFORMS[platform];
-    setCopied({ platform, text, last: at, done: at === posts.length - 1 });
+    // After the last one it starts over.
+    const parts = was && (index !== undefined || was.next !== null) ? [...was.parts, at] : [at];
+    const left = posts.map((_, i) => i).filter((i) => !parts.includes(i));
+    setCopied({ platform, text, parts, next: left.find((i) => i > at) ?? left[0] ?? null });
     setSaid(posts.length > 1 ? `Copied post ${at + 1} of ${posts.length} for ${name}.` : `Copied the text for ${name}.`);
     return posts[at];
   };
 
   const openPage = async (platform: PlatformId) => {
     const { posts } = measure(platform, textFor(post, platform));
-    if (posts[0]) await copy(platform, 0);
+    const text = posts[0] ? await copy(platform, 0) : null;
     try {
       await openUrl(composeUrl(platform, posts[0]));
     } catch {
-      toast("error", `${PLATFORMS[platform].name} could not be opened`, "The text is on the clipboard, ready to paste.");
+      toast("error", `${PLATFORMS[platform].name} could not be opened`, text ? "The text is on the clipboard, ready to paste." : undefined);
     }
   };
 
   const copyTitle = async () => {
-    if (await writeClipboardText(post.title)) setSaid("Copied the title.");
-    else toast("error", "The title could not be copied");
+    if (await writeClipboardText(post.title)) {
+      setCopiedTitle(post.title);
+      setSaid("Copied the title.");
+    } else toast("error", "The title could not be copied");
   };
 
   const latest = useRef({ copy, inView });
@@ -243,6 +251,7 @@ function Composer({ docId }: { docId: string }) {
       postPath={path}
       sizes={sizes}
       copied={copyState(platform)}
+      titleCopied={copiedTitle === post.title}
       inView={platform === inView}
       onCopy={(i) => { setLooked(platform); void copy(platform, i); }}
       onCopyTitle={() => void copyTitle()}
@@ -321,7 +330,7 @@ function Composer({ docId }: { docId: string }) {
 
           <ul className="soc__notes" id="soc-notes" aria-label="Notes">
             {notes.map(({ platform, note }) => (
-              <li key={`${platform}:${note.id}`} data-tone={note.tone}>
+              <li key={`${platform}:${note.id}`} ref={arrive} data-tone={note.tone}>
                 <Icon name={platform ? PLATFORMS[platform].icon : "calendar"} size={14} />
                 {note.text}
               </li>
@@ -339,6 +348,7 @@ function Composer({ docId }: { docId: string }) {
                       <button key={p} type="button" className="soc-chip" aria-pressed={p === inView}
                         aria-label={`Preview ${PLATFORMS[p].name}`} title={PLATFORMS[p].name}
                         onClick={() => { setLooked(p); if (tab !== "all") choose(p); }}>
+                        {p === inView && <motion.i className="soc__chosen" {...chosenMark(id)} />}
                         <Icon name={PLATFORMS[p].icon} size={16} />
                       </button>
                     ))}
@@ -367,6 +377,7 @@ const TONES: Note["tone"][] = ["danger", "warning", "info"];
 function TabStrip({ tab, post, onChoose }: { tab: Tab; post: Post; onChoose: (tab: Tab) => void }) {
   const tabs: Tab[] = ["all", ...post.platforms];
   const strip = useRef<HTMLDivElement>(null);
+  const id = useId();
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const at = tabs.indexOf(tab);
@@ -383,7 +394,10 @@ function TabStrip({ tab, post, onChoose }: { tab: Tab; post: Post; onChoose: (ta
       {tabs.map((t) => {
         const on = t === tab;
         const common = { role: "tab", type: "button", className: "soc-tab", id: `soc-tab-${t}`, "aria-selected": on, "aria-controls": "soc-panel", tabIndex: on ? 0 : -1, onClick: () => onChoose(t) } as const;
-        if (t === "all") return <button key={t} {...common}>All platforms</button>;
+        // Only when another tab is chosen: the counts change its width with
+        // every letter.
+        const mark = on && <motion.i className="soc__chosen" {...chosenMark(id)} layoutDependency={tab} />;
+        if (t === "all") return <button key={t} {...common}>{mark}All platforms</button>;
         const { name, icon, threads } = PLATFORMS[t];
         const { count, limit, over, posts } = measure(t, textFor(post, t));
         const own = post.own[t] !== undefined;
@@ -391,6 +405,7 @@ function TabStrip({ tab, post, onChoose }: { tab: Tab; post: Post; onChoose: (ta
         return (
           <button key={t} {...common} title={own ? `${name} has its own text` : name}
             aria-label={`${name}, ${n(count)} of ${n(limit)} characters${posts.length > 1 ? `, thread of ${posts.length}` : over ? ", over the limit" : ""}${own ? ", own text" : ""}`}>
+            {mark}
             <Icon name={icon} size={14} />
             <span className="soc-tab__name">{name}</span>
             {own && <Icon name="pencil" size={12} className="soc-tab__own" />}

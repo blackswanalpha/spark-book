@@ -21,6 +21,7 @@ vi.mock("@bridge/commands", async (original) => ({
   readFileBase64: vi.fn(async () => "AAAA"),
 }));
 
+import { openUrl } from "@bridge/commands";
 import { useDocs } from "@store/documents";
 import { SocialComposer } from "./index";
 import { changeEnd, followCaret } from "./TextBox";
@@ -387,6 +388,36 @@ describe("copying", () => {
     expect(screen.getByRole("button", { name: "Mark as posted" })).toBeTruthy();
   });
 
+  it("knows which posts of a thread were copied, in any order", async () => {
+    render(<SocialComposer docId={open(RAW.replace("The shared text.", "One.\n\n---\n\nTwo.\n\n---\n\nThree."))} />);
+    const part = (n: number) => previewOf("X").getByRole("button", { name: `Copy post ${n} of 3` });
+    const ticked = () => [1, 2, 3].filter((n) => part(n).hasAttribute("data-copied"));
+    const next = () => previewOf("X").getByRole("button", { name: /^Cop(y \d of 3|ied)$/ });
+    await act(async () => { fireEvent.click(part(3)); });
+    expect(ticked()).toEqual([3]);
+    expect(screen.queryByRole("button", { name: "Mark as posted" })).toBeNull();
+    expect(next().textContent).toBe("Copy 1 of 3");
+    await act(async () => { fireEvent.click(part(2)); });
+    await act(async () => { fireEvent.click(next()); });
+    expect(host.copied.at(-1)).toBe("One. (1/3)");
+    expect(ticked()).toEqual([1, 2, 3]);
+    expect(next().textContent).toBe("Copied");
+    await act(async () => { fireEvent.click(part(2)); });
+    expect(ticked()).toEqual([1, 2, 3]);
+    await act(async () => { fireEvent.click(next()); });
+    expect(ticked()).toEqual([1]);
+  });
+
+  it("ticks the title of a video once it is copied, until it changes", async () => {
+    render(<SocialComposer docId={open(RAW.replace("[x, linkedin]", "[youtube]"))} />);
+    const button = () => screen.getByRole("button", { name: "Copy the title" });
+    await act(async () => { fireEvent.click(button()); });
+    expect(host.copied).toEqual(["Launch week, day 1"]);
+    expect(button().hasAttribute("data-copied")).toBe(true);
+    typeIn(screen.getByLabelText("Title"), "Launch week, day 2");
+    expect(button().hasAttribute("data-copied")).toBe(false);
+  });
+
   it("starts over when the text changes", async () => {
     render(<SocialComposer docId={open()} />);
     await key();
@@ -402,6 +433,21 @@ describe("copying", () => {
     await key();
     expect(toast).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button", { name: "Mark as posted" })).toBeNull();
+    window.removeEventListener("spark:toast:error", toast);
+  });
+
+  it("does not say that the text is on the clipboard when there is none", async () => {
+    const toast = vi.fn();
+    window.addEventListener("spark:toast:error", toast);
+    vi.mocked(openUrl).mockRejectedValue(new Error("no browser"));
+    for (const [text, body] of [["The shared text.", /on the clipboard/], ["", /^(?!.*clipboard)/]] as const) {
+      render(<SocialComposer docId={open(RAW.replace("The shared text.", text))} />);
+      await act(async () => { fireEvent.click(previewOf("X").getByRole("button", { name: "Open X" })); });
+      expect((toast.mock.lastCall![0] as CustomEvent).detail.body ?? "").toMatch(body);
+      cleanup();
+      useDocs.setState({ docs: {}, order: [], active: null, history: {} });
+    }
+    vi.mocked(openUrl).mockImplementation(async (u) => { host.opened.push(u); });
     window.removeEventListener("spark:toast:error", toast);
   });
 

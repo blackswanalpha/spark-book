@@ -43,6 +43,7 @@
   gap: var(--sp-3);
   color: var(--text-muted);
   font-size: var(--size-sm);
+  animation: m-fade var(--t-med) var(--ease-out);
 }
 .svg-editor__notice p { margin: 0; max-width: 44ch; text-align: center; }
 
@@ -105,6 +106,7 @@
   height: 10px;
   border: 1px solid var(--border-strong);
   border-radius: 2px;
+  transition: background-color var(--t-med) var(--ease);
 }
 
 /* ---------- Canvas ---------- */
@@ -117,6 +119,7 @@
   align-items: center;
   justify-content: center;
   touch-action: none;
+  cursor: grab;
   background-color: var(--surface-2);
   background-image:
     linear-gradient(45deg, var(--surface-3) 25%, transparent 25%),
@@ -126,6 +129,8 @@
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }
+.svg-editor__canvas-wrap[data-over] { cursor: move; }
+.svg-editor__canvas-wrap:not([data-over]):active { cursor: grabbing; }
 .svg-editor__canvas {
   position: relative;
   flex: none;
@@ -152,7 +157,12 @@
   stroke: #1d4fd7; /* On the drawing's white, whatever the theme. */
   stroke-width: 1.5;
   stroke-dasharray: 4 3;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: svg-frame var(--t-fast) var(--ease-out);
 }
+/* Closes in on what was chosen. */
+@keyframes svg-frame { from { opacity: 0; scale: 1.08; } }
 
 /* ---------- Properties ---------- */
 .svg-editor__what {
@@ -201,6 +211,7 @@
   min-height: 120px;
   overflow: auto;
   border-top: 1px solid var(--border);
+  animation: m-rise var(--t-med) var(--ease-out);
 }
 
 /* ---------- Narrow ---------- */

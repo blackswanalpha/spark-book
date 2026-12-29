@@ -4,7 +4,7 @@
    feedback bezel, error panel, shortcut sheet, and a menu panel
    that renders inside the player so it survives fullscreen.
    ============================================================ */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@ui/Icon";
 import { Button } from "@ui/Button";
 import { useWidthSteps } from "@ui/useWidthSteps";
@@ -12,6 +12,25 @@ import { formatRate, formatTime, RATES } from "./time";
 import { keyToAction, repeats, SHORTCUTS, type MediaAction, type MediaKind } from "./keymap";
 import type { MediaRange } from "./session";
 import type { Bezel } from "./useTransport";
+
+/* ---------- Movement ---------- */
+
+/** True once `value` has been another than it was at first. What a person
+    changed moves. What was there when the player opened stands still. */
+export function useChanged(value: unknown): boolean {
+  const first = useRef(value);
+  const changed = useRef(false);
+  if (first.current !== value) changed.current = true;
+  return changed.current;
+}
+
+/** An icon that says how things stand, and ticks when that changes. `state`
+    is for one that stays the same picture. */
+export function StateIcon({ state, name, ...rest }: { state?: unknown; name: string; size: number; weight?: "fill" | "regular" }) {
+  const now = state ?? name;
+  const changed = useChanged(now);
+  return <Icon key={String(now)} name={name} className={changed ? "mp-ticked" : undefined} {...rest} />;
+}
 
 /* ---------- Pointer → time helper ---------- */
 
@@ -22,8 +41,8 @@ export function timeAt(el: HTMLElement, clientX: number, duration: number): numb
   return Math.max(0, Math.min(1, f)) * (Number.isFinite(duration) ? duration : 0);
 }
 
-/** A note's place on a timeline. */
-export interface Mark { time: number; text: string; done: boolean }
+/** A note's place on a timeline. `fresh`: it was written just now. */
+export interface Mark { time: number; text: string; done: boolean; fresh?: boolean }
 const NO_MARKS: readonly Mark[] = [];
 
 /** How close, in pixels, the pointer has to be to a mark to mean it. */
@@ -109,10 +128,22 @@ export function TimelineMarks({ range, marks, duration }: { range: MediaRange; m
         />
       )}
       {marks.map((m, i) => (
-        <div key={i} className={`mp-mark ${m.done ? "is-done" : ""}`} style={{ left: `${pct(m.time)}%` }} />
+        <div key={i} className={`mp-mark ${m.done ? "is-done" : ""} ${m.fresh ? "is-fresh" : ""}`} style={{ left: `${pct(m.time)}%` }} />
       ))}
     </>
   );
+}
+
+/** What hangs over a timeline at `at`, 0 to 1. At both ends it stays inside. */
+export function TimelineTip({ at, className, children }: { at: number; className: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const tip = ref.current!;
+    const room = tip.parentElement!.clientWidth;
+    const half = tip.offsetWidth / 2;
+    tip.style.left = `${Math.max(half, Math.min(room - half, at * room))}px`;
+  });
+  return <div ref={ref} className={className}>{children}</div>;
 }
 
 /* ---------- Seekbar ---------- */
@@ -159,11 +190,11 @@ export function Seekbar({ time, duration, buffered, onSeek, range, marks, previe
       </div>
       <div className="mp-seek__knob" style={{ left: pct(shown) }} />
       {tipAt != null && known && (
-        <div className={`mp-seek__tip ${preview ? "has-preview" : ""}`} style={{ left: pct(tipAt) }}>
+        <TimelineTip className="mp-seek__tip" at={tipAt / duration}>
           {preview?.(tipAt)}
           <span className="mp-seek__tip-time">{formatTime(mark?.time ?? tipAt, duration)}</span>
           {mark && <span className="mp-seek__tip-note">{mark.text}</span>}
-        </div>
+        </TimelineTip>
       )}
     </div>
   );
@@ -185,7 +216,7 @@ export function VolumeControl({ volume, muted, onVolume, onMute }: {
     <div className="mp-volume">
       <button type="button" className="mp-btn" onClick={onMute}
         aria-label={silent ? "Unmute" : "Mute"} title={silent ? "Unmute (M)" : "Mute (M)"}>
-        <Icon name={volumeIcon(volume, muted)} size={18} />
+        <StateIcon name={volumeIcon(volume, muted)} size={18} />
       </button>
       <input
         className="mp-volume__range"
@@ -205,10 +236,31 @@ export function VolumeControl({ volume, muted, onVolume, onMute }: {
 
 /* ---------- Menu panel ---------- */
 
+/** Tallest a menu gets, and the space it keeps to the edge of the screen. */
+const MENU_MAX = 420;
+const MENU_EDGE = 8;
+
 export function MenuPanel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  // It opens upwards inside the screen, which cuts off what sticks out. With
+  // the desk below it the screen is much lower than the player.
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const screen = el.closest(".mp__screen");
+    if (!screen) return;
+    const fit = () => {
+      const box = screen.getBoundingClientRect();
+      const anchor = el.parentElement!.getBoundingClientRect();
+      el.style.maxHeight = `${Math.min(MENU_MAX, anchor.top - box.top - 2 * MENU_EDGE)}px`;
+      el.style.right = `${Math.min(0, anchor.right - el.offsetWidth - box.left - MENU_EDGE)}px`;
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(screen);
+    return () => ro.disconnect();
+  }, []);
   useEffect(() => {
     // Focus the choice in force so the menu is usable from the keyboard.
     const first = ref.current?.querySelector<HTMLElement>("[aria-checked='true']") ?? ref.current?.querySelector<HTMLElement>("button, input");
@@ -249,10 +301,11 @@ export function MenuPanel({ title, onClose, children }: { title: string; onClose
 export function MenuItem({ checked, onClick, children, hint }: {
   checked?: boolean; onClick: () => void; children: ReactNode; hint?: ReactNode;
 }) {
+  const changed = useChanged(!!checked);
   return (
     <button type="button" className={`mp-menu__item ${checked ? "is-checked" : ""}`}
       role="menuitemradio" aria-checked={!!checked} onClick={onClick}>
-      <span className="mp-menu__check" aria-hidden>{checked ? <Icon name="check" size={14} /> : null}</span>
+      <span className="mp-menu__check" aria-hidden>{checked ? <Icon name="check" size={14} className={changed ? "mp-ticked" : undefined} /> : null}</span>
       <span className="mp-menu__label">{children}</span>
       {hint != null && <span className="mp-menu__hint">{hint}</span>}
     </button>
@@ -274,9 +327,11 @@ export function SpeedList({ rate, onRate }: { rate: number; onRate: (r: number) 
 /* ---------- Bezel: transient feedback in the middle of the player ---------- */
 
 export function BezelView({ bezel }: { bezel: Bezel | null }) {
+  // The same one goes on while a key is held, or it would come in anew at
+  // every repeat.
   if (!bezel) return null;
   return (
-    <div key={bezel.id} className="mp-bezel" role="status" aria-live="polite">
+    <div className="mp-bezel" role="status" aria-live="polite">
       {bezel.icon && <Icon name={bezel.icon} size={20} />}
       <span>{bezel.text}</span>
     </div>

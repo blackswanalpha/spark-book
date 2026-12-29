@@ -2,32 +2,35 @@
    sparkBook · PostsBoard.css
    ============================================================ */
 .pb { display: grid; gap: var(--sp-3); color: var(--text); font-size: var(--size-md); }
-.pb--empty { justify-items: start; color: var(--text-muted); }
+.pb--empty { justify-items: start; color: var(--text-muted); animation: m-fade var(--t-med) var(--ease) backwards; }
 .pb--empty code { font-family: var(--font-mono); font-size: 0.93em; }
 .pb__quiet { color: var(--text-muted); font-size: var(--size-sm); }
 .pb h3 { font-size: var(--size-sm); font-weight: 600; }
 
 .pb__bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .pb__bar > .btn { margin-left: auto; }
-.pb__failed { display: flex; align-items: center; gap: var(--sp-1); color: var(--danger); font-size: var(--size-sm); }
+.pb__failed { display: flex; align-items: center; gap: var(--sp-1); color: var(--danger); font-size: var(--size-sm); animation: m-rise var(--t-med) var(--ease-out) backwards; }
 .pb__switch { display: flex; gap: 2px; }
 .pb__switch button {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 28px;
   padding: 0 var(--sp-2);
-  border: 1px solid transparent;
   border-radius: var(--radius-md);
   color: var(--text-muted);
   font-size: var(--size-sm);
   cursor: pointer;
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease-out);
 }
-.pb__switch button[aria-pressed="true"] { background: var(--surface-3); border-color: var(--border); color: var(--text); }
+.pb__switch button[aria-pressed="true"] { color: var(--text); }
+.pb__chosen { position: absolute; z-index: -1; inset: 0; border: 1px solid var(--border); border-radius: inherit; background: var(--surface-3); }
 .pb__switch button:active { transform: scale(0.97); }
 
 /* ---------- Board ---------- */
+.pb-board, .pb-month { animation: m-fade var(--t-med) var(--ease) backwards; }
 .pb-board { display: grid; gap: var(--sp-2); }
 .pb-col {
   display: grid;
@@ -41,7 +44,9 @@
 }
 .pb-col__head { display: flex; align-items: center; gap: 6px; min-height: 24px; padding-left: 4px; }
 .pb-col__head .btn { margin-left: auto; }
-.pb-col__count { color: var(--text-muted); font-size: var(--size-sm); font-weight: 400; font-variant-numeric: tabular-nums; }
+.pb-col__count { display: inline-block; color: var(--text-muted); font-size: var(--size-sm); font-weight: 400; font-variant-numeric: tabular-nums; }
+.pb-col__count[data-changed] { animation: m-tick var(--t-med) var(--ease-out); }
+.pb-col, .pb-tray, .pb-day { transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
 .pb [data-over] { border-color: var(--accent); background: var(--accent-soft); }
 
 :where(.pb[data-from~="480"]) .pb-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -58,6 +63,7 @@
   user-select: none;
   -webkit-user-select: none;
   touch-action: pan-y;
+  transition: border-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
 }
 .pb-card[data-lifted] { opacity: 0.4; }
 /* A column of flex, not a grid: in WebKitGTK a grid row keeps the height it
@@ -104,13 +110,12 @@
   color: var(--text-muted);
   cursor: pointer;
 }
-.pb-card__more:active { transform: scale(0.97); }
 
 .pb-card[data-on="day"] .pb-card__open { padding: 5px 6px; gap: 2px; }
 .pb-card[data-on="day"] .pb-card__title { font-size: var(--size-sm); }
 .pb-card[data-on="day"] .pb-card__meta { gap: 2px 6px; }
 
-.pb-ghost { position: fixed; z-index: var(--z-overlay); pointer-events: none; box-shadow: var(--shadow-3); }
+.pb-ghost { position: fixed; z-index: var(--z-overlay); scale: 1.02; pointer-events: none; box-shadow: var(--shadow-3); }
 .pb[data-dragging], .pb[data-dragging] * { cursor: grabbing; }
 
 /* ---------- Calendar ---------- */
@@ -126,6 +131,8 @@
 .pb-cal__head { display: flex; align-items: center; gap: 4px; margin-bottom: var(--sp-2); }
 .pb-cal__head h3 { flex: 1; font-size: var(--size-lg); }
 .pb-cal__week { display: none; }
+.pb-cal__grid[data-turned="1"] { animation: m-right var(--t-med) var(--ease-out) backwards; }
+.pb-cal__grid[data-turned="-1"] { animation: m-left var(--t-med) var(--ease-out) backwards; }
 .pb-cal__grid { border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
 .pb-day { display: grid; align-content: start; gap: 4px; min-width: 0; padding: 4px; border: 1px solid transparent; }
 .pb-day + .pb-day { border-top-color: var(--border); }
@@ -143,9 +150,7 @@
   border-radius: var(--radius-sm);
   color: var(--text-muted);
   cursor: pointer;
-  transition: opacity var(--t-fast) var(--ease);
 }
-.pb-day__new:active { transform: scale(0.97); }
 
 :where(.pb[data-from~="700"]) .pb-cal__week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin-bottom: 4px; color: var(--text-muted); font-size: var(--size-sm); }
 :where(.pb[data-from~="700"]) .pb-cal__week span { padding-left: 9px; }

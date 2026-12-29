@@ -33,7 +33,9 @@
   flex-wrap: wrap;
 }
 .imged__optionbar { background: var(--surface-1); min-height: 32px; }
-.imged__resizebar { background: var(--accent-soft); }
+/* The fields of the tool that was just picked. */
+.imged__optionbar .imged__field { animation: m-fade var(--t-med) var(--ease-out); }
+.imged__resizebar { background: var(--accent-soft); animation: m-drop var(--t-med) var(--ease-out); }
 
 .imged__notice {
   display: flex;
@@ -44,6 +46,7 @@
   color: var(--text);
   border-bottom: 1px solid var(--border);
   font-size: var(--size-xs);
+  animation: m-drop var(--t-med) var(--ease-out);
 }
 .imged__notice > span { flex: 1; min-width: 0; }
 .imged__group { display: flex; align-items: center; gap: 2px; }
@@ -153,6 +156,7 @@
 }
 .imged__tool:hover { background: var(--surface-3); color: var(--text); }
 .imged__tool.is-active { background: var(--accent); color: var(--accent-fg); }
+.imged__tool.is-active svg { animation: m-pop var(--t-med) var(--ease-spring); }
 
 /* Stage */
 .imged__stagewrap {
@@ -175,6 +179,7 @@
 .imged__stage {
   position: relative;
   flex: none;
+  animation: m-fade var(--t-med) var(--ease-out);
   box-shadow: 0 2px 18px rgba(0, 0, 0, 0.28);
   /* Transparent pixels read against the checkerboard, not the app chrome. */
   background-color: #ffffff;
@@ -190,15 +195,22 @@
 .imged__overlay {
   position: absolute;
   inset: 0;
-  image-rendering: pixelated;
   touch-action: none;
 }
-.imged__overlay { cursor: crosshair; }
+.imged__overlay { width: 100%; height: 100%; cursor: crosshair; }
+.imged__overlay * { pointer-events: none; vector-effect: non-scaling-stroke; }
+.imged__shade { fill: rgba(0, 0, 0, 0.45); animation: m-fade var(--t-med) var(--ease-out); }
+.imged__marquee rect { fill: none; stroke: #ffffff; stroke-width: 1; }
+.imged__marquee rect + rect { stroke: rgba(0, 0, 0, 0.75); stroke-dasharray: 5 4; }
+.imged__ring circle { fill: none; stroke: rgba(0, 0, 0, 0.85); stroke-width: 1; }
+.imged__ring circle + circle { stroke: rgba(255, 255, 255, 0.9); }
 .imged__overlay[data-tool="move"] { cursor: move; }
 .imged__overlay[data-tool="text"] { cursor: text; }
 .imged__overlay[data-tool="eyedropper"] { cursor: copy; }
 .imged__overlay[data-tool="brush"],
 .imged__overlay[data-tool="eraser"] { cursor: none; }
+/* The ring is too small to find. */
+.imged__overlay[data-aim]:is([data-tool="brush"], [data-tool="eraser"]) { cursor: crosshair; }
 
 /* Right panel */
 .imged__panel {
@@ -268,6 +280,7 @@
   flex: none;
 }
 .imged__layervis:hover { background: var(--surface-3); color: var(--text); }
+.imged__layervis svg { animation: m-pop var(--t-fast) var(--ease-out); }
 .imged__layername {
   flex: 1;
   min-width: 0;

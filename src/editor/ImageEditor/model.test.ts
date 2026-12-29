@@ -6,8 +6,8 @@
    ============================================================ */
 import { describe, it, expect } from "vitest";
 import {
-  NEUTRAL_ADJUSTMENTS, filterString, floodFill, isNeutral, parseColor, toHex,
-  type RGBA,
+  NEUTRAL_ADJUSTMENTS, adjustPixels, floodFill, isNeutral, parseColor, pixelsIn, remember, toHex,
+  type Adjustments, type RGBA, type Step,
 } from "./model";
 
 /** jsdom ships no ImageData; floodFill only needs this shape. */
@@ -61,23 +61,82 @@ describe("toHex", () => {
   });
 });
 
-describe("filterString", () => {
-  it("is 'none' at neutral", () => {
-    expect(filterString(NEUTRAL_ADJUSTMENTS)).toBe("none");
+describe("adjustPixels", () => {
+  /** One solid colour after the adjustments. */
+  const make = (rgb: number[], a: Partial<Adjustments>) => {
+    const px = new Uint8ClampedArray([...rgb, 255]);
+    adjustPixels(px, 1, 1, { ...NEUTRAL_ADJUSTMENTS, ...a });
+    return Array.from(px.slice(0, 3));
+  };
+
+  it("leaves every pixel alone at neutral", () => {
     expect(isNeutral(NEUTRAL_ADJUSTMENTS)).toBe(true);
+    expect(make([12, 200, 90], {})).toEqual([12, 200, 90]);
   });
 
-  it("omits zero-valued optional effects", () => {
-    const s = filterString({ ...NEUTRAL_ADJUSTMENTS, brightness: 120 });
-    expect(s).toContain("brightness(120%)");
-    expect(s).not.toContain("blur");
-    expect(s).not.toContain("sepia");
+  // What Chrome reads back from a canvas with the same `filter`.
+  it.each<[Partial<Adjustments>, number[]]>([
+    [{ brightness: 150 }, [255, 120, 60]],
+    [{ contrast: 50 }, [163, 103, 83]],
+    [{ saturate: 0 }, [103, 103, 103]],
+    [{ saturate: 200 }, [255, 57, 0]],
+    [{ hueRotate: 90 }, [40, 131, 5]],
+    [{ grayscale: 100 }, [103, 103, 103]],
+    [{ sepia: 100 }, [148, 131, 102]],
+    [{ invert: 100 }, [55, 175, 215]],
+    [{ brightness: 200, contrast: 50 }, [191, 143, 103]],
+    [{ hueRotate: -60, sepia: 40 }, [188, 97, 138]],
+  ])("makes %o of a colour as CSS does", (a, want) => {
+    make([200, 80, 40], a).forEach((v, i) => expect(Math.abs(v - want[i])).toBeLessThanOrEqual(1));
   });
 
-  it("includes effects once they are non-zero", () => {
-    const s = filterString({ ...NEUTRAL_ADJUSTMENTS, blur: 3, invert: 100 });
-    expect(s).toContain("blur(3px)");
-    expect(s).toContain("invert(100%)");
+  it("blurs without dimming what is even, or darkening beside what is clear", () => {
+    const even = imageData(12, 12, RED);
+    adjustPixels(even.data, 12, 12, { ...NEUTRAL_ADJUSTMENTS, blur: 3 });
+    expect([pixelAt(even, 0, 0), pixelAt(even, 6, 6)]).toEqual([RED, RED]);
+
+    const half = imageData(20, 1, { r: 0, g: 0, b: 0, a: 0 });
+    for (let x = 0; x < 10; x++) setPixel(half, x, 0, RED);
+    adjustPixels(half.data, 20, 1, { ...NEUTRAL_ADJUSTMENTS, blur: 2 });
+    expect(pixelAt(half, 0, 0).a).toBe(255);
+    expect(pixelAt(half, 19, 0).a).toBe(0);
+    const edge = pixelAt(half, 10, 0);
+    expect(edge.a).toBeGreaterThan(80);
+    expect(edge.a).toBeLessThan(150);
+    expect(edge.r).toBeGreaterThan(250);
+  });
+});
+
+describe("pixelsIn", () => {
+  const doc = { width: 100, height: 80, layers: [] };
+  it("keeps only what is in the picture, from any corner", () => {
+    expect(pixelsIn(doc, { x: 40, y: 30, w: -60, h: -50 })).toEqual({ x: 0, y: 0, w: 40, h: 30 });
+    expect(pixelsIn(doc, { x: 90, y: 70, w: 50, h: 50 })).toEqual({ x: 90, y: 70, w: 10, h: 10 });
+    expect(pixelsIn(doc, { x: 10.4, y: 10.6, w: 5, h: 5 })).toEqual({ x: 10, y: 11, w: 5, h: 5 });
+  });
+  it("is nothing beside it", () => {
+    expect(pixelsIn(doc, { x: 120, y: 10, w: 20, h: 20 })).toBeNull();
+    expect(pixelsIn(doc, { x: 5, y: 5, w: 0, h: 20 })).toBeNull();
+  });
+});
+
+describe("remember", () => {
+  const canvas = (side: number) => ({ width: side, height: side }) as HTMLCanvasElement;
+  const step = (...canvases: HTMLCanvasElement[]): Step => ({
+    activeId: null, image: { width: 1, height: 1, layers: canvases.map((c) => ({ canvas: c }) as never) },
+  });
+  const all = (steps: Step[]) => steps.reduce(remember, []);
+
+  it("keeps 24 steps of a small picture", () => {
+    expect(all(Array.from({ length: 30 }, () => step(canvas(1000))))).toHaveLength(24);
+  });
+  it("keeps fewer of a large one, but always one", () => {
+    expect(all(Array.from({ length: 10 }, () => step(canvas(5000))))).toHaveLength(4);
+    expect(all([step(canvas(20000)), step(canvas(20000))])).toHaveLength(1);
+  });
+  it("counts a layer that did not change once", () => {
+    const still = canvas(5000);
+    expect(all(Array.from({ length: 10 }, () => step(still, canvas(100))))).toHaveLength(10);
   });
 });
 

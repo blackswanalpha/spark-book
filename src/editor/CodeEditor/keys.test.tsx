@@ -47,6 +47,31 @@ describe.each([["Code", CodeEditor], ["Markdown", MarkdownEditor], ["HTML", Html
     expect(focused()).toBe("replace");
   });
 
+  it("selects every match with Select all, for the next key to replace", () => {
+    press(cmView().contentDOM, "f", { ctrlKey: true });
+    act(() => { fireEvent.input(document.activeElement!, { target: { value: "t" } }); });
+    act(() => { fireEvent.click(document.querySelector("[title='Select every match']")!); });
+    expect(document.activeElement).toBe(cmView().contentDOM);
+    act(() => cmView().dispatch(cmView().state.replaceSelection("T")));
+    expect(cmView().state.doc.toString()).toBe("one\nTwo\nThree");
+  });
+
+  it("finds and replaces a backslash as it is written, unless it is a regular expression", () => {
+    const type = (name: string, value: string) =>
+      act(() => { fireEvent.input(document.querySelector(`.find input[name=${name}]`)!, { target: { value } }); });
+    act(() => cmView().dispatch({ changes: { from: 0, to: 13, insert: String.raw`a\nb` }, selection: { anchor: 0, head: 4 } }));
+    press(cmView().contentDOM, "f", { ctrlKey: true });
+    const all = () => act(() => { fireEvent.click(document.querySelector("[title='Replace every match']")!); });
+    type("replace", String.raw`C:\new`);
+    all();
+    expect(cmView().state.doc.toString()).toBe(String.raw`C:\new`);
+    type("search", ":");
+    type("replace", String.raw`\n`);
+    act(() => { fireEvent.click(document.querySelector(".find input[name=regexp]")!); });
+    all();
+    expect(cmView().state.doc.toString()).toBe("C\n\\new");
+  });
+
   it("answers Edit > Find and Edit > Replace", () => {
     const from = (command: string) => { act(() => { window.dispatchEvent(new CustomEvent(`spark:edit:${command}`)); }); return focused(); };
     expect([from("find"), from("replace")]).toEqual(["search", "search"]);
@@ -55,6 +80,17 @@ describe.each([["Code", CodeEditor], ["Markdown", MarkdownEditor], ["HTML", Html
     expect(from("replace")).toBe("replace");
     expect(document.querySelector<HTMLInputElement>(".find input[name=search]")!.value).toBe("one");
   });
+});
+
+it.each([["Code", CodeEditor], ["Markdown", MarkdownEditor]])("%s has the caret in its place as soon as it is given the focus", (_name, Surface) => {
+  mount(<Surface docId={openDoc({ raw: "one\ntwo\nthree" })} />);
+  act(() => cmView().dispatch({ selection: { anchor: 6 } }));
+  // Read during the event. A browser leaves a caret that is in the page by
+  // then alone, and jsdom moves it all the same.
+  let caret: unknown;
+  cmView().contentDOM.addEventListener("focus", () => { caret = [getSelection()!.anchorNode?.textContent, getSelection()!.anchorOffset]; });
+  cmView().contentDOM.focus();
+  expect(caret).toEqual(["two", 2]);
 });
 
 describe("Go to Line", () => {

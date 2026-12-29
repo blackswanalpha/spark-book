@@ -155,9 +155,14 @@ interface State extends TabGroup {
   parked: Record<string, TabGroup>;
   /** Tabs closed since launch, oldest first. */
   closed: ClosedTab[];
-  history: Record<string, { past: Snapshot[]; future: Snapshot[] }>;
+  history: Record<string, { past: Snapshot[]; future: Snapshot[]; run?: Run }>;
 }
 interface Snapshot { ir: Document; raw: string }
+
+/** The changes that the last undo step may still take in. */
+interface Run { name: string; at: number }
+/** A pause this long ends a run. */
+const RUN_PAUSE = 1000;
 
 /** Characters one document's undo history may hold. A step is a whole copy. */
 const HISTORY_ROOM = 20_000_000;
@@ -186,7 +191,8 @@ interface Actions {
       in `project`. A path that is already open gives that document. */
   open: (init: DocInit, project?: string) => string;
   /** Put a project's saved tabs back in front of any it has gained since
-      the restore began. A tab the user opened meanwhile keeps focus. */
+      the restore began. A tab the user opened meanwhile keeps focus. With
+      no `activePath` none of them is in front. */
   restoreTabs: (project: string, tabs: DocInit[], activePath: string | null) => void;
   /** Put unsaved text back into `project`, as a change that can be undone.
       Text its file has moved on from is a conflict, and a document that
@@ -208,7 +214,10 @@ interface Actions {
   /** Forget a project's tabs, and the documents only it was showing. */
   dropProject: (project: string) => void;
   setMode: (id: string, mode: DocMode) => void;
-  setRaw:  (id: string, raw: string) => void;
+  /** Change the text, as one undo step. Changes in a row with the same `run`,
+      each soon after the last, are one step in all: a number being typed, a
+      colour being dragged, an arrow key held down. */
+  setRaw:  (id: string, raw: string, run?: string) => void;
   setIr:   (id: string, ir: Document) => void;
   setCursor: (id: string, c: { line: number; col: number }) => void;
   setScroll: (id: string, scrollTop: number) => void;
@@ -441,7 +450,7 @@ return {
       history,
       ...withGroup(s, project, {
         order: [...restored, ...now.order.filter((id) => !restored.includes(id))],
-        active: now.active ?? active ?? restored[0] ?? null,
+        active: now.active ?? (activePath === null ? null : active ?? restored[0] ?? null),
       }),
     };
   }),
@@ -533,7 +542,7 @@ return {
     return { docs: { ...s.docs, [id]: { ...doc, mode } } };
   }),
 
-  setRaw: (id, raw) => {
+  setRaw: (id, raw, run) => {
     const before = get().docs[id];
     if (!before || before.raw === raw) return;
     set((s) => {
@@ -542,12 +551,17 @@ return {
       // a tab close).
       const current = s.docs[id];
       if (!current) return s;
-      const past = s.history[id]?.past ?? [];
+      const was = s.history[id] ?? { past: [], future: [] };
+      const goesOn = run !== undefined && was.run?.name === run && Date.now() - was.run.at < RUN_PAUSE;
       return {
         docs: { ...s.docs, [id]: { ...current, raw, dirty: raw !== current.savedRaw } },
         history: {
           ...s.history,
-          [id]: { past: remember(past, current), future: [] },
+          [id]: {
+            past: goesOn ? was.past : remember(was.past, current),
+            future: [],
+            ...(run !== undefined && { run: { name: run, at: Date.now() } }),
+          },
         },
       };
     });

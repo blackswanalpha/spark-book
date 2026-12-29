@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFile, readFile, readFileBase64, writeFileBase64 } from "@bridge/commands";
 import { flushSurfaces, useDocs } from "@store/documents";
 import { useExplorer } from "@store/explorer";
-import { moveShot, parseShots } from "@/content/shots";
+import { moveShot, parseShots, removeShot } from "@/content/shots";
 import { dropIndex } from "./reorder";
 import { heightAt, wordsAt } from "./pace";
 import { Storyboard } from "./index";
@@ -473,6 +473,17 @@ describe("timing strip", () => {
     expect(doc(id).raw).toBe(FILE);
   });
 
+  it("leaves an estimate alone when the hand shakes, or comes back to where it began", () => {
+    const { id } = mount();
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 24));
+    for (const way of [[901], [960, 900]]) {
+      fireEvent.pointerDown(edge(3), { button: 0, clientX: 900, pointerId: 1 });
+      way.forEach((clientX) => fireEvent.pointerMove(edge(3), { clientX, buttons: 1 }));
+      fireEvent.pointerUp(edge(3));
+    }
+    expect(doc(id).raw).toBe(FILE);
+  });
+
   it("takes arrow keys on an edge", () => {
     const { id } = mount();
     fireEvent.keyDown(edge(2), { key: "ArrowRight", shiftKey: true });
@@ -535,6 +546,14 @@ describe("pictures", () => {
     expect(await readFileBase64("/paste/frames/hook-2.png")).toBe("AQID");
     expect(await readFile("/paste/frames/hook.png")).toBe("mine");
     expect(steps(id)).toBe(1);
+  });
+
+  it.each(["Play", "Teleprompter"])("does not give a shot a picture that is pasted over it in %s", async (name) => {
+    const { id } = mount(FILE, "/over/teaser.shots.md");
+    fireEvent.click(screen.getByRole("button", { name }));
+    paste(document.activeElement!, new File([new Uint8Array([1])], "image.png", { type: "image/png" }));
+    await act(async () => { await new Promise((r) => setTimeout(r)); });
+    expect(doc(id).raw).toBe(FILE);
   });
 
   it("asks for a saved storyboard before keeping pictures", async () => {
@@ -608,6 +627,17 @@ describe("animatic", () => {
   });
 });
 
+it("moves along the film only for a press that began on the bar", () => {
+  mount();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 24));
+  fireEvent.click(screen.getByRole("button", { name: "Play" }));
+  const bar = screen.getByRole("slider", { name: "Position" });
+  fireEvent.pointerMove(bar, { clientX: 50, buttons: 1 });
+  expect(bar.getAttribute("aria-valuenow")).toBe("0.0");
+  fireEvent.pointerDown(bar, { button: 0, clientX: 50 });
+  expect(bar.getAttribute("aria-valuenow")).toBe("4.1");
+});
+
 describe("animatic from the end", () => {
   it("plays from the start when the shot it was opened on has no length", () => {
     mount(`${FILE}\n## New\n`);
@@ -643,6 +673,36 @@ describe("teleprompter", () => {
     expect(start().getByText("290 wpm")).toBeTruthy();
   });
 
+  it("goes back past a paragraph without words", () => {
+    mount("## A\n\n> One two three.\n\n## B\n\n> ...\n\n## C\n\n> Four five six.\n");
+    const prompter = start();
+    key("ArrowRight"); key("ArrowRight");
+    expect(prompter.getByText("0s")).toBeTruthy();
+    key("ArrowLeft");
+    expect(prompter.getByText("2s")).toBeTruthy();
+    key("ArrowLeft");
+    expect(prompter.getByText("3s")).toBeTruthy();
+  });
+
+  it("leaves Space to a button that was reached with the keyboard", () => {
+    mount();
+    const prompter = start();
+    act(() => prompter.getByRole("switch", { name: "Mirror" }).focus());
+    expect(key(" ")).toBe(true);
+    expect(prompter.getByRole("button", { name: "Start" })).toBeTruthy();
+  });
+
+  it("keeps the keyboard on the speed button at the highest speed", () => {
+    mount();
+    const prompter = start();
+    const more = prompter.getByRole("button", { name: "More, speed" });
+    act(() => more.focus());
+    for (let i = 0; i < 40; i++) fireEvent.click(more);
+    expect(prompter.getByText("400 wpm")).toBeTruthy();
+    expect((more as HTMLButtonElement).disabled).toBe(false);
+    expect(more.getAttribute("aria-disabled")).toBe("true");
+  });
+
   it("stops its frame loop when it goes away", () => {
     const { unmount } = mount();
     start();
@@ -676,6 +736,49 @@ describe("where a dragged shot lands", () => {
     const rows = [card(0, 0), card(0, 1), card(0, 2)];
     expect(dropIndex(rows, 0, 500, 160, true)).toBe(1);
     expect(dropIndex(rows, 2, 0, 10, true)).toBe(0);
+  });
+});
+
+describe("dragging a shot", () => {
+  /** Shots of 100 by 100 pixels, `across` to a row. */
+  const laid = (across: number) => vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function box(this: HTMLElement) {
+    const n = Number(this.dataset.shot);
+    return Number.isNaN(n) ? new DOMRect(0, 0, 1000, 1000) : new DOMRect((n % across) * 100, Math.floor(n / across) * 100, 100, 100);
+  });
+  const picture = () => shot(1).querySelector(".shots__picture")!;
+  const press = (x: number, y: number) => fireEvent.pointerDown(picture(), { button: 0, clientX: x, clientY: y, pointerId: 1 });
+  const move = (x: number, y: number) => fireEvent.pointerMove(window, { clientX: x, clientY: y, pointerId: 1 });
+
+  it("does not ask for a picture when the button goes up after Escape", () => {
+    const { id } = mount();
+    laid(3);
+    const ask = vi.fn();
+    window.addEventListener("spark:dialog:openFile", ask);
+    press(50, 20); move(70, 40);
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    fireEvent.click(picture());
+    expect(ask).not.toHaveBeenCalled();
+    expect(doc(id).raw).toBe(FILE);
+    window.removeEventListener("spark:dialog:openFile", ask);
+  });
+
+  it("counts by height on a board of one column", () => {
+    const { id } = mount();
+    laid(1);
+    press(10, 20); move(10, 180);
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(names(id)).toEqual(["Reveal", "Hook", "Close"]);
+  });
+
+  it("lets go of the shot when its new place went away while it was held", () => {
+    const { id } = mount();
+    laid(3);
+    press(50, 20); move(290, 40);
+    act(() => useDocs.getState().setRaw(id, removeShot(FILE, 2)));
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(names(id)).toEqual(["Hook", "Reveal"]);
+    expect(document.querySelector("[data-dragging]")).toBeNull();
   });
 });
 

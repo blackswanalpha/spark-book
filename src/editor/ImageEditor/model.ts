@@ -8,10 +8,11 @@
    a separate pass, so a mistake in a tool can never corrupt a
    layer the user was not painting on.
 
-   History snapshots the whole document as PNG data URLs. That is
-   heavier per step than a per-layer diff, but it survives layer
-   add/remove/reorder without a second code path — which is where
-   hand-rolled undo stacks usually break.
+   A document is never changed. An edit makes a new one, with a new
+   canvas for the layer it draws on (`paintOn`) and the old canvases
+   for the rest. So a step of the history is simply the document as it
+   was, which costs nothing to take and nothing to go back to. Encoding
+   it instead held up the first pixel of a stroke by seconds.
    ============================================================ */
 
 export type BlendMode =
@@ -47,7 +48,7 @@ export interface ImageDoc {
 
 export interface Rect { x: number; y: number; w: number; h: number }
 
-/** Adjustment values in the units the CSS `filter` property expects. */
+/** Adjustment values in the units of the CSS filter functions. */
 export interface Adjustments {
   brightness: number;   // % — 100 is neutral
   contrast: number;     // %
@@ -70,21 +71,6 @@ export function isNeutral(a: Adjustments): boolean {
     a.hueRotate === 0 && a.blur === 0 && a.grayscale === 0 &&
     a.sepia === 0 && a.invert === 0
   );
-}
-
-/** Serialize adjustments into a canvas/CSS `filter` string. */
-export function filterString(a: Adjustments): string {
-  if (isNeutral(a)) return "none";
-  return [
-    `brightness(${a.brightness}%)`,
-    `contrast(${a.contrast}%)`,
-    `saturate(${a.saturate}%)`,
-    `hue-rotate(${a.hueRotate}deg)`,
-    a.blur > 0 ? `blur(${a.blur}px)` : "",
-    a.grayscale > 0 ? `grayscale(${a.grayscale}%)` : "",
-    a.sepia > 0 ? `sepia(${a.sepia}%)` : "",
-    a.invert > 0 ? `invert(${a.invert}%)` : "",
-  ].filter(Boolean).join(" ");
 }
 
 /* ------------------------------------------------------------------
@@ -148,31 +134,39 @@ export function cloneLayer(layer: Layer, name?: string): Layer {
 
 /**
  * Paint every visible layer of `doc` onto `target`.
- * `previewLayerId` + `previewFilter` render one layer through a filter
- * without baking it, which is how the adjustments panel previews live.
+ * `standIn` shows a canvas in the place of one layer's own: what a stroke
+ * or an adjustment is about to make of it, under and over the same layers.
+ * With `only`, the rest of `target` is left as it is. With `scale`, it is
+ * made that much smaller than the document.
  */
 export function compose(
   doc: ImageDoc,
   target: HTMLCanvasElement,
-  opts: { previewLayerId?: string | null; previewFilter?: string } = {},
+  standIn?: { layerId: string; canvas: HTMLCanvasElement } | null,
+  only?: Rect,
+  scale = 1,
 ): void {
-  if (target.width !== doc.width) target.width = doc.width;
-  if (target.height !== doc.height) target.height = doc.height;
+  const width = Math.round(doc.width * scale), height = Math.round(doc.height * scale);
+  if (target.width !== width) target.width = width;
+  if (target.height !== height) target.height = height;
   const c = ctx2d(target);
   c.save();
   c.setTransform(1, 0, 0, 1, 0, 0);
-  c.clearRect(0, 0, doc.width, doc.height);
+  if (only) clipTo(c, only);
+  c.clearRect(0, 0, width, height);
   for (const layer of doc.layers) {
     if (!layer.visible || layer.opacity <= 0) continue;
     c.globalAlpha = layer.opacity;
     c.globalCompositeOperation = layer.blend === "normal" ? "source-over" : layer.blend;
-    c.filter =
-      opts.previewLayerId && layer.id === opts.previewLayerId && opts.previewFilter
-        ? opts.previewFilter
-        : "none";
-    c.drawImage(layer.canvas, 0, 0);
+    c.drawImage(layer.id === standIn?.layerId ? standIn.canvas : layer.canvas, 0, 0, width, height);
   }
   c.restore();
+}
+
+export function clipTo(c: CanvasRenderingContext2D, r: Rect): void {
+  c.beginPath();
+  c.rect(r.x, r.y, r.w, r.h);
+  c.clip();
 }
 
 /** A single canvas holding the flattened document. */
@@ -182,16 +176,19 @@ export function flatten(doc: ImageDoc): HTMLCanvasElement {
   return out;
 }
 
-/** Bake a filter into a layer's own pixels. */
-export function bakeFilter(layer: Layer, filter: string): void {
-  if (filter === "none") return;
-  const tmp = makeCanvas(layer.canvas.width, layer.canvas.height);
-  const t = ctx2d(tmp);
-  t.filter = filter;
-  t.drawImage(layer.canvas, 0, 0);
-  const c = ctx2d(layer.canvas);
-  c.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-  c.drawImage(tmp, 0, 0);
+/** `doc` with `paint` done to a copy of one layer's canvas. */
+export function paintOn(
+  doc: ImageDoc, layerId: string, paint: (c: CanvasRenderingContext2D) => void,
+): ImageDoc {
+  return {
+    ...doc,
+    layers: doc.layers.map((l) => {
+      if (l.id !== layerId) return l;
+      const { canvas } = cloneLayer(l);
+      paint(ctx2d(canvas));
+      return { ...l, canvas };
+    }),
+  };
 }
 
 /* ------------------------------------------------------------------
@@ -241,12 +238,22 @@ export function flipDoc(doc: ImageDoc, axis: "x" | "y"): ImageDoc {
   return { ...doc, layers };
 }
 
-/** Crop every layer to `rect`, clamped to the current bounds. */
+/** The whole pixels of `doc` that `rect` covers, whichever corner it was
+    drawn from, or null when it covers none. */
+export function pixelsIn(doc: ImageDoc, rect: Rect): Rect | null {
+  const within = (v: number, most: number) => Math.max(0, Math.min(most, Math.round(v)));
+  const x = within(Math.min(rect.x, rect.x + rect.w), doc.width);
+  const y = within(Math.min(rect.y, rect.y + rect.h), doc.height);
+  const w = within(Math.max(rect.x, rect.x + rect.w), doc.width) - x;
+  const h = within(Math.max(rect.y, rect.y + rect.h), doc.height) - y;
+  return w > 0 && h > 0 ? { x, y, w, h } : null;
+}
+
+/** Crop every layer to the part of `rect` that is in the picture. */
 export function cropDoc(doc: ImageDoc, rect: Rect): ImageDoc {
-  const x = Math.max(0, Math.round(Math.min(rect.x, rect.x + rect.w)));
-  const y = Math.max(0, Math.round(Math.min(rect.y, rect.y + rect.h)));
-  const w = Math.max(1, Math.min(doc.width - x, Math.round(Math.abs(rect.w))));
-  const h = Math.max(1, Math.min(doc.height - y, Math.round(Math.abs(rect.h))));
+  const inside = pixelsIn(doc, rect);
+  if (!inside) return doc;
+  const { x, y, w, h } = inside;
   const layers = doc.layers.map((layer) => {
     const next = makeCanvas(w, h);
     ctx2d(next).drawImage(layer.canvas, x, y, w, h, 0, 0, w, h);
@@ -255,20 +262,18 @@ export function cropDoc(doc: ImageDoc, rect: Rect): ImageDoc {
   return { width: w, height: h, layers };
 }
 
-/** Merge `layer` down into the layer beneath it. Returns a new stack. */
+/** Merge a layer into the one beneath it, to look as the two did. Null when
+    there is nothing beneath. */
 export function mergeDown(doc: ImageDoc, layerId: string): ImageDoc | null {
   const idx = doc.layers.findIndex((l) => l.id === layerId);
-  if (idx <= 0) return null;                 // nothing beneath the bottom layer
+  if (idx <= 0) return null;
   const upper = doc.layers[idx];
   const lower = doc.layers[idx - 1];
-  const merged = cloneLayer(lower, lower.name);
-  merged.id = lower.id;
-  const c = ctx2d(merged.canvas);
-  c.globalAlpha = upper.opacity;
-  c.globalCompositeOperation = upper.blend === "normal" ? "source-over" : upper.blend;
-  if (upper.visible) c.drawImage(upper.canvas, 0, 0);
-  c.globalAlpha = 1;
-  c.globalCompositeOperation = "source-over";
+  const canvas = makeCanvas(doc.width, doc.height);
+  // Each with its own opacity in the pixels: set on the merged layer, that of
+  // the lower one would thin out the upper one too. What is hidden adds nothing.
+  compose({ ...doc, layers: [{ ...lower, blend: "normal" }, upper] }, canvas);
+  const merged: Layer = { ...lower, canvas, opacity: 1, visible: lower.visible || upper.visible };
   const layers = doc.layers.slice();
   layers.splice(idx - 1, 2, merged);
   return { ...doc, layers };
@@ -391,62 +396,173 @@ export function floodFill(
   return changed;
 }
 
-/** Read one pixel as CSS hex. Returns null outside the canvas. */
+/** Read one pixel as CSS hex. Null outside the canvas, and where it is clear
+    through: there is no colour there, though its channels say black. */
 export function pickColor(canvas: HTMLCanvasElement, x: number, y: number): string | null {
   const px = Math.floor(x);
   const py = Math.floor(y);
   if (px < 0 || py < 0 || px >= canvas.width || py >= canvas.height) return null;
   const d = ctx2d(canvas).getImageData(px, py, 1, 1).data;
-  return toHex({ r: d[0], g: d[1], b: d[2], a: d[3] });
+  return d[3] === 0 ? null : toHex({ r: d[0], g: d[1], b: d[2], a: d[3] });
+}
+
+/* ------------------------------------------------------------------
+   Adjustments. A canvas has a `filter` of its own in Chromium only. In
+   WebKit, which this app runs in on Linux and macOS, setting it does
+   nothing at all, so the CSS filter functions are worked out here.
+   ------------------------------------------------------------------ */
+
+/** What one function makes of a colour: three rows of r, g, b and a constant. */
+type ColorMatrix = number[];
+
+const scaled = (by: number, plus = 0): ColorMatrix => [by, 0, 0, plus, 0, by, 0, plus, 0, 0, by, plus];
+
+function hueMatrix(degrees: number): ColorMatrix {
+  const c = Math.cos((degrees * Math.PI) / 180), s = Math.sin((degrees * Math.PI) / 180);
+  return [
+    0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928, 0,
+    0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283, 0,
+    0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072, 0,
+  ];
+}
+
+/** From the colour itself at 0 to all of `to` at 1. */
+function towards(to: number[], amount: number): ColorMatrix {
+  return to.map((v, i) => (i % 5 === 0 ? 1 : 0) * (1 - amount) + v * amount);
+}
+
+const LUMA = [0.213, 0.715, 0.072, 0];
+const GREY = [...LUMA, ...LUMA, ...LUMA];
+const SEPIA = [0.393, 0.769, 0.189, 0, 0.349, 0.686, 0.168, 0, 0.272, 0.534, 0.131, 0];
+
+function recolor(px: Uint8ClampedArray, steps: ColorMatrix[]): void {
+  if (steps.length === 0) return;
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] === 0) continue;
+    let r = px[i], g = px[i + 1], b = px[i + 2];
+    for (const m of steps) {
+      const r1 = m[0] * r + m[1] * g + m[2] * b + m[3];
+      const g1 = m[4] * r + m[5] * g + m[6] * b + m[7];
+      const b1 = m[8] * r + m[9] * g + m[10] * b + m[11];
+      // Every function ends in the range of a colour before the next begins.
+      r = r1 < 0 ? 0 : r1 > 255 ? 255 : r1;
+      g = g1 < 0 ? 0 : g1 > 255 ? 255 : g1;
+      b = b1 < 0 ? 0 : b1 > 255 ? 255 : b1;
+    }
+    px[i] = r; px[i + 1] = g; px[i + 2] = b;
+  }
+}
+
+/** The widths of three averages in a row that come close to a blur of `sigma`. */
+function boxWidths(sigma: number): number[] {
+  const ideal = Math.sqrt((12 * sigma * sigma) / 3 + 1);
+  const low = Math.floor(ideal) - (Math.floor(ideal) % 2 === 0 ? 1 : 0);
+  const lows = Math.round((12 * sigma * sigma - 3 * low * low - 12 * low - 9) / (-4 * low - 4));
+  return [0, 1, 2].map((i) => (i < lows ? low : low + 2));
+}
+
+/** Blur `px` in place. Colours are weighed by how solid they are, or a clear
+    pixel would darken its neighbours, and the pixels at an edge go on past
+    it, or the edge of a photo would turn see-through. */
+export function blurPixels(px: Uint8ClampedArray, w: number, h: number, sigma: number): void {
+  const widths = boxWidths(sigma).filter((d) => d > 1);
+  if (widths.length === 0) return;
+  for (let i = 0; i < px.length; i += 4) {
+    const a = px[i + 3] / 255;
+    px[i] *= a; px[i + 1] *= a; px[i + 2] *= a;
+  }
+  // Every row, then every column. Both are run through as rows, turned over
+  // in between: jumping from row to row for each pixel is many times slower.
+  const across = new Uint8ClampedArray(px.length);
+  smear(px, across, w, h, widths);
+  smear(across, px, h, w, widths);
+  for (let i = 0; i < px.length; i += 4) {
+    const a = px[i + 3] / 255;
+    if (a === 0) continue;
+    px[i] /= a; px[i + 1] /= a; px[i + 2] /= a;
+  }
+}
+
+/** Blur each of the `h` rows of `src`, and write them to `dst` as columns. */
+function smear(src: Uint8ClampedArray, dst: Uint8ClampedArray, w: number, h: number, widths: number[]): void {
+  const a = new Float32Array(w), b = new Float32Array(w);
+  for (let y = 0; y < h; y++) {
+    for (let ch = 0; ch < 4; ch++) {
+      const row = y * w * 4 + ch;
+      for (let x = 0; x < w; x++) a[x] = src[row + x * 4];
+      widths.forEach((d, i) => { if (i % 2) average(b, a, w, d); else average(a, b, w, d); });
+      const out = widths.length % 2 ? b : a;
+      for (let x = 0; x < w; x++) dst[(x * h + y) * 4 + ch] = out[x];
+    }
+  }
+}
+
+/** Each of `n` values made the average of the `d` around it. */
+function average(from: Float32Array, to: Float32Array, n: number, d: number): void {
+  const r = (d - 1) / 2, end = n - 1;
+  let sum = from[0] * (r + 1);
+  for (let i = 0; i < r; i++) sum += from[Math.min(i, end)];
+  for (let i = 0; i < n; i++) {
+    sum += from[Math.min(i + r, end)] - from[Math.max(i - r - 1, 0)];
+    to[i] = sum / d;
+  }
+}
+
+/** `px`, rows of `w` RGBA pixels, with the adjustments made to it, as CSS
+    makes them. `blur` is in its pixels. */
+export function adjustPixels(px: Uint8ClampedArray, w: number, h: number, a: Adjustments): void {
+  recolor(px, [
+    ...(a.brightness !== 100 ? [scaled(a.brightness / 100)] : []),
+    ...(a.contrast !== 100 ? [scaled(a.contrast / 100, 127.5 - 1.275 * a.contrast)] : []),
+    ...(a.saturate !== 100 ? [towards(GREY, 1 - a.saturate / 100)] : []),
+    ...(a.hueRotate !== 0 ? [hueMatrix(a.hueRotate)] : []),
+  ]);
+  if (a.blur > 0) blurPixels(px, w, h, a.blur);
+  recolor(px, [
+    ...(a.grayscale > 0 ? [towards(GREY, a.grayscale / 100)] : []),
+    ...(a.sepia > 0 ? [towards(SEPIA, a.sepia / 100)] : []),
+    ...(a.invert > 0 ? [scaled(1 - a.invert / 50, 2.55 * a.invert)] : []),
+  ]);
+}
+
+/** A copy of `source` with the adjustments made to it, `scale` times its size. */
+export function adjusted(source: HTMLCanvasElement, a: Adjustments, scale = 1): HTMLCanvasElement {
+  const out = makeCanvas(source.width * scale, source.height * scale);
+  const c = ctx2d(out);
+  c.drawImage(source, 0, 0, out.width, out.height);
+  const data = c.getImageData(0, 0, out.width, out.height);
+  adjustPixels(data.data, out.width, out.height, { ...a, blur: a.blur * scale });
+  c.putImageData(data, 0, 0);
+  return out;
 }
 
 /* ------------------------------------------------------------------
    History
    ------------------------------------------------------------------ */
 
-interface LayerSnapshot {
-  id: string; name: string; visible: boolean; locked: boolean;
-  opacity: number; blend: BlendMode; data: string;
-}
-export interface DocSnapshot {
-  width: number; height: number; layers: LayerSnapshot[]; activeId: string | null;
-}
+/** A place in the history: the document as it was, and the layer in use. */
+export interface Step { image: ImageDoc; activeId: string | null }
 
-export function snapshot(doc: ImageDoc, activeId: string | null): DocSnapshot {
-  return {
-    width: doc.width,
-    height: doc.height,
-    activeId,
-    layers: doc.layers.map((l) => ({
-      id: l.id, name: l.name, visible: l.visible, locked: l.locked,
-      opacity: l.opacity, blend: l.blend,
-      data: l.canvas.toDataURL("image/png"),
-    })),
-  };
-}
+const HISTORY_LIMIT = 24;
+/** What the canvases of a history may hold between them, in pixels of four
+    bytes each. A webview refuses new canvases when all of them take up too much. */
+const HISTORY_PIXELS = 100_000_000;
 
-/**
- * Rebuild a document from a snapshot. Layer bitmaps decode asynchronously,
- * so this resolves only once every layer has painted — restoring into a
- * half-decoded stack is how undo appears to "lose" a layer.
- */
-export async function restoreSnapshot(snap: DocSnapshot): Promise<ImageDoc> {
-  const layers = await Promise.all(
-    snap.layers.map(
-      (l) =>
-        new Promise<Layer>((resolve) => {
-          const canvas = makeCanvas(snap.width, snap.height);
-          const img = new Image();
-          img.onload = () => {
-            ctx2d(canvas).drawImage(img, 0, 0);
-            resolve({ ...l, canvas });
-          };
-          img.onerror = () => resolve({ ...l, canvas });
-          img.src = l.data;
-        }),
-    ),
-  );
-  return { width: snap.width, height: snap.height, layers };
+/** `past` with `step` added, less the oldest steps that do not fit. Steps
+    share the canvases of the layers that did not change between them. */
+export function remember(past: Step[], step: Step): Step[] {
+  const steps = [...past, step].slice(-HISTORY_LIMIT);
+  const seen = new Set<HTMLCanvasElement>();
+  let room = HISTORY_PIXELS;
+  let from = steps.length;
+  while (from > 0) {
+    for (const { canvas } of steps[from - 1].image.layers) {
+      if (!seen.has(canvas)) room -= canvas.width * canvas.height;
+      seen.add(canvas);
+    }
+    // One step back is always there, however large the picture.
+    if (room < 0 && from < steps.length) break;
+    from--;
+  }
+  return steps.slice(from);
 }
-
-export const HISTORY_LIMIT = 24;

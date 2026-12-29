@@ -5,26 +5,36 @@
    markdown and the HTML source). Only the active document's surface
    is mounted, so a window listener already reaches the right view.
    ============================================================ */
-import type { EditorView, KeyBinding, Panel } from "@codemirror/view";
-import type { StateCommand } from "@codemirror/state";
+import { type Command, drawSelection, dropCursor, type EditorView, type KeyBinding, type Panel } from "@codemirror/view";
+import { EditorState, type Extension, type StateCommand } from "@codemirror/state";
 import { selectAll, copyLineUp, copyLineDown, moveLineUp, moveLineDown } from "@codemirror/commands";
 import {
   closeSearchPanel, findNext, findPrevious, getSearchQuery, openSearchPanel, replaceAll, replaceNext,
   search, searchKeymap, SearchQuery, selectMatches, setSearchQuery,
 } from "@codemirror/search";
 import { findPanel, type FindPanel } from "@editor/shared/text/findPanel";
+import { play } from "./play";
 
 /** The panel each view opened last. */
 const panels = new WeakMap<EditorView, FindPanel>();
 
 function createPanel(view: EditorView): Panel {
+  /** Shakes the field when there is no match, or it cannot be read. */
+  const seek = (command: Command) => () => {
+    const found = getSearchQuery(view.state).valid && command(view);
+    if (!found) play(panel.dom.querySelector<HTMLElement>("[name=search]")!, "is-nudged");
+    return found;
+  };
+  const selectEvery = seek(selectMatches);
   const panel = findPanel({
-    find: (query) => view.dispatch({ effects: setSearchQuery.of(new SearchQuery(query)) }),
-    next: () => findNext(view),
-    previous: () => findPrevious(view),
-    selectAll: () => selectMatches(view),
-    replace: () => replaceNext(view),
-    replaceAll: () => replaceAll(view),
+    // Literal, or a "\n" in the code that is looked for stands for a new line.
+    find: (query) => view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ ...query, literal: !query.regexp })) }),
+    next: seek(findNext),
+    previous: seek(findPrevious),
+    // What is typed next replaces them all.
+    selectAll: () => { if (selectEvery()) view.focus(); },
+    replace: seek(replaceNext),
+    replaceAll: seek(replaceAll),
     close: () => closeSearchPanel(view),
     patterns: true,
   }, getSearchQuery(view.state));
@@ -38,8 +48,16 @@ function createPanel(view: EditorView): Panel {
   };
 }
 
-/** The app's find panel in place of CodeMirror's. Goes with `findKeymap`. */
-export const findPanels = search({ createPanel });
+/** The app's find panel in place of CodeMirror's. Goes with `findKeymap`.
+    Its Select all, and Ctrl+D, select in several places at once. The
+    browser shows only one of them, so CodeMirror draws them all, and the
+    caret that shows where dragged text will land. */
+export const findPanels: Extension = [
+  search({ createPanel, literal: true }),
+  EditorState.allowMultipleSelections.of(true),
+  drawSelection(),
+  dropCursor(),
+];
 
 /* Find and Replace share CodeMirror's single search panel; Replace
    only asks for the panel's other field. */

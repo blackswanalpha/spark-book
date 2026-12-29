@@ -27,9 +27,11 @@ import {
   ANIM_PROPS, EASINGS, createLayer, exportHtml, isDrawn, layerKeyTimes, leftOut, moveKeyframe,
   parseScene, removeKeyframe, sampleLayer, sampleProp, setEasing,
   setKeyframe, snapToFrame, writeScene,
-  type AnimLayer, type AnimProp, type AnimScene, type LayerKind,
+  type AnimLayer, type AnimProp, type AnimScene, type LayerKind, type SampledLayer,
 } from "./model";
 import { ColorField } from "../SvgEditor/ColorField";
+import { NumberField } from "../SvgEditor/NumberField";
+import { useGlide } from "../SvgEditor/motion";
 import { useRoom } from "../SvgEditor/room";
 import { useUndoKeys } from "../SvgEditor/undoKeys";
 import "./AnimationBuilder.css";
@@ -47,8 +49,15 @@ type Handle = "nw" | "ne" | "sw" | "se";
 interface Drag {
   kind: "move" | Handle;
   startX: number; startY: number;
-  base: { x: number; y: number; width: number; height: number };
+  base: SampledLayer;
 }
+
+/** A key held in the timeline. Without `prop` it stands for the keys of
+    every property at that time. */
+interface HeldKey { layerId: string; prop?: AnimProp; from: number; at: number }
+
+/** The way a corner moves, for each eighth of a turn. */
+const RESIZE = ["ew-resize", "nwse-resize", "ns-resize", "nesw-resize"];
 
 type Edit = (scene: AnimScene) => AnimScene;
 
@@ -76,11 +85,13 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
   /** An edit that is still being dragged. */
   const [gesture, setGesture] = useState<Edit | null>(null);
   const scene = useMemo(() => (gesture ? gesture(file) : file), [file, gesture]);
-  const [selectedId, setSelectedId] = useKept<string | null>(docId, "layer", null);
-  const [time, setTime] = useKept(docId, "time", 0);
+  const [selectedId, setSelectedId] = useKept<string | null>(docId, "layer", file.layers[0]?.id ?? null);
+  const [playhead, setTime] = useKept(docId, "time", 0);
+  // The scene can have become shorter since.
+  const time = Math.min(playhead, scene.duration);
   const [playing, setPlaying] = useState(false);
-  const [loop, setLoop] = useState(true);
-  const [autoKey, setAutoKey] = useState(true);
+  const [loop, setLoop] = useKept(docId, "loop", true);
+  const [autoKey, setAutoKey] = useKept(docId, "auto-key", true);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [stageScale, setStageScale] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -91,7 +102,7 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
   const svgRef = useRef<SVGSVGElement>(null);
   const rulerRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<Drag | null>(null);
-  const kfDragRef = useRef<{ layerId: string; prop: AnimProp; from: number; at: number } | null>(null);
+  const [held, setHeld] = useState<HeldKey | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastTickRef = useRef(0);
   /** The scene in the file, kept current between renders so that two
@@ -100,6 +111,9 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
   sceneRef.current = file;
   const rawRef = useRef(raw);
   rawRef.current = raw;
+
+  const layersRef = useRef<HTMLUListElement>(null);
+  useGlide(layersRef, scene.layers.map((l) => l.id).join(" "));
 
   // The bar holds the most here, so it is the first to run out of room.
   const room = useRoom(rootRef, 1000, 560);
@@ -113,12 +127,6 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
   /* ==============================================================
      Scene ⇄ document
      ============================================================== */
-  useEffect(() => {
-    setSelectedId(sceneRef.current.layers[0]?.id ?? null);
-    setTime(0);
-    setPlaying(false);
-  }, [docId]);
-
   /* An undo, or an edit made elsewhere, can take the selected layer away. */
   useEffect(() => {
     setSelectedId((id) => (
@@ -126,12 +134,13 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
     ));
   }, [file]);
 
-  /** Write an edit to the document. Returns the scene as the file has it now. */
-  const commit = useCallback((edit: Edit): AnimScene => {
+  /** Write an edit to the document. Returns the scene as the file has it now.
+      Edits in a row with the same `run` are one undo step. */
+  const commit = useCallback((edit: Edit, run?: string): AnimScene => {
     const text = writeScene(rawRef.current, edit(sceneRef.current));
     rawRef.current = text;
     sceneRef.current = parseScene(text)!;
-    setRaw(docId, text);
+    setRaw(docId, text, run);
     return sceneRef.current;
   }, [docId, setRaw]);
 
@@ -147,8 +156,8 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
     if (done && keep) commit(done);
   }, [commit]);
 
-  const patchLayer = useCallback((id: string, fn: (l: AnimLayer) => AnimLayer) => {
-    commit((sc) => withLayer(sc, id, fn));
+  const patchLayer = useCallback((id: string, fn: (l: AnimLayer) => AnimLayer, run?: string) => {
+    commit((sc) => withLayer(sc, id, fn), run && `${run} ${id}`);
   }, [commit]);
 
   /* ==============================================================
@@ -176,6 +185,12 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
     rafRef.current = requestAnimationFrame(tick);
     return () => { if (rafRef.current != null) cancelAnimationFrame(rafRef.current); };
   }, [playing, loop]);
+
+  const togglePlay = useCallback(() => {
+    // From the end there is nothing left to play.
+    if (!playing && time >= sceneRef.current.duration) setTime(0);
+    setPlaying(!playing);
+  }, [playing, time, setTime]);
 
   /* ==============================================================
      Stage sizing
@@ -214,7 +229,7 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
   }, [autoKey, time, file.fps]);
 
   const applyProp = useCallback((layerId: string, prop: AnimProp, value: number | string) => {
-    patchLayer(layerId, (l) => setProps(l, { [prop]: value }));
+    patchLayer(layerId, (l) => setProps(l, { [prop]: value }), prop);
   }, [patchLayer, setProps]);
 
   const toggleKeyAt = useCallback((layerId: string, prop: AnimProp) => {
@@ -240,9 +255,9 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
       kind,
       startX: e.clientX,
       startY: e.clientY,
-      base: { x: s.x, y: s.y, width: s.width, height: s.height },
+      base: s,
     };
-  }, [time]);
+  }, [time, setSelectedId]);
 
   const onStagePointerMove = useCallback((e: React.PointerEvent) => {
     const d = dragRef.current;
@@ -258,13 +273,24 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
       values.x = Math.round(d.base.x + dx);
       values.y = Math.round(d.base.y + dy);
     } else {
-      // Corner resize: the two anchored edges stay put.
-      const west = d.kind === "nw" || d.kind === "sw";
-      const north = d.kind === "nw" || d.kind === "ne";
-      values.width = Math.max(4, Math.round(west ? d.base.width - dx : d.base.width + dx));
-      values.height = Math.max(4, Math.round(north ? d.base.height - dy : d.base.height + dy));
-      if (west) values.x = Math.round(d.base.x + d.base.width - values.width);
-      if (north) values.y = Math.round(d.base.y + d.base.height - values.height);
+      // Corner resize: the corner across stays put. The pointer moves on the
+      // stage, and the sides of the layer lie as it is turned and scaled.
+      const { base } = d;
+      const turn = (base.rotation * Math.PI) / 180;
+      const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+      const scale = base.scale || 1;
+      const east = d.kind === "ne" || d.kind === "se" ? 1 : -1;
+      const south = d.kind === "sw" || d.kind === "se" ? 1 : -1;
+      values.width = Math.max(4, Math.round(base.width + (east * (dx * cos + dy * sin)) / scale));
+      values.height = Math.max(4, Math.round(base.height + (south * (dy * cos - dx * sin)) / scale));
+      // Where that puts the middle, which it turns around.
+      const mx = (scale * east * (values.width - base.width)) / 2;
+      const my = (scale * south * (values.height - base.height)) / 2;
+      const hundredth = (v: number) => Math.round(v * 100) / 100;
+      const x = hundredth(base.x + base.width / 2 + mx * cos - my * sin - values.width / 2);
+      const y = hundredth(base.y + base.height / 2 + mx * sin + my * cos - values.height / 2);
+      if (x !== hundredth(base.x)) values.x = x;
+      if (y !== hundredth(base.y)) values.y = y;
     }
     previewGesture((sc) => withLayer(sc, selectedId, (l) => setProps(l, values)));
   }, [selectedId, stageScale, setProps, previewGesture]);
@@ -295,32 +321,40 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
     seekFromClient(e.clientX);
   }, [seekFromClient]);
 
-  const onKeyframeDown = useCallback((
-    e: React.PointerEvent, layerId: string, prop: AnimProp, t: number,
-  ) => {
+  const onKeyframeDown = useCallback((e: React.PointerEvent, key: Omit<HeldKey, "at">) => {
     e.stopPropagation();
     (e.target as Element).setPointerCapture?.(e.pointerId);
-    kfDragRef.current = { layerId, prop, from: t, at: t };
-    setTime(t);
-  }, []);
+    setHeld({ ...key, at: key.from });
+    // The easings shown are those of the selected layer.
+    setSelectedId(key.layerId);
+    setPlaying(false);
+    setTime(key.from);
+  }, [setSelectedId, setTime]);
 
   const onTrackMove = useCallback((e: React.PointerEvent) => {
-    const k = kfDragRef.current;
-    if (!k || e.buttons !== 1) return;
+    if (!held || e.buttons !== 1) return;
     const ratio = alongRow(e.currentTarget as HTMLElement, e.clientX);
     const to = snapToFrame(ratio * sceneRef.current.duration, sceneRef.current.fps);
-    if (Math.abs(to - k.at) < 1) return;
+    if (Math.abs(to - held.at) < 1) return;
     // Always from where the key started, so passing over a neighbour on the
     // way does not pick that key up too.
-    previewGesture((sc) => withLayer(sc, k.layerId, (l) => moveKeyframe(l, k.prop, k.from, to)));
-    kfDragRef.current = { ...k, at: to };
+    const props = held.prop ? [held.prop] : ANIM_PROPS.map((p) => p.key);
+    previewGesture((sc) => withLayer(sc, held.layerId, (l) => props.reduce((x, prop) => moveKeyframe(x, prop, held.from, to), l)));
+    setHeld({ ...held, at: to });
     setTime(to);
-  }, [previewGesture]);
+  }, [held, previewGesture, setTime]);
 
   const endKfDrag = useCallback((keep: boolean) => {
-    kfDragRef.current = null;
+    setHeld(null);
     endGesture(keep);
   }, [endGesture]);
+
+  /** The time a key had when it was taken hold of, which names it for as
+      long as it is held: under a new name it would be a new diamond. */
+  const heldAs = (layerId: string, prop: AnimProp | undefined, t: number): { key: number; held: boolean } => (
+    held && held.layerId === layerId && held.prop === prop && Math.abs(held.at - t) < 1
+      ? { key: held.from, held: true } : { key: t, held: false }
+  );
 
   /* ==============================================================
      Layer management
@@ -412,7 +446,7 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
     if (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA") return;
     const frame = 1000 / scene.fps;
     switch (e.key) {
-      case " ": setPlaying((p) => !p); break;
+      case " ": togglePlay(); break;
       case "Home": setTime(0); break;
       case "End": setTime(scene.duration); break;
       case "ArrowLeft": setTime((t) => Math.max(0, snapToFrame(t - frame, scene.fps))); break;
@@ -421,7 +455,7 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
       default: return;
     }
     e.preventDefault();
-  }, [scene.fps, scene.duration, selectedId, deleteLayer]);
+  }, [scene.fps, scene.duration, selectedId, deleteLayer, togglePlay, setTime]);
 
   const pct = scene.duration > 0 ? (time / scene.duration) * 100 : 0;
 
@@ -445,25 +479,25 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
   const sceneFields = (
     <>
       <label className="anim__field"><span>Duration</span>
-        <input type="number" min={100} max={600000} step={100} value={scene.duration}
-          onChange={(e) => commit((sc) => ({ ...sc, duration: Math.max(100, +e.target.value || 100) }))} />
+        <NumberField min={100} max={600000} step={100} value={scene.duration}
+          onChange={(duration) => commit((sc) => ({ ...sc, duration }), "duration")} />
         <em>ms</em>
       </label>
       <label className="anim__field"><span>FPS</span>
-        <input type="number" min={1} max={120} value={scene.fps}
-          onChange={(e) => commit((sc) => ({ ...sc, fps: Math.max(1, Math.min(120, +e.target.value || 1)) }))} />
+        <NumberField min={1} max={120} value={scene.fps}
+          onChange={(fps) => commit((sc) => ({ ...sc, fps }), "fps")} />
       </label>
       <label className="anim__field"><span>Stage</span>
-        <input type="number" min={16} max={8192} value={scene.width}
+        <NumberField min={16} max={8192} value={scene.width}
           aria-label="Stage width"
-          onChange={(e) => commit((sc) => ({ ...sc, width: Math.max(16, +e.target.value || 16) }))} />
+          onChange={(width) => commit((sc) => ({ ...sc, width }), "width")} />
         <em>×</em>
-        <input type="number" min={16} max={8192} value={scene.height}
+        <NumberField min={16} max={8192} value={scene.height}
           aria-label="Stage height"
-          onChange={(e) => commit((sc) => ({ ...sc, height: Math.max(16, +e.target.value || 16) }))} />
+          onChange={(height) => commit((sc) => ({ ...sc, height }), "height")} />
       </label>
       <ColorField label="Stage background" value={normalizeHex(scene.background)}
-        onChange={(background) => commit((sc) => ({ ...sc, background }))} />
+        onChange={(background) => commit((sc) => ({ ...sc, background }), "background")} />
     </>
   );
 
@@ -476,7 +510,7 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
             title="Go to start (Home)" onClick={() => { setPlaying(false); setTime(0); }} />
           <Button size="sm" variant={playing ? "primary" : "secondary"}
             icon={playing ? "pause" : "play"} aria-label={playing ? "Pause" : "Play"}
-            title="Play / pause (Space)" onClick={() => setPlaying((p) => !p)} />
+            title="Play / pause (Space)" onClick={togglePlay} />
           <Button size="sm" variant="ghost" icon="skip-forward" aria-label="Go to end"
             title="Go to end (End)" onClick={() => { setPlaying(false); setTime(scene.duration); }} />
           <Button size="sm" variant={loop ? "secondary" : "ghost"} icon="loop"
@@ -531,7 +565,7 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
                 aria-label={`Add ${k.label}`} title={`Add ${k.label}`} onClick={() => addLayer(k.kind)} />
             ))}
           </div>
-          <ul className="anim__layerlist">
+          <ul ref={layersRef} className="anim__layerlist">
             {[...scene.layers].reverse().map((l) => (
               <li key={l.id}
                 className={`anim__layeritem ${l.id === selectedId ? "is-active" : ""}`}
@@ -540,19 +574,19 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
                   aria-label={l.visible ? `Hide ${l.name}` : `Show ${l.name}`}
                   title={l.visible ? "Hide" : "Show"}
                   onClick={(e) => { e.stopPropagation(); patchLayer(l.id, (x) => ({ ...x, visible: !x.visible })); }}>
-                  <Icon name={l.visible ? "eye" : "eye-slash"} size={13} />
+                  <Icon key={String(l.visible)} name={l.visible ? "eye" : "eye-slash"} size={13} />
                 </button>
                 <button type="button" className="anim__iconbtn"
                   aria-label={l.locked ? `Unlock ${l.name}` : `Lock ${l.name}`}
                   title={l.locked ? "Unlock" : "Lock"}
                   onClick={(e) => { e.stopPropagation(); patchLayer(l.id, (x) => ({ ...x, locked: !x.locked })); }}>
-                  <Icon name={l.locked ? "lock" : "unlock"} size={13} />
+                  <Icon key={String(l.locked)} name={l.locked ? "lock" : "unlock"} size={13} />
                 </button>
                 <input className="anim__layername" value={l.name}
                   aria-label={`Name of ${l.name}`}
                   onClick={(e) => e.stopPropagation()}
                   onFocus={() => setSelectedId(l.id)}
-                  onChange={(e) => patchLayer(l.id, (x) => ({ ...x, name: e.target.value }))} />
+                  onChange={(e) => patchLayer(l.id, (x) => ({ ...x, name: e.target.value }), "name")} />
                 {!isDrawn(l) && <small className="anim__layerkind">{l.kind}, not drawn</small>}
               </li>
             ))}
@@ -592,14 +626,13 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
               const cx = s.x + s.width / 2;
               const cy = s.y + s.height / 2;
               const st = layer.style;
-              const transform =
-                `rotate(${s.rotation} ${cx} ${cy}) ` +
-                `translate(${cx} ${cy}) scale(${s.scale}) translate(${-cx} ${-cy})`;
               const strokeProps = st.strokeWidth > 0
                 ? { stroke: st.stroke, strokeWidth: st.strokeWidth }
                 : {};
               return (
-                <g key={layer.id} opacity={layer.visible ? s.opacity : 0} transform={transform}
+                <g key={layer.id} opacity={layer.visible ? s.opacity : 0} transform={placing(s)}
+                   // One that is hidden is not in the way of what is under it.
+                   pointerEvents={layer.visible ? undefined : "none"}
                    style={{ cursor: layer.locked ? "not-allowed" : "move" }}
                    onPointerDown={(e) => startDrag(e, layer, "move")}>
                   {layer.kind === "ellipse" && (
@@ -628,7 +661,9 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
             {/* Selection frame + resize handles */}
             {selected && isDrawn(selected) && (() => {
               const s = sampleLayer(selected, time);
-              const hs = 8 / stageScale;
+              // The layer's own scale does not make the frame thicker.
+              const px = 1 / (stageScale * (Math.abs(s.scale) || 1));
+              const hs = 8 * px;
               const corners: Array<[Handle, number, number]> = [
                 ["nw", s.x, s.y],
                 ["ne", s.x + s.width, s.y],
@@ -636,15 +671,15 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
                 ["se", s.x + s.width, s.y + s.height],
               ];
               return (
-                <g className="anim__selection" pointerEvents="none">
+                <g key={selected.id} className="anim__selection" pointerEvents="none" transform={placing(s)}>
                   <rect x={s.x} y={s.y} width={s.width} height={s.height}
-                    fill="none" stroke="#1f5ed0" strokeWidth={1.5 / stageScale}
-                    strokeDasharray={`${5 / stageScale} ${4 / stageScale}`} />
-                  {corners.map(([h, hx, hy]) => (
-                    <rect key={h} x={hx - hs / 2} y={hy - hs / 2} width={hs} height={hs}
-                      fill="#ffffff" stroke="#1f5ed0" strokeWidth={1.5 / stageScale}
+                    fill="none" stroke="#1f5ed0" strokeWidth={1.5 * px}
+                    strokeDasharray={`${5 * px} ${4 * px}`} />
+                  {!selected.locked && corners.map(([h, hx, hy]) => (
+                    <rect key={h} className="anim__handle" x={hx - hs / 2} y={hy - hs / 2} width={hs} height={hs}
+                      fill="#ffffff" stroke="#1f5ed0" strokeWidth={1.5 * px}
                       pointerEvents="all"
-                      style={{ cursor: h === "nw" || h === "se" ? "nwse-resize" : "nesw-resize" }}
+                      style={{ cursor: RESIZE[(((h === "nw" || h === "se" ? 1 : 3) + Math.round(s.rotation / 45)) % 4 + 4) % 4] }}
                       onPointerDown={(e) => startDrag(e, selected, h)} />
                   ))}
                 </g>
@@ -669,11 +704,11 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
                 <>
                   <label className="anim__field anim__field--stack"><span>Text</span>
                     <input type="text" value={selected.style.text}
-                      onChange={(e) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, text: e.target.value } }))} />
+                      onChange={(e) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, text: e.target.value } }), "text")} />
                   </label>
                   <label className="anim__field"><span>Size</span>
-                    <input type="number" min={4} max={400} value={selected.style.fontSize}
-                      onChange={(e) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, fontSize: Math.max(4, +e.target.value || 4) } }))} />
+                    <NumberField min={4} max={400} value={selected.style.fontSize}
+                      onChange={(fontSize) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, fontSize } }), "fontSize")} />
                   </label>
                   <label className="anim__field"><span>Weight</span>
                     <select value={selected.style.fontWeight}
@@ -686,8 +721,8 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
 
               {selected.kind === "rect" && (
                 <label className="anim__field"><span>Radius</span>
-                  <input type="number" min={0} max={400} value={selected.style.radius}
-                    onChange={(e) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, radius: Math.max(0, +e.target.value || 0) } }))} />
+                  <NumberField min={0} max={400} value={selected.style.radius}
+                    onChange={(radius) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, radius } }), "radius")} />
                 </label>
               )}
 
@@ -702,11 +737,11 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
 
               <div className="anim__field"><span>Stroke</span>
                 <ColorField label="Stroke colour" value={normalizeHex(selected.style.stroke)}
-                  onChange={(stroke) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, stroke } }))} />
+                  onChange={(stroke) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, stroke } }), "stroke")} />
               </div>
               <label className="anim__field"><span>Stroke width</span>
-                <input type="number" min={0} max={80} value={selected.style.strokeWidth}
-                  onChange={(e) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, strokeWidth: Math.max(0, +e.target.value || 0) } }))} />
+                <NumberField min={0} max={80} value={selected.style.strokeWidth}
+                  onChange={(strokeWidth) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, strokeWidth } }), "strokeWidth")} />
               </label>
 
               <div className="anim__divider" aria-hidden />
@@ -717,7 +752,7 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
                 const locked = selected.unreadable.includes(p.key);
                 const keyed = track.some((k) => Math.abs(k.t - snapToFrame(time, scene.fps)) < 1);
                 return (
-                  <div key={p.key} className="anim__propRow">
+                  <div key={`${selected.id} ${p.key}`} className="anim__propRow">
                     <button
                       type="button"
                       className={`anim__keybtn ${keyed ? "is-keyed" : ""} ${track.length ? "is-animated" : ""}`}
@@ -737,10 +772,10 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
                       <ColorField label={p.label} value={normalizeHex(String(value))}
                         onChange={(hex) => applyProp(selected.id, p.key, hex)} />
                     ) : (
-                      <input type="number" min={p.min} max={p.max} step={p.step ?? 1}
+                      <NumberField min={p.min} max={p.max} step={p.step ?? 1}
                         value={roundTo(Number(value), p.step ?? 1)}
                         aria-label={p.label}
-                        onChange={(e) => applyProp(selected.id, p.key, +e.target.value || 0)} />
+                        onChange={(v) => applyProp(selected.id, p.key, v)} />
                     )}
                   </div>
                 );
@@ -812,12 +847,15 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
                     onPointerMove={onTrackMove} onPointerUp={() => endKfDrag(true)}
                     onPointerLeave={() => endKfDrag(true)} onPointerCancel={() => endKfDrag(false)}
                     onClick={() => setSelectedId(l.id)}>
-                    {summary.map((t) => (
-                      <span key={t} className="anim__kf anim__kf--summary"
-                        style={{ left: `${(t / scene.duration) * 100}%` }}
-                        title={`${(t / 1000).toFixed(2)}s`}
-                        onClick={(e) => { e.stopPropagation(); setTime(t); }} />
-                    ))}
+                    {summary.map((t) => {
+                      const { key, held } = heldAs(l.id, undefined, t);
+                      return (
+                        <span key={key} className={`anim__kf anim__kf--summary ${held ? "is-held" : ""}`}
+                          style={{ left: `${(t / scene.duration) * 100}%` }}
+                          title={`${(t / 1000).toFixed(2)}s`}
+                          onPointerDown={(e) => onKeyframeDown(e, { layerId: l.id, from: t })} />
+                      );
+                    })}
                     <div className="anim__playline" style={{ left: `${pct}%` }} />
                   </div>
 
@@ -825,19 +863,22 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
                     <div key={p.key} className="anim__tlrow anim__tlrow--prop"
                       onPointerMove={onTrackMove} onPointerUp={() => endKfDrag(true)}
                       onPointerLeave={() => endKfDrag(true)} onPointerCancel={() => endKfDrag(false)}>
-                      {(l.tracks[p.key] ?? []).map((k) => (
-                        <span
-                          key={`${p.key}-${k.t}`}
-                          className={`anim__kf ${Math.abs(k.t - time) < 1 ? "is-current" : ""}`}
-                          style={{ left: `${(k.t / scene.duration) * 100}%` }}
-                          title={`${p.label} @ ${(k.t / 1000).toFixed(2)}s — ${k.easing}`}
-                          onPointerDown={(e) => onKeyframeDown(e, l.id, p.key, k.t)}
-                          onDoubleClick={(e) => {
-                            e.stopPropagation();
-                            patchLayer(l.id, (x) => removeKeyframe(x, p.key, k.t));
-                          }}
-                        />
-                      ))}
+                      {(l.tracks[p.key] ?? []).map((k) => {
+                        const { key, held } = heldAs(l.id, p.key, k.t);
+                        return (
+                          <span
+                            key={key}
+                            className={`anim__kf ${Math.abs(k.t - time) < 1 ? "is-current" : ""} ${held ? "is-held" : ""}`}
+                            style={{ left: `${(k.t / scene.duration) * 100}%` }}
+                            title={`${p.label} @ ${(k.t / 1000).toFixed(2)}s — ${k.easing}`}
+                            onPointerDown={(e) => onKeyframeDown(e, { layerId: l.id, prop: p.key, from: k.t })}
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              patchLayer(l.id, (x) => removeKeyframe(x, p.key, k.t));
+                            }}
+                          />
+                        );
+                      })}
                       <div className="anim__playline" style={{ left: `${pct}%` }} />
                     </div>
                   ))}
@@ -866,6 +907,13 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
   );
 }
 
+/** Where `s` is on the stage: scaled and turned around its middle. */
+function placing(s: SampledLayer): string {
+  const cx = s.x + s.width / 2;
+  const cy = s.y + s.height / 2;
+  return `rotate(${s.rotation} ${cx} ${cy}) translate(${cx} ${cy}) scale(${s.scale}) translate(${-cx} ${-cy})`;
+}
+
 function withLayer(scene: AnimScene, id: string, fn: (l: AnimLayer) => AnimLayer): AnimScene {
   return { ...scene, layers: scene.layers.map((l) => (l.id === id ? fn(l) : l)) };
 }
@@ -892,7 +940,10 @@ function normalizeHex(v: string): string {
   if (m) return `#${m[1]}`;
   const short = /^#([0-9a-f]{3})$/i.exec(v.trim());
   if (short) return `#${short[1].split("").map((c) => c + c).join("")}`;
-  return "#000000";
+  // A canvas gives back any colour it knows in hex, if it is solid.
+  const c = document.createElement("canvas").getContext("2d");
+  if (c) c.fillStyle = v;
+  return c && /^#[0-9a-f]{6}$/i.test(String(c.fillStyle)) ? String(c.fillStyle) : "#000000";
 }
 
 function roundTo(v: number, step: number): number {

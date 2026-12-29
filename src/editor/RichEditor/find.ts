@@ -140,22 +140,24 @@ function put(tr: Transform, { from, to }: Match, text: string): void {
 }
 
 /** Replaces the selected match and goes to the next one. With no match
-    selected it only goes to one, so what is replaced has been seen. */
-export function replaceStep(editor: Editor, text: string): void {
+    selected it only goes to one, so what is replaced has been seen. False
+    when there was nothing to do. */
+export function replaceStep(editor: Editor, text: string): boolean {
   const { from, to } = editor.state.selection;
-  if (allMatches(editor).some((m) => m.from === from && m.to === to)) {
+  const replaces = allMatches(editor).some((m) => m.from === from && m.to === to);
+  if (replaces) {
     const tr = closeHistory(editor.state.tr);
     put(tr, { from, to }, text);
     tr.setSelection(TextSelection.create(tr.doc, from + text.length));
     editor.view.dispatch(tr.setMeta("preventAutolink", true));
   }
-  findStep(editor, "next");
+  return findStep(editor, "next") || replaces;
 }
 
-export function replaceEvery(editor: Editor, text: string): void {
+export function replaceEvery(editor: Editor, text: string): boolean {
   const { doc, tr } = editor.state;
   const matches = allMatches(editor);
-  if (!matches.length) return;
+  if (!matches.length) return false;
   // One step for the whole page: thousands of them take seconds to undo.
   // Each block is changed on its own first, since every change copies the
   // list of blocks around it.
@@ -180,4 +182,5 @@ export function replaceEvery(editor: Editor, text: string): void {
   closeHistory(tr).replaceWith(0, doc.content.size, next.content);
   tr.setSelection(Selection.near(tr.doc.resolve(Math.min(caret, tr.doc.content.size))));
   editor.view.dispatch(tr.setMeta("preventAutolink", true));
+  return true;
 }

@@ -14,6 +14,9 @@
   background: var(--surface-1);
   border-top: 1px solid var(--border);
   contain: layout;
+  /* It takes its place at once and slides into it: a height that grew
+     would resize the shell at every step. */
+  animation: m-rise var(--t-med) var(--ease-out);
 }
 /* Over the tabs and the editor, under the top bar. */
 .term--tall {

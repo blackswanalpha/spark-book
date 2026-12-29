@@ -3,6 +3,8 @@
    The files a post goes out with, in order.
    ============================================================ */
 import { useEffect, useRef } from "react";
+import { flushSync } from "react-dom";
+import { arrive, glide } from "@motion/index";
 import { Button } from "@ui/Button";
 import { DropdownContent, DropdownRoot, DropdownTrigger, type DropdownEntry } from "@ui/Dropdown";
 import { Icon } from "@ui/Icon";
@@ -44,14 +46,18 @@ export function MediaRow({ post, media, onChange, onAdd, onOpen, onSize, droppin
     return () => cancelAnimationFrame(id);
   }, [media]);
 
+  const change = (next: string[]) => {
+    const files = [...(row.current?.children ?? [])] as HTMLElement[];
+    glide(files, () => flushSync(() => onChange(next)));
+  };
   const move = (from: number, to: number) => {
     if (to < 0 || to >= media.length) return;
     focus.current = to;
-    onChange(moved(media, from, to));
+    change(moved(media, from, to));
   };
   const remove = (at: number) => {
     focus.current = at;
-    onChange(media.filter((_, i) => i !== at));
+    change(media.filter((_, i) => i !== at));
   };
 
   return (
@@ -59,7 +65,7 @@ export function MediaRow({ post, media, onChange, onAdd, onOpen, onSize, droppin
       {media.length > 0 && (
         <ul className="soc-media__row" ref={row} aria-label="Media">
           {media.map((path, i) => (
-            <li key={`${path}:${media.indexOf(path) === i ? 0 : i}`}>
+            <li key={`${path}:${media.indexOf(path) === i ? 0 : i}`} ref={arrive}>
               <Thumb
                 path={path}
                 file={pathOnDisk(post, path)}

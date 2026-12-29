@@ -18,6 +18,8 @@ import {
   useProjects, hydrateProjects, projectId, LOOSE_ID, EMPTY_WORKSPACE, type Project,
 } from "@store/projects";
 import { claimOrphans, landDrafts, startDrafts } from "@shell/drafts";
+import { pageRecovery, type PageRecovery } from "@bridge/page";
+import { endSurvivors, findSurvivors, takeUnnamed } from "@shell/Terminal/survivors";
 import {
   cancelRestore, filled, flushWorkspace, isRestoring, markHydrated, restoreLayout, restoreWorkspace, startWorkspaceAutosave,
 } from "@shell/workspace";
@@ -49,12 +51,12 @@ function enter(id: string) {
   useTerminal.getState().enterProject(id);
 }
 
-async function restore(project: Project) {
+async function restore(project: Project, withFile = true) {
   filled.add(project.id);
   const { workspace: ws, rootPath } = project;
   // A project opened for the first time has no tree yet: root it at its folder.
   const explorer = ws.explorer.root ? ws.explorer : { ...ws.explorer, root: rootPath };
-  const { missing, recovered } = await restoreWorkspace({ ...ws, explorer }, project.id);
+  const { missing, recovered } = await restoreWorkspace({ ...ws, explorer }, project.id, withFile);
   announce(recovered);
   if (missing.length === 0) return;
   const one = missing.length === 1;
@@ -125,6 +127,7 @@ export async function closeProject(id: string): Promise<void> {
     else enter(LOOSE_ID);
   }
   useDocs.getState().dropProject(id);
+  if (!filled.has(id)) endSurvivors(shellsOf(useProjects.getState().get(id)));
   useTerminal.getState().dropProject(id);
   useExplorer.getState().dropProject(id);
   useProjects.getState().closeProject(id);
@@ -156,12 +159,35 @@ function adoptLooseWork() {
   useProjects.getState().openProject(null);
 }
 
+/** The shells a project's saved tabs had. */
+const shellsOf = (project: Project | null | undefined) => project?.workspace.terminal.tabs.map((t) => t.session) ?? [];
+
+/** Say what happened to a page that had to be loaded again, and take over
+    the shells that no saved tab knows: they were started just before. */
+function recovered({ cause, withoutFile }: PageRecovery) {
+  const what = {
+    crashed: "sparkBook crashed and came back",
+    outOfMemory: "sparkBook ran out of memory and came back",
+    frozen: "sparkBook stopped answering and was loaded again",
+  }[cause];
+  toast("info", what, withoutFile
+    ? "It happened twice in a row, so no file was opened. Pick one from the tabs."
+    : "Your tabs and terminals are as they were.");
+}
+
+function takeStrays() {
+  const { openIds, get } = useProjects.getState();
+  for (const s of takeUnnamed(openIds.flatMap((id) => shellsOf(get(id))))) {
+    useTerminal.getState().addSession(s.cwd, { adopt: s });
+  }
+}
+
 /**
  * Launch: read the projects, open the ones that were open and restore the
  * one that was in front. Resolves when its tabs are there.
  */
 export async function bootProjects(): Promise<void> {
-  await Promise.all([hydrateProjects(), startDrafts()]);
+  const [recovery] = await Promise.all([pageRecovery(), findSurvivors(), hydrateProjects(), startDrafts()]);
   markHydrated();
   const boot = await bootCheckpoint().catch(() => null);
   if (boot) {
@@ -173,9 +199,12 @@ export async function bootProjects(): Promise<void> {
   startWorkspaceAutosave();
   const project = useProjects.getState().active();
   claimOrphans(useProjects.getState().openIds, project?.id ?? LOOSE_ID);
-  if (!project) return announce(landDrafts(LOOSE_ID, true).map((d) => d.name));
-  restoreLayout(project.workspace);
-  await restore(project);
+  if (project) {
+    restoreLayout(project.workspace);
+    await restore(project, !recovery?.withoutFile);
+  } else announce(landDrafts(LOOSE_ID, true).map((d) => d.name));
+  takeStrays();
+  if (recovery) recovered(recovery);
 }
 
 /** Land every snapshot. The last thing to do before the window goes. */

@@ -6,6 +6,7 @@
   inset: 0;
   z-index: var(--z-modal);
   background: color-mix(in srgb, var(--overlay) 60%, transparent);
+  animation: m-fade var(--t-fast) linear;
 }
 .omni {
   position: fixed;
@@ -22,6 +23,8 @@
   background: var(--surface-1);
   box-shadow: var(--shadow-3);
   overflow: hidden;
+  transform-origin: 50% 0;
+  animation: m-pop var(--t-fast) var(--ease-out);
 }
 .omni:focus-visible { box-shadow: var(--shadow-3); border-radius: var(--radius-lg); position: fixed; }
 

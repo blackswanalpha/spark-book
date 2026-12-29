@@ -40,6 +40,8 @@ export interface Desk {
   /** In order of time. */
   notes: readonly Note[];
   marks: readonly Mark[];
+  /** When the note is that was written just now. */
+  fresh: number | null;
   typing: Typing | null;
   /** Start on a new note, or on a change to `note`. */
   write: (note: Note | null) => void;
@@ -64,6 +66,8 @@ const GRACE = 1;
 /** Notes hold milliseconds and frames do not start on them. A seek this far
     in is sure to show the frame the note was made on. */
 const INTO_FRAME = 0.001;
+/** How long a note counts as new. Long enough for its mark to come in. */
+const FRESH_MS = 600;
 
 export function useDesk({ doc, kind, el, t, frame, root, fullscreen, request }: {
   doc: OpenDoc;
@@ -104,7 +108,13 @@ export function useDesk({ doc, kind, el, t, frame, root, fullscreen, request }: 
   const file = path && notesPath(path);
   const state = useNotes(file);
   const notes = useMemo(() => byTime(state.notes ?? []), [state.notes]);
-  const marks = useMemo(() => notes.map(({ time, text, done }) => ({ time, text, done })), [notes]);
+  const [fresh, setFresh] = useState<number | null>(null);
+  useEffect(() => {
+    if (fresh == null) return;
+    const timer = window.setTimeout(() => setFresh(null), FRESH_MS);
+    return () => window.clearTimeout(timer);
+  }, [fresh]);
+  const marks = useMemo(() => notes.map(({ time, text, done }) => ({ time, text, done, fresh: time === fresh })), [notes, fresh]);
 
   const [typing, setTyping] = useState<Typing | null>(null);
   // Beside the state, because a flush and an unmount cannot wait for a render.
@@ -126,6 +136,7 @@ export function useDesk({ doc, kind, el, t, frame, root, fullscreen, request }: 
     const [line] = change.to.slice(-1);
     const [note] = line ? parseNotes(line) : [];
     live.current = { ...was, note: note ? { ...note, line: change.at + change.to.length - 1 } : null };
+    if (!was.note && note) setFresh(note.time);
   }, []);
 
   const finish = useCallback((keep: boolean, resume: boolean) => {
@@ -233,10 +244,10 @@ export function useDesk({ doc, kind, el, t, frame, root, fullscreen, request }: 
   }, [file, flash, write, go, copyTime, start, setOpen, open]);
 
   return useMemo(() => ({
-    open, setOpen, tab, setTab, now, copyTime, file, state, notes, marks, typing, write, finish, jump, copyNotes,
+    open, setOpen, tab, setTab, now, copyTime, file, state, notes, marks, fresh, typing, write, finish, jump, copyNotes,
     typed: (words: string) => { text.current = words; },
     check: (note: Note, done: boolean) => state.edit(editNote(note, { done })),
     remove: (note: Note) => state.edit(dropNote(note)),
     export: start, result, dismiss: () => setResult(null), run,
-  }), [open, setOpen, tab, setTab, now, copyTime, file, state, notes, marks, typing, write, finish, jump, copyNotes, start, result, run]);
+  }), [open, setOpen, tab, setTab, now, copyTime, file, state, notes, marks, fresh, typing, write, finish, jump, copyNotes, start, result, run]);
 }

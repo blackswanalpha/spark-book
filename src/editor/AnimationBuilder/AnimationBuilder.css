@@ -97,6 +97,7 @@
   color: var(--text);
   border-bottom: 1px solid var(--border);
   font-size: var(--size-xs);
+  animation: m-drop var(--t-med) var(--ease-out);
 }
 .anim__notice button {
   margin-left: auto;
@@ -187,6 +188,7 @@
   cursor: pointer;
 }
 .anim__iconbtn:hover { background: var(--surface-3); color: var(--text); }
+.anim__layeritem .anim__iconbtn svg { animation: m-pop var(--t-fast) var(--ease-out); }
 
 .anim__layeractions {
   display: flex;
@@ -211,6 +213,13 @@
   box-shadow: 0 4px 26px rgba(0, 0, 0, 0.28);
   touch-action: none;
 }
+.anim__selection { animation: m-fade var(--t-fast) var(--ease-out); }
+.anim__handle {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: scale var(--t-fast) var(--ease-out);
+}
+.anim__handle:hover { scale: 1.35; }
 
 /* ---------- Properties ---------- */
 .anim__divider {
@@ -254,6 +263,7 @@
 /* Outlined = the property is animated; filled = a key sits at the playhead. */
 .anim__keybtn.is-animated { color: var(--accent); }
 .anim__keybtn.is-keyed { background: var(--accent); color: var(--accent-fg); }
+.anim__keybtn.is-keyed svg { animation: m-tick var(--t-med) var(--ease-out); }
 
 /* ---------- Timeline ---------- */
 .anim__timeline {
@@ -318,6 +328,7 @@
   padding: 0 var(--sp-2) 0 24px;
   font-size: 10px;
   color: var(--text-muted);
+  animation: m-drop var(--t-fast) var(--ease-out);
 }
 .anim__tlproplabel--muted { color: var(--text-faint); font-style: italic; }
 
@@ -373,7 +384,7 @@
 }
 .anim__tlrow:hover { background: var(--surface-1); }
 .anim__tlrow.is-active { background: var(--accent-soft); }
-.anim__tlrow--prop { height: 20px; background: var(--surface-1); }
+.anim__tlrow--prop { height: 20px; background: var(--surface-1); animation: m-drop var(--t-fast) var(--ease-out); }
 
 .anim__kf {
   position: absolute;
@@ -385,8 +396,13 @@
   border: 1px solid var(--surface-1);
   transform: rotate(45deg);
   cursor: ew-resize;
+  touch-action: none;
+  animation: m-tick var(--t-med) var(--ease-out);
+  transition: scale var(--t-fast) var(--ease-out), background-color var(--t-fast) var(--ease);
 }
-.anim__kf--summary { background: var(--text-muted); cursor: pointer; }
+.anim__kf:hover { scale: 1.3; }
+.anim__kf.is-held { scale: 1.5; }
+.anim__kf--summary { background: var(--text-muted); }
 .anim__kf.is-current { background: var(--danger); }
 
 .anim__easingbar {

@@ -1,6 +1,6 @@
 /* The parts of a shot that are not text: its picture, its handle and its
    menu. */
-import { memo } from "react";
+import { memo, useRef } from "react";
 import { Icon } from "@ui/Icon";
 import { DropdownContent, DropdownRoot, DropdownTrigger, type DropdownEntry } from "@ui/Dropdown";
 import { FramingGuide } from "./FramingGuide";
@@ -13,7 +13,14 @@ export function Picture({ docPath, frame, size, aspect }: {
   docPath: string | null; frame: string; size: string; aspect: string;
 }) {
   const { url, missing, onError } = useFrame(docPath, frame);
-  if (frame && url && !missing) return <img src={url} alt="" draggable={false} decoding="async" onError={onError} />;
+  // One that had to be loaded comes in softly. One that is only somewhere
+  // else now, after a move or a cut, is there at once.
+  const loading = useRef("");
+  if (!url) loading.current = frame;
+  else if (loading.current !== frame) loading.current = "";
+  if (frame && url && !missing) {
+    return <img src={url} alt="" className={loading.current === frame ? "is-new" : undefined} draggable={false} decoding="async" onError={onError} />;
+  }
   return <FramingGuide kind={guideFor(size)} ratio={ratioOf(aspect)} />;
 }
 

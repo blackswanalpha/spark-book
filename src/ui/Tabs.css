@@ -68,19 +68,20 @@
   color: var(--text-muted);
   cursor: pointer;
 }
-.tab__close > * { grid-area: 1 / 1; }
-.tab__close > svg { opacity: 0; }
-.tab__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text); opacity: 0; }
-.tab.is-dirty .tab__dot { opacity: 1; }
+.tab__close > * { grid-area: 1 / 1; transition: opacity var(--t-fast) var(--ease), scale var(--t-med) var(--ease-spring); }
+.tab__close > svg { opacity: 0; scale: 0.7; }
+/* Comes with a small bounce, and shrinks away when the file is saved. */
+.tab__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text); opacity: 0; scale: 0; }
+.tab.is-dirty .tab__dot { opacity: 1; scale: 1; }
 .tab.is-active:not(.is-dirty) .tab__close > svg,
-.tab__close:focus-visible > svg { opacity: 1; }
-.tab__close:active { transform: scale(0.94); }
+.tab__close:focus-visible > svg { opacity: 1; scale: 1; }
+.tab__close:active { scale: 0.9; }
 
 @media (hover: hover) and (pointer: fine) {
   .tab:hover { background: var(--surface-2); color: var(--text); }
   .tab.is-active:hover { background: var(--surface-3); }
-  .tab:hover .tab__close > svg { opacity: 1; }
-  .tab:hover .tab__dot { opacity: 0; }
+  .tab:hover .tab__close > svg { opacity: 1; scale: 1; }
+  .tab:hover .tab__dot { opacity: 0; scale: 0; }
   .tab__close:hover { background: var(--surface-4); color: var(--text); }
 }
 

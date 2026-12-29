@@ -126,7 +126,7 @@
 }
 .pnav__rename:focus-visible { box-shadow: none; border-radius: var(--radius-sm); }
 
-.pnav__dot, .pnav__bell { flex: none; width: 7px; height: 7px; margin: 0 6px; border-radius: 50%; }
+.pnav__dot, .pnav__bell { flex: none; width: 7px; height: 7px; margin: 0 6px; border-radius: 50%; animation: m-tick var(--t-med) var(--ease-out); }
 .pnav__dot { background: var(--text-muted); }
 .pnav__bell { background: var(--accent); }
 
@@ -145,7 +145,7 @@
 .pnav__more[data-state="open"] { opacity: 1; }
 .pnav__more:hover, .pnav__more[data-state="open"] { background: var(--surface-4); color: var(--text); }
 
-.pnav__children { margin: 1px 0 4px; padding: 0 0 0 22px; list-style: none; }
+.pnav__children { margin: 1px 0 4px; padding: 0 0 0 22px; list-style: none; transform-origin: 0 0; }
 .pnav__child {
   width: 100%;
   height: 28px;

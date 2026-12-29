@@ -246,10 +246,20 @@ function trimLink(url: string): string {
   return url.slice(0, end);
 }
 
+/** The links of the texts asked for last. Every platform counts the same few
+    texts, and to find the links in a long one takes milliseconds. */
+const linked = new Map<string, Mark[]>();
+const TEXTS = 100;
+
 function findLinks(text: string): Mark[] {
-  return Array.from(text.matchAll(LINK), (m) => ({
-    start: m.index, end: m.index + trimLink(m[0]).length, kind: "link" as const,
-  }));
+  let found = linked.get(text);
+  if (!found) {
+    if (linked.size >= TEXTS) linked.clear();
+    linked.set(text, found = Array.from(text.matchAll(LINK), (m) => ({
+      start: m.index, end: m.index + trimLink(m[0]).length, kind: "link" as const,
+    })));
+  }
+  return found;
 }
 
 /** Every link, mention and hashtag in `text`, in order. */
