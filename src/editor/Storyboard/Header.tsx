@@ -3,10 +3,10 @@ import { memo } from "react";
 import { Button } from "@ui/Button";
 import { DropdownContent, DropdownRoot, DropdownTrigger } from "@ui/Dropdown";
 import { Icon } from "@ui/Icon";
-import { formatLength, parseSeconds, patchBoard, type Storyboard } from "@/content/shots";
+import { parseSeconds, parseShots, patchBoard, type Storyboard } from "@/content/shots";
 import { exportEntries, type ExportId } from "./exports";
 import { ratioOf } from "./sizes";
-import { LineInput, useSurface } from "./surface";
+import { lengthText, LineInput, useSurface, type Source } from "./surface";
 
 export type View = "board" | "list";
 
@@ -16,6 +16,18 @@ const ASPECTS = [
   { value: "4:5", use: "Portrait feed post" },
   { value: "16:9", use: "YouTube, screens" },
 ];
+
+const TITLE: Source = {
+  read: (raw) => parseShots(raw).title,
+  write: (raw, title) => patchBoard(raw, { title }),
+};
+const TARGET: Source = {
+  read: (raw) => lengthText(parseShots(raw).target),
+  write: (raw, text) => {
+    const target = parseSeconds(text);
+    return target !== null || !text.trim() ? patchBoard(raw, { target }) : raw;
+  },
+};
 
 /** The outline of a format, all of them with the same area. */
 function AspectIcon({ aspect }: { aspect: string }) {
@@ -33,7 +45,7 @@ export const Header = memo(function Header({ board, fallbackTitle, view, onView,
   board: Storyboard; fallbackTitle: string; view: View; onView: (view: View) => void;
   onPlay: () => void; onPrompt: () => void; onExport: (id: ExportId) => void; onAdd: () => void;
 }) {
-  const { edit, write } = useSurface();
+  const { edit } = useSurface();
   const { aspect, target } = board;
   return (
     <header className="shots__head">
@@ -43,7 +55,8 @@ export const Header = memo(function Header({ board, fallbackTitle, view, onView,
           value={board.title}
           placeholder={fallbackTitle}
           aria-label="Title"
-          onCommit={(title) => write((raw) => patchBoard(raw, { title }))}
+          data-board="title"
+          source={TITLE}
         />
         <DropdownRoot modal={false}>
           <DropdownTrigger asChild>
@@ -66,13 +79,11 @@ export const Header = memo(function Header({ board, fallbackTitle, view, onView,
             className="shots__length"
             delay={null}
             inputMode="decimal"
-            value={target === null ? "" : formatLength(target)}
+            data-board="target"
+            value={lengthText(target)}
             placeholder="None"
             onFocus={(e) => e.target.select()}
-            onCommit={(text) => {
-              const seconds = parseSeconds(text);
-              if (seconds !== null || !text.trim()) write((raw) => patchBoard(raw, { target: seconds }));
-            }}
+            source={TARGET}
           />
         </label>
       </div>

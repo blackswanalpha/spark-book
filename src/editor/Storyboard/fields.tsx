@@ -1,11 +1,17 @@
 /* The editable parts of a shot, shared by the board and the list. */
 import { useId, useState, type KeyboardEvent } from "react";
 import * as RP from "@radix-ui/react-popover";
-import { formatLength, parseSeconds, patchShot, type Shot } from "@/content/shots";
-import { undoWhenClean, useDraft, useSurface, GrowingText, LineInput } from "./surface";
+import { formatLength, parseSeconds, parseShots, patchShot, type Shot } from "@/content/shots";
+import { lengthText, useDraft, GrowingText, LineInput, type Source } from "./surface";
 import { matching, MOVE_SUGGESTIONS, SIZE_SUGGESTIONS, tidySize, type Suggestion } from "./sizes";
 
 type TextFieldName = "name" | "sound" | "action" | "voice";
+
+const sourceOf = (index: number, field: TextFieldName | "size" | "move", tidy = (text: string) => text): Source => ({
+  read: (raw) => parseShots(raw).shots[index]?.[field] ?? "",
+  write: (raw, text) => patchShot(raw, index, { [field]: tidy(text) }),
+  ofShot: true,
+});
 
 const COPY: Record<TextFieldName, { label: string; placeholder: string }> = {
   name: { label: "Name", placeholder: "Name this shot" },
@@ -17,7 +23,6 @@ const COPY: Record<TextFieldName, { label: string; placeholder: string }> = {
 export function ShotText({ index, field, value, className }: {
   index: number; field: TextFieldName; value: string; className?: string;
 }) {
-  const { write } = useSurface();
   const { label, placeholder } = COPY[field];
   const Field = field === "action" || field === "voice" ? GrowingText : LineInput;
   return (
@@ -28,18 +33,20 @@ export function ShotText({ index, field, value, className }: {
       aria-label={`${label} of shot ${index + 1}`}
       placeholder={placeholder}
       spellCheck={field !== "sound"}
-      onCommit={(text) => write((raw) => patchShot(raw, index, { [field]: text }))}
+      source={sourceOf(index, field)}
     />
   );
 }
 
 /** The length of a shot. Empty, it shows what the voiceover will take. */
 export function ShotLength({ index, shot, preview }: { index: number; shot: Shot; preview?: number }) {
-  const { docId, write } = useSurface();
-  const shown = preview ?? shot.duration;
-  const draft = useDraft(shown === null ? "" : formatLength(shown), (text) => {
-    const seconds = parseSeconds(text);
-    if (seconds !== null || !text.trim()) write((raw) => patchShot(raw, index, { duration: seconds }));
+  const draft = useDraft(lengthText(preview ?? shot.duration), {
+    read: (raw) => lengthText(parseShots(raw).shots[index]?.duration ?? null),
+    write: (raw, text) => {
+      const seconds = parseSeconds(text);
+      return seconds !== null || !text.trim() ? patchShot(raw, index, { duration: seconds }) : raw;
+    },
+    ofShot: true,
   }, null);
   const invalid = draft.text.trim() !== "" && parseSeconds(draft.text) === null;
   const step = (by: number) => {
@@ -64,7 +71,7 @@ export function ShotLength({ index, shot, preview }: { index: number; shot: Shot
       onChange={(e) => draft.change(e.target.value)}
       onBlur={draft.end}
       onKeyDown={(e) => {
-        undoWhenClean(e, draft.clean, docId);
+        draft.onUndoKey(e);
         if (e.key === "Enter") draft.flush();
         if (e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
         e.preventDefault();
@@ -87,12 +94,10 @@ export function ShotMove({ index, value }: { index: number; value: string }) {
 function Suggest({ index, field, label, value, all, tidy }: {
   index: number; field: "size" | "move"; label: string; value: string; all: Suggestion[]; tidy: (text: string) => string;
 }) {
-  const { docId, write } = useSurface();
   const id = useId();
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(-1);
-  const save = (text: string) => write((raw) => patchShot(raw, index, { [field]: tidy(text) }));
-  const draft = useDraft(value, save, null);
+  const draft = useDraft(value, sourceOf(index, field, tidy), null);
   // The whole list for a field that is only being looked at.
   const items = matching(all, draft.clean ? "" : draft.text);
   const shown = open && items.length > 0;
@@ -100,7 +105,7 @@ function Suggest({ index, field, label, value, all, tidy }: {
   const pick = (text: string) => { draft.change(text); draft.flush(); close(); };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    undoWhenClean(e, draft.clean, docId);
+    draft.onUndoKey(e);
     if (e.ctrlKey || e.metaKey) return;
     const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
     if (step && shown && !e.altKey) {

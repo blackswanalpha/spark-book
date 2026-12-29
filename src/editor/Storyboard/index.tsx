@@ -25,7 +25,8 @@ import {
   duplicateShot, insertShot, moveShot, parseShots, patchBoard, patchShot, removeShot,
   type Shot, type Storyboard as Board,
 } from "@/content/shots";
-import { takesText, useUndoKeys } from "../SvgEditor/undoKeys";
+import { changeEnd } from "../SocialComposer/TextBox";
+import { takesText, useUndoKeys, type UndoWay } from "../SvgEditor/undoKeys";
 import { Animatic } from "./Animatic";
 import { EmptyBoard } from "./EmptyBoard";
 import { runExport, toast, type ExportId } from "./exports";
@@ -36,7 +37,8 @@ import { Header, type View } from "./Header";
 import { useReorder } from "./reorder";
 import { BoardShot, ListShot } from "./ShotViews";
 import { ratioOf } from "./sizes";
-import { GrowingText, SurfaceProvider, type Change, type ShotFieldName, type Surface } from "./surface";
+import { editsBetween, type Place } from "./steps";
+import { GrowingText, SurfaceProvider, type Change, type ShotFieldName, type Source, type Surface } from "./surface";
 import { Teleprompter } from "./Teleprompter";
 import { TimingStrip, type LengthPreview } from "./TimingStrip";
 import "./Storyboard.css";
@@ -64,7 +66,13 @@ function useBoard(raw: string): Board {
   }, [raw]);
 }
 
-interface FocusRequest { index: number; field?: ShotFieldName; caret?: number }
+const NOTES: Source = {
+  read: (raw) => parseShots(raw).notes,
+  write: (raw, notes) => patchBoard(raw, { notes }),
+};
+
+/** A shot, a field of one, or a field of the whole video. */
+interface FocusRequest extends Partial<Place> { caret?: number }
 
 function Shots({ docId, raw }: { docId: string; raw: string }) {
   const docPath = useDocs((s) => s.docs[docId]?.path ?? null);
@@ -85,10 +93,9 @@ function Shots({ docId, raw }: { docId: string; raw: string }) {
   const live = useRef({ board, selected, view, docPath, mode });
   live.current = { board, selected, view, docPath, mode };
 
-  useUndoKeys(rootRef, docId);
-
   /* ---------- Changing the file ---------- */
   const pending = useRef(new Set<() => void>()).current;
+  const drafts = useRef(new Set<() => void>()).current;
   const flush = useCallback(() => [...pending].forEach((f) => f()), [pending]);
   const write = useCallback((change: Change) => {
     const { docs, setRaw } = useDocs.getState();
@@ -108,18 +115,22 @@ function Shots({ docId, raw }: { docId: string; raw: string }) {
   /* ---------- Focus ---------- */
   const wanted = useRef<FocusRequest | null>(null);
   const hasFocus = useRef(false);
+  /** The focus has left one element and is about to reach the next. */
+  const moving = useRef(false);
 
   const go = useCallback((request: FocusRequest) => {
-    select(request.index);
+    if (request.index !== undefined) select(request.index);
     wanted.current = request;
   }, []);
 
   const focusShot = useCallback(({ index, field, caret }: FocusRequest): boolean => {
-    const shot = rootRef.current?.querySelector<HTMLElement>(`[data-shot="${index}"]`);
-    if (!shot) return false;
-    const target = (field && shot.querySelector<HTMLElement>(`[data-field="${field}"]`)) || shot;
+    const place = rootRef.current?.querySelector<HTMLElement>(
+      index === undefined ? `[data-board="${field}"]` : `[data-shot="${index}"]`,
+    );
+    if (!place) return false;
+    const target = (index !== undefined && field && place.querySelector<HTMLElement>(`[data-field="${field}"]`)) || place;
     target.focus({ preventScroll: true });
-    shot.scrollIntoView?.({ block: "nearest" });
+    place.scrollIntoView?.({ block: "nearest" });
     if (caret !== undefined && "setSelectionRange" in target) {
       (target as HTMLInputElement).setSelectionRange(caret, caret);
     }
@@ -129,19 +140,56 @@ function Shots({ docId, raw }: { docId: string; raw: string }) {
   // Every render: the shot asked for may only be there after this one.
   useLayoutEffect(() => {
     if (mode !== "edit") return;
+    const lost = () => hasFocus.current && !moving.current && document.activeElement === document.body;
     if (wanted.current) {
       if (focusShot(wanted.current)) wanted.current = null;
-    } else if (hasFocus.current && document.activeElement === document.body) {
+    } else if (lost()) {
       // What had the keyboard is gone, with an undo or a change on disk.
       focusShot({ index: selected });
     }
     // No shot left to take it. The surface does, so its keys go on working.
-    if (hasFocus.current && document.activeElement === document.body) rootRef.current?.focus({ preventScroll: true });
+    if (lost()) rootRef.current?.focus({ preventScroll: true });
   });
 
   useEffect(() => {
     if (document.activeElement === document.body) (rootRef.current?.querySelector<HTMLElement>("[data-shot]") ?? rootRef.current)?.focus({ preventScroll: true });
   }, []);
+
+  /* ---------- Undo ---------- */
+  const step = useCallback((way: UndoWay) => {
+    flush();
+    const read = () => parseShots(useDocs.getState().docs[docId]?.raw ?? "");
+    const was = read();
+    useDocs.getState()[way](docId);
+    [...drafts].forEach((drop) => drop());
+    // Someone writing goes to the text that changed. With several, only
+    // when it is the one they are in.
+    const el = document.activeElement as HTMLElement | null;
+    if (!takesText(el) || !rootRef.current?.contains(el)) return;
+    const edits = editsBetween(was, read());
+    const index = el!.closest<HTMLElement>("[data-shot]")?.dataset.shot;
+    const here = edits.find((e) => (
+      e.index === undefined ? el!.dataset.board === e.field : String(e.index) === index && el!.dataset.field === e.field
+    ));
+    const to = here ?? (edits.length === 1 ? edits[0] : null);
+    if (to) go({ index: to.index, field: to.field, caret: changeEnd(to.was, to.now) });
+  }, [docId, flush, drafts, go]);
+  useUndoKeys(rootRef, docId, step);
+
+  useEffect(() => {
+    const take = (way: UndoWay) => (e: Event) => {
+      if ((e as CustomEvent<{ docId?: string } | null>).detail?.docId !== docId) return;
+      e.preventDefault();
+      step(way);
+    };
+    const [onUndo, onRedo] = [take("undo"), take("redo")];
+    window.addEventListener("spark:surface:undo", onUndo);
+    window.addEventListener("spark:surface:redo", onRedo);
+    return () => {
+      window.removeEventListener("spark:surface:undo", onUndo);
+      window.removeEventListener("spark:surface:redo", onRedo);
+    };
+  }, [docId, step]);
 
   /* ---------- Shots ---------- */
   const addAfter = useCallback((index: number, field: ShotFieldName = "name") => {
@@ -380,19 +428,21 @@ function Shots({ docId, raw }: { docId: string; raw: string }) {
   const onFocus = (e: FocusEvent) => {
     if (!rootRef.current?.contains(e.target)) return;
     hasFocus.current = true;
+    moving.current = false;
     const index = shotAt(e.target);
     if (index !== null) select(index);
   };
   const onBlur = (e: FocusEvent) => {
     hasFocus.current = rootRef.current?.contains(e.relatedTarget) ?? false;
+    moving.current = hasFocus.current;
   };
 
   /* ---------- Parts ---------- */
   const startReorder = useReorder(scrollRef, view === "list", move);
   const surface = useMemo<Surface>(() => ({
-    docId, docPath, aspect, edit, write, patch, pending, select, addAfter, duplicate, move, remove,
+    docPath, aspect, count: shots.length, edit, write, patch, pending, drafts, step, select, addAfter, duplicate, move, remove,
     chooseFrame, pasteFrame, openFrame, startReorder,
-  }), [docId, docPath, aspect, edit, write, patch, pending, addAfter, duplicate, move, remove,
+  }), [docPath, aspect, shots.length, edit, write, patch, pending, drafts, step, addAfter, duplicate, move, remove,
     chooseFrame, pasteFrame, openFrame, startReorder]);
 
   const changeView = useCallback((next: View) => {
@@ -429,8 +479,8 @@ function Shots({ docId, raw }: { docId: string; raw: string }) {
               onGo={(index) => focusShot({ index })} onPreview={setPreview} onResize={resize} />
           )}
           <div ref={scrollRef} className="shots__scroll">
-            <GrowingText className="shots__notes" value={board.notes} aria-label="Notes" placeholder="Notes for the whole video"
-              onCommit={(notes) => write((text) => patchBoard(text, { notes }))} />
+            <GrowingText className="shots__notes" data-board="notes" value={board.notes} source={NOTES}
+              aria-label="Notes" placeholder="Notes for the whole video" />
             {shots.length === 0 ? <EmptyBoard /> : (
               <>
                 {view === "list" && (

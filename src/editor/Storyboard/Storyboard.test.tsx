@@ -127,14 +127,46 @@ describe("writing", () => {
     expect(parseShots(doc(id).raw).shots[1].voice).toBe("Look here");
   });
 
-  it("follows a change made elsewhere, also in the field being typed in", () => {
+  it("follows a change made elsewhere", () => {
     const { id } = mount();
     type(field(1, "name"), "Hoo");
+    act(() => flushSurfaces(id));
     act(() => useDocs.getState().setRaw(id, FILE.replace("## Hook", "## Opening").replace("Teaser", "Trailer")));
     expect(field(1, "name").value).toBe("Opening");
     expect(screen.getByLabelText("Title")).toHaveProperty("value", "Trailer");
     act(() => flushSurfaces());
     expect(names(id)[0]).toBe("Opening");
+  });
+
+  it("keeps what is still being typed as a step after a change made elsewhere", () => {
+    const { id } = mount();
+    type(field(1, "name"), "Hoo");
+    act(() => useDocs.getState().setRaw(id, FILE.replace("## Hook", "## Opening").replace("Teaser", "Trailer")));
+    expect(field(1, "name").value).toBe("Hoo");
+    expect(screen.getByLabelText("Title")).toHaveProperty("value", "Trailer");
+    key("z", { ctrlKey: true });
+    expect(field(1, "name").value).toBe("Opening");
+    key("Z", { ctrlKey: true, shiftKey: true });
+    expect(field(1, "name").value).toBe("Hoo");
+  });
+
+  it("does not write what is being typed into another shot when shots come and go elsewhere", () => {
+    const { id } = mount();
+    type(field(1, "name"), "Hoo");
+    const theirs = `${FILE}`.replace("## Hook", "## New\n\n## Hook");
+    act(() => useDocs.getState().setRaw(id, theirs));
+    act(() => flushSurfaces());
+    expect(doc(id).raw).toBe(theirs);
+  });
+
+  it("leaves a name alone that starts like a number", () => {
+    const { id } = mount();
+    for (const text of ["1.", "1.5x", "1.5x zoom"]) {
+      type(field(2, "name"), text);
+      act(() => flushSurfaces(id));
+      expect(field(2, "name").value).toBe(text);
+    }
+    expect(names(id)[1]).toBe("1.5x zoom");
   });
 
   it("sets a length, shows the estimate for a shot without one and ignores nonsense", () => {
@@ -273,6 +305,126 @@ describe("keyboard", () => {
     act(() => screen.getByLabelText("Choose a picture for shot 1", { selector: ".shots__picture" }).focus());
     key("Delete"); key("Backspace");
     expect(doc(id).raw).toBe(FILE);
+  });
+});
+
+/* The browser keeps a history of its own for every field and forgets it when
+   the text is set from outside. Here a key it would answer does nothing. */
+describe("Ctrl+Z in a text field", () => {
+  const undo = () => key("z", { ctrlKey: true });
+  const redo = () => key("Z", { ctrlKey: true, shiftKey: true });
+  const title = () => screen.getByLabelText("Title") as HTMLInputElement;
+  const pause = (id: string) => act(() => flushSurfaces(id));
+  const count = (id: string) => [steps(id), useDocs.getState().history[id].future.length];
+
+  const places: Array<[string, string, () => HTMLInputElement, string]> = [
+    ["title", "board", title, "Teaser"],
+    ["name", "board", () => field(1, "name"), "Hook"],
+    ["action", "board", () => field(1, "action"), "She looks up."],
+    ["voice", "board", () => field(1, "voice"), "You are losing people."],
+    ["name", "list", () => field(1, "name"), "Hook"],
+    ["action", "list", () => field(1, "action"), "She looks up."],
+    ["voice", "list", () => field(1, "voice"), "You are losing people."],
+  ];
+  it.each(places)("goes through typing and a change on disk one at a time: %s in the %s", (_, view, el, base) => {
+    localStorage.setItem("spark.storyboard.view", view);
+    const { id } = mount();
+    type(el(), `${base} One`);
+    pause(id);
+    act(() => useDocs.getState().setRaw(id, doc(id).raw.replace(`${base} One`, `${base} Theirs`)));
+    expect(el().value).toBe(`${base} Theirs`);
+    undo();
+    expect([el().value, ...count(id)]).toEqual([`${base} One`, 1, 1]);
+    type(el(), `${base} One Two`);
+    pause(id);
+    undo();
+    expect([el().value, ...count(id)]).toEqual([`${base} One`, 1, 1]);
+    undo();
+    expect([el().value, ...count(id)]).toEqual([base, 0, 2]);
+    expect(doc(id)).toMatchObject({ raw: FILE, dirty: false });
+    redo();
+    expect([el().value, ...count(id)]).toEqual([`${base} One`, 1, 1]);
+    key("y", { ctrlKey: true });
+    expect([el().value, ...count(id)]).toEqual([`${base} One Two`, 2, 0]);
+  });
+
+  it("takes back two fields newest first, with the caret where the text changed", () => {
+    const { id } = mount();
+    type(title(), "Big Teaser");
+    act(() => title().blur());
+    type(field(1, "action"), "She slowly looks up.");
+    act(() => field(1, "action").blur());
+    type(field(2, "action"), "The product turns. Slowly.");
+    undo();
+    expect(document.activeElement).toBe(field(2, "action"));
+    undo();
+    expect(document.activeElement).toBe(field(1, "action"));
+    expect([field(1, "action").value, field(1, "action").selectionStart, field(1, "action").selectionEnd]).toEqual(["She looks up.", 4, 4]);
+    undo();
+    expect(document.activeElement).toBe(title());
+    expect([title().value, title().selectionStart]).toEqual(["Teaser", 0]);
+    expect(doc(id).raw).toBe(FILE);
+    redo(); redo();
+    expect(document.activeElement).toBe(field(1, "action"));
+    expect(field(1, "action").selectionStart).toBe(11);
+  });
+
+  it.each([
+    ["action", "She looks up. More ", "She looks up."], ["name", "Hook 2", "Hook"], ["size", "wide", "CU"], ["duration", "9", "3s"], ["sound", "hum", ""],
+  ])("takes back a %s typed a moment ago, and brings it back", (name, text, base) => {
+    const { id } = mount();
+    type(field(1, name), text);
+    expect(doc(id).raw).toBe(FILE);
+    undo();
+    expect([field(1, name).value, doc(id).raw, ...count(id)]).toEqual([base, FILE, 0, 1]);
+    redo();
+    expect(field(1, name).value.startsWith(text.trim())).toBe(true);
+    expect(count(id)).toEqual([1, 0]);
+  });
+
+  it("takes back what never reached the file without touching the file", () => {
+    const { id } = mount();
+    type(field(1, "action"), "Written.");
+    pause(id);
+    type(field(1, "action"), "Written.\n\n");
+    undo();
+    expect([field(1, "action").value, ...count(id)]).toEqual(["Written.", 1, 0]);
+    type(field(1, "duration"), "soon");
+    undo();
+    expect([field(1, "duration").value, ...count(id)]).toEqual(["3s", 1, 0]);
+  });
+
+  it("answers Undo from the menu too, with what is being typed", () => {
+    const { id } = mount();
+    type(field(1, "voice"), "Look.");
+    const menu = (way: string, docId = id) => {
+      const e = new CustomEvent(`spark:surface:${way}`, { detail: { docId }, cancelable: true });
+      act(() => { window.dispatchEvent(e); });
+      return e.defaultPrevented;
+    };
+    expect(menu("undo", "another")).toBe(false);
+    expect(menu("undo")).toBe(true);
+    expect([field(1, "voice").value, ...count(id)]).toEqual(["You are losing people.", 0, 1]);
+    expect(menu("redo")).toBe(true);
+    expect(field(1, "voice").value).toBe("Look.");
+  });
+
+  it("lets the keyboard reach the next field when leaving one writes the file", () => {
+    const { id } = mount();
+    type(field(1, "action"), "She waits.");
+    // Between two fields a browser has the focus nowhere, and draws there.
+    const nowhere = vi.spyOn(document, "activeElement", "get").mockReturnValue(document.body);
+    const grab = vi.spyOn(HTMLElement.prototype, "focus");
+    fireEvent.focusOut(field(1, "action"), { relatedTarget: field(2, "action") });
+    expect(parseShots(doc(id).raw).shots[0].action).toBe("She waits.");
+    expect(grab).not.toHaveBeenCalled();
+    nowhere.mockRestore();
+  });
+
+  it("leaves the script box, which is not in the file, to the browser", () => {
+    mount("");
+    act(() => screen.getByLabelText(/Paste a script/).focus());
+    expect(fireEvent.keyDown(document.activeElement!, { key: "z", ctrlKey: true })).toBe(true);
   });
 });
 
