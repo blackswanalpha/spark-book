@@ -1,6 +1,7 @@
 /* sparkBook · bugs.test.tsx
    Things a person using the players ran into. Each test plays the
    situation through the mounted component and a fake media element. */
+import { readFileSync } from "node:fs";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, renderHook, screen, fireEvent, cleanup, act } from "@testing-library/react";
 
@@ -217,4 +218,116 @@ describe("fullscreen without the engine's help", () => {
     act(() => { fireEvent.keyDown(document.body, { key: "Escape" }); });
     expect(root().className).not.toContain("mp--pseudo-fs");
   });
+});
+
+/* How WebKitGTK behaves with a file it streams. */
+describe("a streamed file", () => {
+  const frames = (n: number) => act(async () => { for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(r)); });
+
+  it("shows no spinner while the picture moves, whatever the engine says is ready", async () => {
+    await mount(open("streamed.mp4"));
+    ready(60);
+    act(() => { root().focus(); key(" "); });
+    act(() => { fake(media()).readyState = 2; media().dispatchEvent(new Event("waiting")); });
+    expect(screen.queryByRole("status", { name: "Loading" })).not.toBeNull();
+    for (let t = 1; t < 1.2; t += 0.04) { fake(media()).currentTime = t; await frames(1); }
+    act(() => { media().dispatchEvent(new Event("progress")); });
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+  });
+
+  it("is started again when it says that it plays and stands still after a seek", async () => {
+    vi.useFakeTimers();
+    try {
+      await mount(open("streamed.mp4"));
+      ready(60);
+      act(() => { root().focus(); key(" "); });
+      play.mockClear();
+      act(() => { media().currentTime = 1; media().dispatchEvent(new Event("seeked")); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(play).toHaveBeenCalledTimes(1);
+      expect(fake(media()).paused).toBe(false);
+
+      // Not while it plays, waits for data or is paused.
+      play.mockClear();
+      act(() => { media().dispatchEvent(new Event("seeked")); });
+      for (let i = 0; i < 40; i++) { fake(media()).currentTime += 0.1; await act(async () => { await vi.advanceTimersByTimeAsync(100); }); }
+      fake(media()).readyState = 2;
+      act(() => { media().dispatchEvent(new Event("seeked")); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      fake(media()).readyState = 4;
+      act(() => { key(" "); media().dispatchEvent(new Event("seeked")); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(play).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("goes to its end without being sent to the very end, which the engine takes for the start", async () => {
+    const id = open("streamed.mp4");
+    const { unmount } = await mount(id);
+    ready(60);
+    const sent: number[] = [];
+    media().addEventListener("timeupdate", () => sent.push(media().currentTime));
+    const nearly = () => { const t = sent.pop()!; return t < 60 && t > 59.99; };
+    act(() => { root().focus(); key("End"); });
+    expect(nearly()).toBe(true);
+    // It is the end all the same, for the clock and for Out.
+    expect(document.querySelector(".mp-time")!.textContent).toBe("1:00/1:00");
+    act(() => { key("o"); });
+    expect((screen.getByRole("textbox", { name: "Out, as a timecode" }) as HTMLInputElement).value).toBe("01:00.000");
+    act(() => { key("."); });
+    expect(media().currentTime).toBeLessThan(60);
+    act(() => { key("x"); });
+    act(() => { key("End"); });
+
+    unmount();
+    await mount(id);
+    ready(60);
+    expect(media().currentTime).toBeGreaterThan(59.99);
+    expect(media().currentTime).toBeLessThan(60);
+    // Played from there, it starts over.
+    act(() => { root().focus(); key(" "); });
+    expect(media().currentTime).toBe(0);
+  });
+
+  it("is not read from start to end for a thumbnail", async () => {
+    await mount(open("streamed.mp4"));
+    ready(60);
+    const create = vi.spyOn(document, "createElement");
+    fireEvent.pointerMove(document.querySelector(".mp-seek")!, { clientX: 40 });
+    const made = create.mock.results.map((r) => r.value as HTMLElement).filter((el) => el.tagName === "VIDEO") as HTMLVideoElement[];
+    create.mockRestore();
+    expect(made.map((v) => v.preload)).toEqual(["metadata"]);
+  });
+});
+
+it("draws its focus ring for someone who tabs to it, and not because it opened or a key was pressed", async () => {
+  await mount(open("a.mp4"));
+  ready(60);
+  const ring = () => root().dataset.tabbed !== undefined;
+  expect(document.activeElement).toBe(root());
+  expect(ring()).toBe(false);
+  act(() => { key(" "); });
+  expect(ring()).toBe(false);
+  act(() => { key("Tab"); document.querySelector<HTMLElement>(".mp-seek")!.focus(); });
+  expect(ring()).toBe(false);
+  act(() => { key("Unidentified", { code: "Tab", shiftKey: true }); root().focus(); });
+  expect(ring()).toBe(true);
+  act(() => { root().blur(); });
+  expect(ring()).toBe(false);
+  act(() => { fireEvent.pointerDown(document.body); root().focus(); });
+  expect(ring()).toBe(false);
+});
+
+it("measures every width its stylesheet asks about, on the element it asks", async () => {
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(10_000);
+  const css = readFileSync("src/editor/MediaPlayer/MediaPlayer.css", "utf8");
+  expect(css).not.toMatch(/@container/);
+  for (const [name, mode] of [["a.mp4", "video"], ["a.mp3", "audio"]] as const) {
+    const { unmount } = await mount(open(name, mode));
+    const asked = (what: string) => new Set([...css.matchAll(new RegExp(`${what}[^{]*?data-from~="(\\d+)"`, "g"))].map((m) => m[1]));
+    expect(new Set(root().dataset.from?.split(" "))).toEqual(asked("\\.mp(?:--video|--audio)?:(?:not|where)"));
+    expect(new Set(document.querySelector<HTMLElement>(".mp__screen")!.dataset.from?.split(" "))).toEqual(asked("\\.mp__screen:not"));
+    unmount();
+  }
+  width.mockRestore();
 });

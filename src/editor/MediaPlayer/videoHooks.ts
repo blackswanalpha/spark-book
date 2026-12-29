@@ -14,7 +14,7 @@ import {
 } from "./subtitles";
 import { dirOf, sibling } from "./paths";
 import { useViewState } from "./session";
-import { estimateFps } from "./time";
+import { estimateFps, lastMoment } from "./time";
 
 /* ---------- Subtitles ---------- */
 
@@ -175,7 +175,8 @@ export function useThumbnailer(url: string | null) {
     if (st.video || !url || st.failed) return;
     const v = document.createElement("video");
     v.muted = true;
-    v.preload = "auto";
+    // "auto" makes WebKitGTK copy the whole film into /var/tmp first.
+    v.preload = "metadata";
     v.playsInline = true;
     v.addEventListener("loadedmetadata", next);
     v.addEventListener("seeked", () => {
@@ -306,7 +307,7 @@ export function useFrames(video: HTMLVideoElement | null, stated: number | null)
       for (let tries = 0; tries < 8; tries++) {
         const t = way > 0 ? base + (tries + 1.5) * length : base - (tries + 0.5) * length;
         if (t < 0 || t > video.duration) {
-          if (tries === 0) await land(Math.max(0, Math.min(video.duration, t)));
+          if (tries === 0) await land(Math.max(0, Math.min(lastMoment(video.duration), t)));
           return;
         }
         await land(t);

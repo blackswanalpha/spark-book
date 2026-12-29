@@ -57,6 +57,10 @@ One window with every open project beside the others, and three new surfaces: so
 - **An edited image is written in the type its name says.** A type that cannot hold the edits says so.
 - **An animation keeps what the builder does not know.** One edit removed titles, audio, notes, shadows and unknown layers from the file. A file that cannot be read at all is left alone.
 - **The last key on the animation timeline can be reached.**
+- **Films of any size play on Linux.** One over 256 MB did not play at all, and a smaller one was read into memory first. They are streamed from disk, also in posts.
+- **A film exported again while it is open is loaded again**, at the same place.
+- **A film that loops goes on after its last frame.** On Linux it stopped there.
+- **A film that does not play says why:** still being written, incomplete, too large, or a codec that is missing.
 - **PDF pages respect their own rotation.**
 - **A failed save into a linked or protected file puts the old text back.** The file was emptied before the new text was written.
 - **A save keeps a file's access list and extended attributes** on Linux and macOS.

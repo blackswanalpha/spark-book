@@ -24,13 +24,13 @@
 .mp .icon { flex: none; }
 .mp:focus-visible { box-shadow: none; border-radius: 0; }
 
-/* The keyboard is on the player most of the time, so its ring is a thin
-   line inside the picture and not one around the whole pane. */
-.mp:focus-visible .mp__screen::after {
+/* The keyboard is on the player most of the time, so its ring only shows
+   for someone who tabbed to it. Inside, where the pane does not cut it off. */
+.mp[data-tabbed] .mp__screen::after {
   content: "";
   position: absolute;
   inset: 0;
-  border: 1px solid var(--accent);
+  border: 2px solid var(--accent);
   pointer-events: none;
   z-index: 9;
 }
@@ -44,7 +44,7 @@
   min-width: 0;
   min-height: 0;
   color: var(--mp-fg);
-  container: screen / inline-size;
+  container-type: inline-size;
 }
 .mp--video .mp__screen {
   --mp-fg: #f5f6f8;
@@ -732,7 +732,6 @@
   background: var(--surface-1);
   color: var(--text);
   font-size: var(--size-md);
-  container: desk / inline-size;
 }
 .mp-desk button { cursor: pointer; }
 .mp-desk button:not(.btn) { color: inherit; font: inherit; }
@@ -809,6 +808,7 @@
 .mp-desk .mp-desk__field input:focus-visible { box-shadow: none; }
 .mp-desk__field input[aria-invalid] { color: var(--danger); }
 .mp-desk__length { flex: 1; padding-left: 1px; color: var(--text-muted); font-size: var(--size-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mp-desk__length.is-bad { color: var(--danger); white-space: normal; }
 
 .mp-desk__tabs { display: flex; gap: 2px; flex: none; padding: 0 var(--sp-2); border-bottom: 1px solid var(--border); }
 .mp-desk .mp-desk__tabs button {
@@ -994,24 +994,22 @@
 }
 
 /* ---------- Narrow ---------- */
-@container mp (max-width: 720px) {
-  .mp__body.has-desk { flex-direction: column; }
-  .mp-desk { width: auto; flex: 1; border-left: 0; border-top: 1px solid var(--border); }
-  .mp--video .mp__body.has-desk .mp__screen { flex: none; height: min(56.25cqw + 24px, 55cqh); }
-  .mp--audio .mp__body.has-desk .mp__screen { flex: none; max-height: 60cqh; }
-}
-@container screen (max-width: 620px) { .mp-btn--skip { display: none; } }
-@container screen (max-width: 540px) { .mp__controls .mp-volume__range { display: none; } }
-@container screen (max-width: 460px) { .mp-btn--pip { display: none; } }
-@container screen (max-width: 400px) { .mp-time__total { display: none; } }
-@container screen (max-width: 520px) {
-  .mp-audio { padding: 16px 0; gap: 10px; }
-  .mp-audio__head { gap: 12px; }
-  .mp-audio__art { width: 64px; height: 64px; border-radius: var(--radius-md); }
-  .mp-audio__art .icon { width: 28px; height: 28px; }
-  .mp-audio__title { font-size: var(--size-lg); }
-  .mp-wave { height: 64px; }
-}
+/* `data-from` holds the widths reached, see useWidthSteps. */
+:where(.mp:not([data-from~="721"])) .mp__body.has-desk { flex-direction: column; }
+:where(.mp:not([data-from~="721"])) .mp-desk { width: auto; flex: 1; border-left: 0; border-top: 1px solid var(--border); }
+.mp--video:where(:not([data-from~="721"])) .mp__body.has-desk .mp__screen { flex: none; height: min(56.25cqw + 24px, 55cqh); }
+.mp--audio:where(:not([data-from~="721"])) .mp__body.has-desk .mp__screen { flex: none; max-height: 60cqh; }
+
+:where(.mp__screen:not([data-from~="621"])) .mp-btn--skip { display: none; }
+:where(.mp__screen:not([data-from~="541"])) .mp__controls .mp-volume__range { display: none; }
+:where(.mp__screen:not([data-from~="461"])) .mp-btn--pip { display: none; }
+:where(.mp__screen:not([data-from~="401"])) .mp-time__total { display: none; }
+:where(.mp__screen:not([data-from~="521"])) .mp-audio { padding: 16px 0; gap: 10px; }
+:where(.mp__screen:not([data-from~="521"])) .mp-audio__head { gap: 12px; }
+:where(.mp__screen:not([data-from~="521"])) .mp-audio__art { width: 64px; height: 64px; border-radius: var(--radius-md); }
+:where(.mp__screen:not([data-from~="521"])) .mp-audio__art .icon { width: 28px; height: 28px; }
+:where(.mp__screen:not([data-from~="521"])) .mp-audio__title { font-size: var(--size-lg); }
+:where(.mp__screen:not([data-from~="521"])) .mp-wave { height: 64px; }
 
 @media (prefers-reduced-motion: reduce) {
   .mp *, .mp *::after { transition: none !important; }

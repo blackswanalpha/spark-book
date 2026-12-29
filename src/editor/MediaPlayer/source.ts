@@ -5,10 +5,10 @@
    Order of preference:
    1. Bytes already in the document (browser mock, restored
       checkpoint) → blob URL.
-   2. Tauri → the asset protocol. The host adds this one file to
-      the scope and the engine streams it with range requests, so
-      a 4 GB film opens as fast as a 4 MB one and seeks anywhere.
-   3. Otherwise, or when the engine rejects the asset URL, read the
+   2. Tauri → an address of the host's for this one file. The engine
+      streams it with range requests, so a 4 GB film opens as fast
+      as a 4 MB one and seeks anywhere.
+   3. Otherwise, or when the engine rejects that address, read the
       file through the host and play it from a blob URL, provided
       it is small enough to hold in memory.
 
@@ -17,7 +17,7 @@
    ============================================================ */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { isTauri, mediaAllow, mediaMime, readFileBase64, stat, extname } from "@bridge/commands";
+import { isTauri, mediaMime, mediaUrl, readFileBase64, stat, extname } from "@bridge/commands";
 import { onFileChanged } from "@bridge/events";
 import { base64ToObjectUrl, formatBytes } from "@lib/binary";
 import type { OpenDoc } from "@store/documents";
@@ -26,11 +26,18 @@ import { probeUrl, type MediaInfo } from "./probe";
 /** Largest file played from memory when streaming is unavailable. */
 export const BLOB_LIMIT = 256 * 1024 * 1024;
 
-export type SourceVia = "asset" | "blob";
+export type SourceVia = "stream" | "blob";
 
 export interface MediaSourceState {
+  /** For the media element. */
   url: string | null;
+  /** The same bytes for `fetch`, which may not read a streamed `url`. */
+  bytes: string | null;
   via: SourceVia | null;
+  /** In bytes, or 0 when not known. */
+  size: number;
+  /** From the host's own server, which means that WebKitGTK plays it. */
+  served: boolean;
   error: string | null;
 }
 
@@ -41,9 +48,11 @@ export interface MediaSource extends MediaSourceState {
       is not possible, so the caller shows the error instead. */
   fallback: () => boolean;
   reload: () => void;
+  /** Look whether the file on disk is another one by now, and load it. */
+  recheck: () => void;
 }
 
-const NOTHING: MediaSourceState = { url: null, via: null, error: null };
+const NOTHING: MediaSourceState = { url: null, bytes: null, via: null, size: 0, served: false, error: null };
 const EMPTY_FILE = "The file is empty. It may still be copying, or an export stopped before it wrote anything.";
 
 /** Resolve a playable URL for `doc`. */
@@ -53,10 +62,10 @@ export function useMediaSource(doc: OpenDoc | undefined): MediaSource {
   const name = doc?.name ?? "";
   const [state, setState] = useState<MediaSourceState>(NOTHING);
   const [version, setVersion] = useState(0);
-  // Keyed by path so opening another file starts from the preferred route.
+  // For this version of this file. The next one starts from the preferred route.
+  const loaded = `${version} ${path}`;
   const [memoryFor, setMemoryFor] = useState<string | null>(null);
-  const forceMemory = path != null && memoryFor === path;
-  const size = useRef(0);
+  const forceMemory = memoryFor === loaded;
   /** Leave the old picture up until the new one is there. */
   const keep = useRef(false);
 
@@ -67,35 +76,41 @@ export function useMediaSource(doc: OpenDoc | undefined): MediaSource {
     if (!keep.current) setState(NOTHING);
     keep.current = false;
 
-    const toBlob = (b64: string) => {
+    const fromMemory = (b64: string, size = 0) => {
       if (!b64) throw new Error(EMPTY_FILE);
       objectUrl = base64ToObjectUrl(b64, mime);
-      return objectUrl;
+      setState({ ...NOTHING, url: objectUrl, bytes: objectUrl, via: "blob", size });
     };
 
     (async () => {
       if (raw) {
-        setState({ url: toBlob(raw), via: "blob", error: null });
+        fromMemory(raw);
         return;
       }
       if (!path) throw new Error("This media has no file to play from.");
+      let size = 0;
       if (isTauri) {
-        size.current = (await stat(path)).size;
-        if (size.current === 0) throw new Error(EMPTY_FILE);
+        size = (await stat(path)).size;
+        if (size === 0) throw new Error(EMPTY_FILE);
       }
       if (isTauri && !forceMemory) {
-        await mediaAllow(path);
-        // The query is ignored by the host. It makes the engine drop what
-        // it has cached of the file as it was before.
-        const url = convertFileSrc(path) + (version ? `?v=${version}` : "");
-        if (!cancelled) setState({ url, via: "asset", error: null });
-        return;
+        const url = await mediaUrl(path).catch((e: unknown) => {
+          if (size > BLOB_LIMIT) throw new Error(`The file could not be streamed from disk (${hostMessage(e)}). ${tooLarge(size)}`);
+          return null;
+        });
+        if (url) {
+          // The query is ignored by the host. It makes the engine drop what
+          // it has cached of the file as it was before.
+          const again = version ? `?v=${version}` : "";
+          const bytes = convertFileSrc(path);
+          if (!cancelled) setState({ url: url + again, bytes: bytes + again, via: "stream", size, served: url !== bytes, error: null });
+          return;
+        }
       }
       const b64 = await readFileBase64(path);
-      if (cancelled) return;
-      setState({ url: toBlob(b64), via: "blob", error: null });
+      if (!cancelled) fromMemory(b64, size);
     })().catch((e: unknown) => {
-      if (!cancelled) setState({ url: null, via: null, error: hostMessage(e) });
+      if (!cancelled) setState({ ...NOTHING, error: hostMessage(e) });
     });
 
     return () => {
@@ -105,27 +120,33 @@ export function useMediaSource(doc: OpenDoc | undefined): MediaSource {
   }, [path, raw, name, forceMemory, version]);
 
   const fallback = useCallback(() => {
-    if (state.via !== "asset" || !path || size.current > BLOB_LIMIT) return false;
-    setMemoryFor(path);
+    if (state.via !== "stream" || !path || state.size > BLOB_LIMIT) return false;
+    // The same element goes on, so that it still knows whether it played.
+    keep.current = true;
+    setMemoryFor(loaded);
     return true;
-  }, [state.via, path]);
+  }, [state.via, state.size, path, loaded]);
 
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   const streamed = raw ? null : path;
+  const watch = useRef<ReturnType<typeof watchFile> | null>(null);
   useEffect(() => {
     if (!streamed) return;
-    return watchFile(streamed, () => {
+    const watching = watch.current = watchFile(streamed, () => {
       keep.current = true;
       reload();
     });
+    return () => { watching.stop(); watch.current = null; };
   }, [streamed, reload]);
+  const recheck = useCallback(() => watch.current?.look(), []);
 
-  return { ...state, version, fallback, reload };
+  return { ...state, version, fallback, reload, recheck };
 }
 
-/** Between two looks at a file that may still be written to. */
-const SETTLE_MS = 400;
+/** Between two looks at a file that may still be written to. An encoder
+    can take most of this to fill the next block. */
+const SETTLE_MS = 1000;
 
 /**
  * Calls `onNew` when the file at `path` was replaced or written again, or
@@ -134,8 +155,8 @@ const SETTLE_MS = 400;
  * Looks when the project's watcher reports the file, and when the window
  * comes to the front, because files outside the project are not watched.
  */
-export function watchFile(path: string, onNew: () => void): () => void {
-  if (!isTauri) return () => {};
+export function watchFile(path: string, onNew: () => void): { stop: () => void; look: () => void } {
+  if (!isTauri) return { stop: () => {}, look: () => {} };
   let stopped = false;
   let looking = false;
   let again = false;
@@ -163,14 +184,17 @@ export function watchFile(path: string, onNew: () => void): () => void {
     if (!first && last !== null) onNew();
   };
 
-  void look();
   const onFocus = () => void look();
+  onFocus();
   window.addEventListener("focus", onFocus);
   const unlisten = onFileChanged((e) => { if (e.path === path || e.kind === "bulk") void look(); });
-  return () => {
-    stopped = true;
-    window.removeEventListener("focus", onFocus);
-    void unlisten.then((stop) => stop());
+  return {
+    look: onFocus,
+    stop: () => {
+      stopped = true;
+      window.removeEventListener("focus", onFocus);
+      void unlisten.then((stop) => stop());
+    },
   };
 }
 
@@ -189,27 +213,32 @@ export function useMediaInfo(url: string | null): MediaInfo | null {
 /** Why the element gave up, in words, and what is in the file it gave up on. */
 export function useMediaFailure(el: HTMLMediaElement | null, src: MediaSource, doc: Pick<OpenDoc, "path" | "name">) {
   const path = doc.path ?? doc.name;
-  const [failed, setFailed] = useState<{ url: string | null; code?: number; missing?: string } | null>(null);
+  const [failed, setFailed] = useState<{ url: string | null; code?: number; missing?: string; writing?: boolean } | null>(null);
   const failure = failed && failed.url === src.url ? failed : null;
-  const info = useMediaInfo(failure ? src.url : null);
+  const info = useMediaInfo(failure ? src.bytes : null);
 
   const onError = useCallback(() => {
     const code = el?.error?.code;
-    // Streaming refused (network) or rejected (format): the in-memory
-    // route is worth one try. On Linux the engine can read the header of a
-    // streamed file and still be unable to play from the same address.
-    if ((code === 2 || code === 4) && src.fallback()) return;
-    const { url } = src;
-    setFailed({ url, code });
-    if (!doc.path || !isTauri) return;
-    stat(doc.path).catch((e: unknown) => {
-      setFailed((f) => (f?.url === url ? { ...f, missing: hostMessage(e) } : f));
-    });
+    const { url, size } = src;
+    const giveUp = () => {
+      // Streaming refused (network) or rejected (format): the in-memory
+      // route is worth one try.
+      if ((code !== 2 && code !== 4) || !src.fallback()) setFailed({ url, code });
+    };
+    if (!doc.path || !isTauri) { giveUp(); return; }
+    stat(doc.path).then((now) => {
+      // Something is writing over the file under the player.
+      if (size && now.size !== size) {
+        setFailed({ url, code, writing: true });
+        src.recheck();
+      } else giveUp();
+    }, (e: unknown) => setFailed({ url, code, missing: hostMessage(e) }));
   }, [el, src, doc.path]);
 
   const described: MediaErrorInfo | null = !failure ? null
+    : failure.writing ? { title: "The file is being written.", detail: "It plays again as soon as that is done.", passing: true }
     : failure.missing ? { title: "The file could not be read.", detail: failure.missing }
-    : describeMediaError(failure.code, path, info);
+    : describeMediaError(failure.code, path, info, { decodes: !!el && decodes(el, info), streamed: src.via === "stream", size: src.size });
   return { failure: described, info, onError };
 }
 
@@ -244,11 +273,35 @@ const CODEC_HELP: Record<Platform, string> = {
   other: "The system media engine does not support this format or codec.",
 };
 
-export interface MediaErrorInfo { title: string; detail: string }
+/** How to ask the engine whether it has the decoder. */
+const TYPES: Record<string, string> = {
+  h264: 'video/mp4; codecs="avc1.640028"', hevc: 'video/mp4; codecs="hvc1.1.6.L93.B0"', av1: 'video/mp4; codecs="av01.0.08M.08"',
+  vp8: 'video/webm; codecs="vp8"', vp9: 'video/webm; codecs="vp9"', aac: 'audio/mp4; codecs="mp4a.40.2"', mp3: "audio/mpeg",
+  opus: 'audio/webm; codecs="opus"', vorbis: 'audio/webm; codecs="vorbis"', flac: "audio/flac", pcm: "audio/wav",
+};
+
+/** Whether the engine has a decoder for all that is in the file. */
+function decodes(el: HTMLMediaElement, info: MediaInfo | null): boolean {
+  const inside = [info?.video, info?.audio].filter((c) => c != null);
+  return inside.length > 0 && inside.every((c) => !!TYPES[c.codec] && el.canPlayType(TYPES[c.codec]) !== "");
+}
+
+const tooLarge = (size: number) => `At ${formatBytes(size)} it is too large to play from memory instead, where the limit is ${formatBytes(BLOB_LIMIT)}.`;
+
+export interface MediaErrorInfo {
+  title: string;
+  detail: string;
+  /** It ends by itself, so there is nothing to do about it. */
+  passing?: boolean;
+}
 
 /** Turn a MediaError code into something a person can act on. `info` is
-    what the file's header says, when it could be read. */
-export function describeMediaError(code: number | undefined, path: string, info?: MediaInfo | null): MediaErrorInfo {
+    what the file's header says, when it could be read. `found` is what is
+    known besides: that the decoders are there, and how the file was played. */
+export function describeMediaError(
+  code: number | undefined, path: string, info?: MediaInfo | null,
+  found: { decodes?: boolean; streamed?: boolean; size?: number } = {},
+): MediaErrorInfo {
   const inside = [info?.video && `the picture is ${info.video.name}`, info?.audio && `the sound is ${info.audio.name}`]
     .filter(Boolean).join(" and ").replace(/^t/, "T");
   const ext = (extname(path) || "media").toUpperCase();
@@ -266,6 +319,20 @@ export function describeMediaError(code: number | undefined, path: string, info?
         detail: `It may be damaged or incomplete, or it uses an encoding feature the decoder does not handle.${inside && ` ${inside}.`}`,
       };
     case 4:
+      if (info?.unfinished) {
+        return {
+          title: `This ${ext} file is incomplete.`,
+          detail: "The index that belongs at its end is missing. It may still be copying, or an export has not finished or stopped early.",
+        };
+      }
+      if (found.decodes) {
+        return {
+          title: `This ${ext} file cannot be played here.`,
+          detail: found.streamed && (found.size ?? 0) > BLOB_LIMIT
+            ? `${inside}, which can be played here, but the file could not be streamed from disk. ${tooLarge(found.size!)}`
+            : `${inside}, which can be played here, so the file itself is probably damaged or incomplete.`,
+        };
+      }
       return { title: `This ${ext} file cannot be played here.`, detail: `${inside && `${inside}. `}${CODEC_HELP[platform()]}` };
     default:
       return { title: "Playback failed.", detail: "The media engine reported an error without a reason." };

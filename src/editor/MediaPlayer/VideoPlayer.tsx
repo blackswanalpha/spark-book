@@ -12,11 +12,12 @@ import { Icon } from "@ui/Icon";
 import { Button } from "@ui/Button";
 import { isTauri, openWithOS, extname, mediaMime } from "@bridge/commands";
 import { fromFolderOf } from "./paths";
-import { useMediaSource, useMediaInfo, useMediaFailure } from "./source";
+import { BLOB_LIMIT, useMediaSource, useMediaInfo, useMediaFailure, type MediaErrorInfo } from "./source";
+import type { MediaAction } from "./keymap";
 import type { MediaInfo } from "./probe";
 import { useMediaElement } from "./useMediaElement";
 import { useTransport } from "./useTransport";
-import { formatRate, formatRemaining, formatTime } from "./time";
+import { formatRate, formatRemaining, formatTime, lastMoment } from "./time";
 import { cuesAt } from "./subtitles";
 import { loadPrefs, savePrefs, type SubtitleSize } from "./prefs";
 import { useViewState } from "./session";
@@ -29,7 +30,7 @@ import { Desk, type CropSettings } from "./Desk";
 import { CropGuide } from "./CropGuide";
 import {
   Seekbar, VolumeControl, MenuPanel, MenuItem, SpeedList, BezelView, ErrorPanel,
-  ShortcutSheet, actionFor, keepFocusOnPlayer, useKeepFocus,
+  ShortcutSheet, actionFor, keepFocusOnPlayer, useKeepFocus, usePlayerWidths, useTabbedRing,
 } from "./parts";
 
 type Menu = "speed" | "subs" | "settings";
@@ -45,15 +46,15 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
   const snap = useMediaElement(video);
   const { failure, info: unplayable, onError } = useMediaFailure(video, src, doc);
   // ffmpeg reads much that the engine cannot play, so exports work for both.
-  const playable = useMediaInfo(snap.ready ? src.url : null);
+  const playable = useMediaInfo(snap.ready ? src.bytes : null);
   const info = playable ?? unplayable;
   const frames = useFrames(video, info?.video?.fps ?? null);
   const meta = useMemo(() => ({ title: doc.name }), [doc.name]);
   // At the very end the last frame is still up. Out goes after it.
   const markTime = useCallback((edge: "in" | "out") => (
-    edge === "out" && video && video.currentTime >= video.duration - 0.001 ? video.duration : Math.floor(frames.now() * 1000 + 1e-3) / 1000
+    edge === "out" && video && video.currentTime >= lastMoment(video.duration) ? video.duration : Math.floor(frames.now() * 1000 + 1e-3) / 1000
   ), [video, frames]);
-  const t = useTransport(video, snap, doc, meta, markTime);
+  const t = useTransport(video, snap, doc, meta, { onceOnly: src.served && src.size > BLOB_LIMIT, noLoop: src.served }, markTime);
   const subs = useSubtitles(doc.id, doc.path);
   const thumbs = useThumbnailer(src.url);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -71,6 +72,8 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
 
   // The player has the keyboard from the start, so Space works straight away.
   useKeepFocus(rootRef);
+  useTabbedRing(rootRef);
+  const screenRef = usePlayerWidths(rootRef);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -116,7 +119,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
   }, []);
   useEffect(() => () => window.clearTimeout(idleTimer.current), []);
 
-  const error = failure ?? (src.error ? { title: "This video could not be opened.", detail: src.error } : null);
+  const error: MediaErrorInfo | null = failure ?? (src.error ? { title: "This video could not be opened.", detail: src.error } : null);
   const loading = !error && (snap.waiting || !snap.ready);
   const pictureless = snap.ready && !snap.width && !error;
   const controlsShown = !idle || snap.paused || !!menu || help || overControls || !!error;
@@ -141,10 +144,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
     savePrefs({ subtitleSize: s });
   }, []);
 
-  const onKeyDown = useCallback((e: React.KeyboardEvent) => {
-    poke();
-    const a = actionFor(e, "video");
-    if (!a) return;
+  const act = useCallback((a: MediaAction): boolean => {
     let handled = true;
     switch (a.type) {
       case "frame": frames.step(a.dir); break;
@@ -162,8 +162,14 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
       case "help": setHelp((v) => !v); break;
       default: handled = desk.run(a) || t.run(a);
     }
-    if (handled) e.preventDefault();
-  }, [poke, frames, fs, help, menu, pip, toggleCaptions, nudgeDelay, desk, t]);
+    return handled;
+  }, [frames, fs, help, menu, pip, toggleCaptions, nudgeDelay, desk, t]);
+
+  const onKeyDown = useCallback((e: React.KeyboardEvent) => {
+    poke();
+    const a = actionFor(e, "video");
+    if (a && (t.hold(() => act(a)) || act(a))) e.preventDefault();
+  }, [poke, act, t]);
 
   const onVideoClick = useCallback(() => {
     if (menu) { setMenu(null); return; }
@@ -205,7 +211,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
       onPointerDown={poke}
     >
       <div className={`mp__body ${desk.open ? "has-desk" : ""}`}>
-      <div className="mp__screen">
+      <div ref={screenRef} className="mp__screen">
       <div ref={stageRef} className="mp__stage">
         {src.url && (
           <video
@@ -282,7 +288,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
         )}
 
         {error && (
-          <ErrorPanel title={error.title} detail={error.detail} onRetry={src.reload} onOpenExternal={openExternal} />
+          <ErrorPanel {...error} onRetry={src.reload} onOpenExternal={openExternal} />
         )}
       </div>
 
@@ -446,7 +452,7 @@ function Stats({ video, name, via, mime, info, fps, snap, onClose }: {
   const ahead = snap.buffered.find(([s, e]) => snap.time >= s && snap.time <= e);
   const rows: Array<[string, string]> = [
     ["File", `${name} (${(extname(name) || "?").toUpperCase()}, ${mime})`],
-    ["Source", via === "asset" ? "Streamed from disk" : via === "blob" ? "Loaded into memory" : "—"],
+    ["Source", via === "stream" ? "Streamed from disk" : via === "blob" ? "Loaded into memory" : "—"],
     ["Resolution", snap.width ? `${snap.width} × ${snap.height}` : "—"],
     ["Viewport", video ? `${video.clientWidth} × ${video.clientHeight}` : "—"],
     ["Codecs", info ? [info.video?.name, info.audio?.name ?? "no sound"].filter(Boolean).join(", ") : "—"],

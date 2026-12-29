@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import {
-  extname, imageMime, isTauri, mediaAllow, mediaMime, readFileBase64, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS,
+  extname, imageMime, isTauri, mediaAllow, mediaMime, mediaUrl, readFileBase64, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS,
 } from "@bridge/commands";
 import { base64ToObjectUrl } from "@lib/binary";
 import { resolveFrom } from "@editor/shared/text/links";
@@ -49,6 +49,10 @@ export interface MediaSource {
 
 const LOADING: MediaSource = { url: null, failed: false };
 
+const streamed = (path: string) => (
+  mediaKind(path) === "video" ? mediaUrl(path) : mediaAllow(path).then(() => convertFileSrc(path))
+);
+
 /**
  * Something to point an <img> or a <video> at, for a file on disk. Streams
  * where the host can and reads the file whole where it cannot. Hand the
@@ -75,7 +79,7 @@ export function useMediaSource(path: string | null): MediaSource & { onError: ()
     setSource(path ? LOADING : { url: null, failed: true });
     if (path) {
       const load = isTauri
-        ? mediaAllow(path).then(() => { if (run.current === id) setSource({ url: convertFileSrc(path), failed: false }); })
+        ? streamed(path).then((url) => { if (run.current === id) setSource({ url, failed: false }); })
         : readWhole(path, id);
       load.catch(() => fail(id));
     }

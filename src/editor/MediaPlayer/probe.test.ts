@@ -79,3 +79,31 @@ it("an error about a file names what is inside it", () => {
     .toMatch(/^The picture is ProRes 422 HQ and the sound is PCM\. /);
   expect(describeMediaError(4, "/x/a.mov", { video: null, audio: { codec: "ac3", name: "Dolby Digital" } }).detail).toMatch(/^The sound is Dolby Digital\. /);
 });
+
+it("a file that can be decoded and still fails is not blamed on its codec", () => {
+  const video = { codec: "h264", name: "H.264", width: 1920, height: 1080, fps: 25, reorders: false };
+  const { detail } = describeMediaError(4, "/x/a.mp4", { video, audio: null }, { decodes: true, streamed: false, size: 10 });
+  expect(detail).toBe("The picture is H.264, which can be played here, so the file itself is probably damaged or incomplete.");
+});
+
+describe("a file that is not all there", () => {
+  const start = box("ftyp", text("isom"), zeros(8));
+
+  it("is told from one that was not understood or not read", async () => {
+    // What ffmpeg has on disk until it writes the index at the very end.
+    const written = [...start, ...u32(0), ...text("mdat"), ...zeros(900)];
+    expect((await probe(written)).info).toEqual({ video: null, audio: null, unfinished: true });
+    expect((await probe([...start, ...box("mdat", zeros(900))])).info?.unfinished).toBe(true);
+    expect((await probe([...start, ...box("moov", track("vide", "zzzz"))])).info?.unfinished).toBeUndefined();
+    expect((await probe(zeros(200))).info).toBeNull();
+    expect(await probeMedia(async () => { throw new Error("refused"); }, 900)).toBeNull();
+    // An answer that stops short is a reading problem and not the file's.
+    const file = new Uint8Array(written);
+    expect(await probeMedia(async (a, b) => (a < 16 ? file.slice(a, b) : new Uint8Array(0)), file.length)).toBeNull();
+  });
+
+  it("is the only one called incomplete", () => {
+    expect(describeMediaError(4, "/x/a.mp4", { video: null, audio: null, unfinished: true }).title).toBe("This MP4 file is incomplete.");
+    expect(describeMediaError(4, "/x/a.mp4", null).title).toBe("This MP4 file cannot be played here.");
+  });
+});

@@ -215,14 +215,23 @@ const SOUND_ELSE = { ext: "m4a", args: ["-c:a", "aac", "-b:a", "256k"], name: "A
 
 const even = (n: number) => Math.max(2, Math.floor(n / 2) * 2);
 
+/** Why nothing lies between In and Out, or null when something does. */
+export function rangeProblem(range: ExportInput["range"], duration: number | null): string | null {
+  if (range.in == null && range.out == null) return null;
+  const end = range.out ?? duration;
+  if (end == null || end - (range.in ?? 0) >= 0.001) return null;
+  return range.out == null ? "In is at the end of the file. Set it earlier." : "Out has to come after In.";
+}
+
 export function planExport(kind: ExportKind, input: ExportInput): Planned {
   const { name, duration, range, codecs, media } = input;
   if (UNTYPEABLE.test(name)) return { unavailable: "The file name contains a control character. Rename the file first." };
 
   const start = range.in ?? 0;
-  const end = range.out ?? duration;
   const ranged = range.in != null || range.out != null;
-  if (ranged && end != null && end - start < 0.001) return { unavailable: "Out has to come after In." };
+  // The frame on screen is no part of the range.
+  const problem = kind === "frame" ? null : rangeProblem(range, duration);
+  if (problem) return { unavailable: problem };
   const length = ranged ? (range.out == null ? null : range.out - start) : null;
   const seek = start > 0 ? ["-ss", seconds(start)] : [];
   const source = [...seek, "-i", `./${name}`, ...(length == null ? [] : ["-t", seconds(length)])];

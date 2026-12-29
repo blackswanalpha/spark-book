@@ -13,7 +13,8 @@ import { Icon } from "@ui/Icon";
 import { extname, isTauri, openWithOS, readFileBase64, stat } from "@bridge/commands";
 import { base64ToBytes, base64ByteLength, formatBytes } from "@lib/binary";
 import { stemOf } from "@/content/clips";
-import { useMediaSource, useMediaFailure } from "./source";
+import { BLOB_LIMIT, useMediaSource, useMediaFailure, type MediaErrorInfo } from "./source";
+import type { MediaAction } from "./keymap";
 import { useMediaElement } from "./useMediaElement";
 import { useTransport } from "./useTransport";
 import { useViewState } from "./session";
@@ -26,7 +27,7 @@ import { decodePeaks } from "./peaks";
 import { Waveform } from "./Waveform";
 import {
   Seekbar, VolumeControl, MenuPanel, SpeedList, BezelView, ErrorPanel, ShortcutSheet,
-  actionFor, keepFocusOnPlayer, useKeepFocus,
+  actionFor, keepFocusOnPlayer, useKeepFocus, usePlayerWidths, useTabbedRing,
 } from "./parts";
 
 /** Largest file read for waveform and tags. */
@@ -108,7 +109,7 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
     () => ({ title, artist: tags?.artist, album: tags?.album, artwork: cover ?? undefined }),
     [title, tags?.artist, tags?.album, cover],
   );
-  const t = useTransport(audio, snap, doc, meta);
+  const t = useTransport(audio, snap, doc, meta, { onceOnly: src.served && src.size > BLOB_LIMIT });
 
   /* ---------- UI state ---------- */
   const rootRef = useRef<HTMLDivElement>(null);
@@ -117,6 +118,8 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
   const [remaining, setRemaining] = useViewState(doc.id, "remaining", false);
   const { failure, onError } = useMediaFailure(audio, src, doc);
   useKeepFocus(rootRef);
+  useTabbedRing(rootRef);
+  const screenRef = usePlayerWidths(rootRef);
 
   const duration = durationKnown ? snap.duration : null;
   const request = useMemo<ExportRequest>(() => ({
@@ -129,9 +132,7 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
 
   const openExternal = doc.path && isTauri ? () => { void openWithOS(doc.path!); } : undefined;
 
-  const onKeyDown = useCallback((e: React.KeyboardEvent) => {
-    const a = actionFor(e, "audio");
-    if (!a) return;
+  const act = useCallback((a: MediaAction): boolean => {
     let handled = true;
     if (a.type === "help") setHelp((v) => !v);
     else if (a.type === "escape") {
@@ -139,10 +140,15 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
       else if (speedOpen) setSpeedOpen(false);
       else handled = false;
     } else handled = desk.run(a) || t.run(a);
-    if (handled) e.preventDefault();
+    return handled;
   }, [help, speedOpen, desk, t]);
 
-  const error = failure ?? (src.error ? { title: "This audio could not be opened.", detail: src.error } : null);
+  const onKeyDown = useCallback((e: React.KeyboardEvent) => {
+    const a = actionFor(e, "audio");
+    if (a && (t.hold(() => act(a)) || act(a))) e.preventDefault();
+  }, [act, t]);
+
+  const error: MediaErrorInfo | null = failure ?? (src.error ? { title: "This audio could not be opened.", detail: src.error } : null);
   const subtitle = [tags?.artist, tags?.album, tags?.year].filter(Boolean).join(" · ");
   const facts = [
     (extname(doc.name) || "audio").toUpperCase(),
@@ -166,7 +172,7 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
       )}
 
       <div className={`mp__body ${desk.open ? "has-desk" : ""}`}>
-      <div className="mp__screen">
+      <div ref={screenRef} className="mp__screen">
       <div className="mp-audio">
         <div className="mp-audio__head">
           <div className="mp-audio__art">
@@ -246,7 +252,7 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
       {snap.waiting && !error && <div className="mp-spinner mp-spinner--corner" role="status" aria-label="Loading" />}
       <BezelView bezel={t.bezel} />
       {error && (
-        <ErrorPanel title={error.title} detail={error.detail} onRetry={src.reload} onOpenExternal={openExternal} />
+        <ErrorPanel {...error} onRetry={src.reload} onOpenExternal={openExternal} />
       )}
       </div>
       {desk.open && (

@@ -1,4 +1,6 @@
 mod checkpoint;
+#[cfg(target_os = "linux")]
+mod media;
 mod drafts;
 mod project;
 mod project_new;
@@ -575,6 +577,28 @@ fn media_allow(app: tauri::AppHandle, path: String) -> Result<(), HostError> {
         })
 }
 
+/// Where the webview plays the film or sound at `path` from, or nothing where
+/// it can play the asset protocol. That one is opened up either way, because
+/// the page reads the file's header through it.
+#[tauri::command]
+async fn media_url(app: tauri::AppHandle, path: String) -> Result<Option<String>, HostError> {
+    blocking(move || {
+        media_allow(app.clone(), path.clone())?;
+        #[cfg(target_os = "linux")]
+        let url = app
+            .state::<media::MediaServer>()
+            .address(std::path::Path::new(&path))
+            .map(Some)
+            .map_err(|e| HostError::Internal {
+                message: e.to_string(),
+            });
+        #[cfg(not(target_os = "linux"))]
+        let url = Ok(None);
+        url
+    })
+    .await
+}
+
 #[tauri::command]
 async fn read_file_base64(path: String) -> Result<String, HostError> {
     blocking(move || {
@@ -732,6 +756,7 @@ pub fn run() {
         read_file,
         read_file_base64,
         media_allow,
+        media_url,
         read_dir,
         stat,
         create_file,
@@ -779,6 +804,10 @@ pub fn run() {
         watch::unwatch_path,
     ];
 
+    #[cfg(target_os = "linux")]
+    {
+        builder = builder.manage(media::MediaServer::default());
+    }
     builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())

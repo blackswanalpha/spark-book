@@ -10,7 +10,7 @@ import type { OpenDoc } from "@store/documents";
 import { formatTimecode } from "@/content/clips";
 import type { MediaSnapshot } from "./useMediaElement";
 import type { MediaAction } from "./keymap";
-import { formatRate, formatTime, stepRate } from "./time";
+import { formatRate, formatTime, lastMoment, stepRate } from "./time";
 import { loadPrefs, loadResume, savePrefs, saveResume } from "./prefs";
 import { NO_RANGE, recall, remember, useViewState, type MediaRange } from "./session";
 
@@ -42,8 +42,20 @@ export interface Transport {
   clearRange: () => void;
   bezel: Bezel | null;
   flash: (text: string, icon?: string) => void;
+  /** Keeps `go` for later and says so while a film is being loaded anew.
+      False at any other time, when it can be done at once. */
+  hold: (go: () => void) => boolean;
   /** Run a key action shared by both players. False when not handled here. */
   run: (a: MediaAction) => boolean;
+}
+
+/** What WebKitGTK gets wrong with what it streams. */
+export interface EngineLimits {
+  /** Wanted again after its end, a film is copied to disk as a whole.
+      Loaded anew, it streams. */
+  onceOnly?: boolean;
+  /** The engine's own loop stops a film at its end for good. */
+  noLoop?: boolean;
 }
 
 /** How often the resume position is written while playing, in seconds. */
@@ -64,6 +76,7 @@ export function useTransport(
   snap: MediaSnapshot,
   doc: Pick<OpenDoc, "id" | "path">,
   meta: SessionMeta,
+  { onceOnly = false, noLoop = false }: EngineLimits,
   /** Time a mark set now belongs at. */
   markTime?: (edge: "in" | "out") => number,
 ): Transport {
@@ -104,6 +117,12 @@ export function useTransport(
     return () => el.removeEventListener("volumechange", onVolume);
   }, [el, id]);
 
+  /** What was asked of a film while it is loaded anew. Null at other times. */
+  const held = useRef<Array<() => void> | null>(null);
+  const hold = useCallback((go: () => void) => !!held.current?.push(go), []);
+  const anew = useRef(onceOnly);
+  anew.current = onceOnly;
+
   /* ---------- Where the file was left ---------- */
   useEffect(() => {
     if (!el) return;
@@ -117,13 +136,19 @@ export function useTransport(
       const known = recall(id).time;
       const target = known ?? (path ? loadResume(path, el.duration) : null);
       if (!target) return;
-      el.currentTime = Math.min(target, el.duration);
+      el.currentTime = Math.min(target, lastMoment(el.duration));
       if (known == null) flash(`Resumed at ${formatTime(target, el.duration)}`, "clock-counter-clockwise");
+    };
+    const back = () => {
+      restore();
+      const asked = held.current;
+      held.current = null;
+      asked?.forEach((go) => go());
     };
     // A recording that was streamed to disk states no length. The engine
     // works it out once it has been asked for something past the end.
     const onMeta = () => {
-      if (el.duration !== Infinity) { restore(); return; }
+      if (el.duration !== Infinity) { back(); return; }
       measuring = true;
       el.currentTime = Number.MAX_SAFE_INTEGER;
     };
@@ -131,7 +156,7 @@ export function useTransport(
       if (!measuring || !Number.isFinite(el.duration)) return;
       measuring = false;
       el.currentTime = 0;
-      restore();
+      back();
     };
     const note = () => {
       if (el.readyState < 1 || measuring) return false;
@@ -146,7 +171,23 @@ export function useTransport(
     };
     const keep = () => { if (note() && path) saveResume(path, el.currentTime, el.duration); };
     const onPlay = () => { playing = true; };
-    const onStop = () => { playing = false; keep(); };
+    const letGo = () => { held.current = null; };
+    // A failure stops it too, and a file that is whole again plays on.
+    const onStop = () => { playing = playing && !!el.error; keep(); };
+
+    // Setting the source again loads it anew, and `back` puts it where it
+    // was sent.
+    let over = false;
+    const onEnded = () => { over = anew.current; onStop(); };
+    const onAgain = () => {
+      if (!over) return;
+      over = false;
+      playing = playing || !el.paused;
+      remember(id, { time: el.currentTime });
+      held.current = [];
+      const { src } = el;
+      el.src = src;
+    };
 
     if (el.readyState >= 1) onMeta();
     el.addEventListener("loadedmetadata", onMeta);
@@ -154,21 +195,30 @@ export function useTransport(
     el.addEventListener("timeupdate", onTime);
     el.addEventListener("play", onPlay);
     el.addEventListener("pause", onStop);
-    el.addEventListener("ended", onStop);
+    el.addEventListener("ended", onEnded);
+    el.addEventListener("seeking", onAgain);
+    el.addEventListener("play", onAgain);
+    el.addEventListener("error", letGo);
     return () => {
       keep();
+      letGo();
       el.removeEventListener("loadedmetadata", onMeta);
       el.removeEventListener("durationchange", onLength);
       el.removeEventListener("timeupdate", onTime);
       el.removeEventListener("play", onPlay);
       el.removeEventListener("pause", onStop);
-      el.removeEventListener("ended", onStop);
+      el.removeEventListener("ended", onEnded);
+      el.removeEventListener("seeking", onAgain);
+      el.removeEventListener("play", onAgain);
+      el.removeEventListener("error", letGo);
     };
   }, [el, id, path, flash]);
 
   /* ---------- Loop ---------- */
   const ranged = range.in != null || range.out != null;
-  useEffect(() => { if (el) el.loop = loop && !ranged; }, [el, loop, ranged]);
+  /** Whether the engine starts it over, which leaves no gap. */
+  const native = !ranged && !noLoop;
+  useEffect(() => { if (el) el.loop = loop && native; }, [el, loop, native]);
 
   /** Time at the last look, so that playing across Out can be told from
       being put down after it. */
@@ -176,13 +226,13 @@ export function useTransport(
   useEffect(() => {
     const before = seen.current;
     seen.current = snap.time;
-    if (!el || !loop || !ranged) return;
+    if (!el || !loop || native) return;
     const out = range.out ?? Infinity;
     const crossed = !snap.paused && before < out && snap.time >= out;
     if (!crossed && !snap.ended) return;
     seen.current = el.currentTime = range.in ?? 0;
     if (el.paused) void el.play().catch(() => {});
-  }, [el, loop, ranged, range, snap.time, snap.ended, snap.paused]);
+  }, [el, loop, native, range, snap.time, snap.ended, snap.paused]);
 
   /* ---------- Shuttle ---------- */
   const shuttling = useRef(0);
@@ -223,7 +273,7 @@ export function useTransport(
   /* ---------- Actions ---------- */
   const play = useCallback(() => {
     if (!el) return;
-    if (el.ended) el.currentTime = 0;
+    if (el.ended || el.currentTime >= lastMoment(el.duration)) el.currentTime = 0;
     else if (loop && range.out != null && el.currentTime >= range.out) el.currentTime = range.in ?? 0;
     // AbortError (a newer load or pause won) and NotAllowedError are both
     // outcomes the UI already reflects through the element's state.
@@ -260,7 +310,7 @@ export function useTransport(
     if (!el || !Number.isFinite(t)) return;
     if (shuttling.current < 0) endShuttle();
     const d = el.duration;
-    const clamped = Math.max(0, Number.isFinite(d) ? Math.min(d, t) : t);
+    const clamped = Math.max(0, Number.isFinite(d) ? Math.min(lastMoment(d), t) : t);
     seen.current = clamped;
     el.currentTime = clamped;
   }, [el, endShuttle]);
@@ -356,13 +406,19 @@ export function useTransport(
     }
   }, [el, ranged, toggle, shuttleBy, seekBy, seek, flash, setVolume, toggleMute, setRate, toggleLoop, setMark, clearRange, markTime]);
 
+  /** The same for what is clicked. */
+  const clicks = useMemo(() => {
+    const patient = <A extends unknown[]>(go: (...a: A) => void) => (...a: A) => { if (!hold(() => go(...a))) go(...a); };
+    return { toggle: patient(toggle), pause: patient(pause), play: patient(play), seek: patient(seek), seekBy: patient(seekBy) };
+  }, [hold, toggle, pause, play, seek, seekBy]);
+
   /* ---------- OS media session ---------- */
-  useMediaSession(el, meta, { toggle, seekBy, seek });
+  useMediaSession(el, meta, clicks);
 
   return useMemo(() => ({
-    toggle, pause, play, seek, seekBy, setVolume, toggleMute, setRate, shuttle, loop, toggleLoop,
+    ...clicks, hold, setVolume, toggleMute, setRate, shuttle, loop, toggleLoop,
     range, setMark, clearRange, bezel, flash, run,
-  }), [toggle, pause, play, seek, seekBy, setVolume, toggleMute, setRate, shuttle, loop, toggleLoop, range, setMark, clearRange, bezel, flash, run]);
+  }), [clicks, hold, setVolume, toggleMute, setRate, shuttle, loop, toggleLoop, range, setMark, clearRange, bezel, flash, run]);
 }
 
 function useMediaSession(

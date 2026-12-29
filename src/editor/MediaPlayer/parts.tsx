@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@ui/Icon";
 import { Button } from "@ui/Button";
+import { useWidthSteps } from "@ui/useWidthSteps";
 import { formatRate, formatTime, RATES } from "./time";
 import { keyToAction, repeats, SHORTCUTS, type MediaAction, type MediaKind } from "./keymap";
 import type { MediaRange } from "./session";
@@ -284,18 +285,18 @@ export function BezelView({ bezel }: { bezel: Bezel | null }) {
 
 /* ---------- Error panel ---------- */
 
-export function ErrorPanel({ title, detail, onRetry, onOpenExternal }: {
-  title: string; detail: string; onRetry?: () => void; onOpenExternal?: () => void;
+export function ErrorPanel({ title, detail, passing, onRetry, onOpenExternal }: {
+  title: string; detail: string; passing?: boolean; onRetry?: () => void; onOpenExternal?: () => void;
 }) {
   return (
     <div className="mp-error" role="alert">
       <Icon name="warning" size={26} />
       <p className="mp-error__title">{title}</p>
       <p className="mp-error__detail">{detail}</p>
-      <div className="mp-error__actions">
+      {!passing && <div className="mp-error__actions">
         {onOpenExternal && <Button size="sm" variant="primary" icon="arrow-square-out" onClick={onOpenExternal}>Open with the system player</Button>}
         {onRetry && <Button size="sm" variant="secondary" icon="arrow-clockwise" onClick={onRetry}>Try again</Button>}
-      </div>
+      </div>}
     </div>
   );
 }
@@ -360,6 +361,44 @@ export function useKeepFocus(ref: React.RefObject<HTMLElement>): void {
     held.current = null;
     if (!document.activeElement || document.activeElement === document.body) ref.current?.focus({ preventScroll: true });
   });
+}
+
+/** Keeps `data-tabbed` on the player while it has the focus and Tab brought
+    it there. `:focus-visible` also matches when the app gives it the focus
+    on open, and that ring would stay around the picture for the whole film. */
+export function useTabbedRing(ref: React.RefObject<HTMLElement>): void {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let tab = false;
+    // WebKitGTK has no name for Shift+Tab in `key`.
+    const onKey = (e: KeyboardEvent) => { tab = e.key === "Tab" || e.code === "Tab"; };
+    const onPointer = () => { tab = false; };
+    const onFocus = () => { if (tab) el.dataset.tabbed = ""; };
+    const onBlur = () => { delete el.dataset.tabbed; };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onPointer, true);
+    el.addEventListener("focus", onFocus);
+    el.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onPointer, true);
+      el.removeEventListener("focus", onFocus);
+      el.removeEventListener("blur", onBlur);
+    };
+  }, [ref]);
+}
+
+/** Widths the stylesheet lays the player and its screen out by. */
+const PLAYER_STEPS = [721] as const;
+const SCREEN_STEPS = [401, 461, 521, 541, 621] as const;
+
+/** Measures the player in `root`. The result goes on its `.mp__screen`. */
+export function usePlayerWidths(root: React.RefObject<HTMLElement>): React.RefObject<HTMLDivElement> {
+  const screen = useRef<HTMLDivElement>(null);
+  useWidthSteps(root, PLAYER_STEPS);
+  useWidthSteps(screen, SCREEN_STEPS);
+  return screen;
 }
 
 const SLIDER_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);

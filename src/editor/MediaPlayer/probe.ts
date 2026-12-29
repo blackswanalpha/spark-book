@@ -30,6 +30,8 @@ export interface VideoInfo extends CodecInfo {
 export interface MediaInfo {
   video: VideoInfo | null;
   audio: CodecInfo | null;
+  /** The file was read to its end and the index it needs is not in it. */
+  unfinished?: true;
 }
 
 /** Bytes `start` to `end` (exclusive) of the file, or fewer at its end. */
@@ -137,6 +139,7 @@ async function readMp4(read: ReadRange, size: number): Promise<MediaInfo | null>
   let at = 0;
   for (let hops = 0; hops < 64 && at + 8 <= size; hops++) {
     const head = new Bytes(await read(at, Math.min(size, at + 16)));
+    if (head.length < Math.min(16, size - at)) return null;
     let length = head.u32(0);
     if (length === 1) length = head.u64(8);
     if (length === 0) length = size - at;
@@ -147,7 +150,7 @@ async function readMp4(read: ReadRange, size: number): Promise<MediaInfo | null>
     }
     at += length;
   }
-  return null;
+  return at + 8 > size ? { video: null, audio: null, unfinished: true } : null;
 }
 
 function readMoov(moov: Bytes): MediaInfo {

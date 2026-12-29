@@ -5,7 +5,7 @@
    in-memory implementations so the renderer can be developed
    and tested in the browser.
    ============================================================ */
-import { invoke as tInvoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke as tInvoke } from "@tauri-apps/api/core";
 
 const isTauri = typeof window !== "undefined" &&
   ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
@@ -61,9 +61,15 @@ export const revealInOS = (path: string) => call<void>("reveal_in_folder", { pat
 export const openWithOS = (path: string) => call<void>("open_with_os", { path });
 /** Open an http(s) link in the default browser. The host refuses anything else. */
 export const openUrl = (url: string) => call<void>("open_url", { url });
-/** Add one file to the asset-protocol scope so the media player can stream
-    it with range requests. The scope starts empty; this is the only way in. */
+/** Add one file to the asset-protocol scope, for a picture on screen. The
+    scope starts empty; this and `mediaUrl` are the only ways in. */
 export const mediaAllow = (path: string) => call<void>("media_allow", { path });
+/** Where a <video> or an <audio> plays the file at `path` from, with range
+    requests. WebKitGTK cannot play the asset protocol, so on Linux the host
+    answers on a port of this machine instead. A page may not read what that
+    port sends: to `fetch` the bytes, use `convertFileSrc(path)`, which this
+    opens up as well. */
+export const mediaUrl = async (path: string) => (await call<string | null>("media_url", { path })) ?? convertFileSrc(path);
 
 /**
  * Create a new file at `path` with optional `contents` (defaults to "").

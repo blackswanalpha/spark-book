@@ -13,7 +13,7 @@ import { basename } from "@store/documents";
 import { writeClipboardText } from "@bridge/clipboard";
 import { openPath } from "@shell/openDocument";
 import {
-  ASPECTS, cropBox, formatTimecode, parseTimecode, planExport,
+  ASPECTS, cropBox, formatTimecode, parseTimecode, planExport, rangeProblem,
   type AspectId, type ExportKind, type Framing,
 } from "@/content/clips";
 import type { ExportRequest } from "./exports";
@@ -62,7 +62,7 @@ export const Desk = memo(function Desk(props: DeskProps) {
           <Icon name="x" size={15} />
         </button>
       </div>
-      <RangeRow t={t} duration={duration} />
+      <RangeRow t={t} duration={duration} problemId={`${uid}-range`} />
       <div className="mp-desk__tabs" role="tablist" aria-label="Panel">
         {tabs.map((tab) => (
           <button key={tab.id} type="button" role="tab" id={`${uid}-${tab.id}`} aria-controls={`${uid}-panel`}
@@ -80,7 +80,7 @@ export const Desk = memo(function Desk(props: DeskProps) {
         ))}
       </div>
       <div className="mp-desk__panel" role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-${desk.tab}`}>
-        {desk.tab === "notes" ? <Notes {...props} /> : <Exports {...props} />}
+        {desk.tab === "notes" ? <Notes {...props} /> : <Exports {...props} problemId={`${uid}-range`} />}
       </div>
     </aside>
   );
@@ -118,8 +118,9 @@ function Now({ el, now }: { el: HTMLMediaElement | null; now: () => number }) {
 
 /* ---------- In and Out ---------- */
 
-function RangeRow({ t, duration }: { t: Transport; duration: number }) {
+function RangeRow({ t, duration, problemId }: { t: Transport; duration: number; problemId: string }) {
   const { range } = t;
+  const problem = rangeProblem(range, Number.isFinite(duration) ? duration : null);
   const set = range.in != null || range.out != null;
   const end = range.out ?? (Number.isFinite(duration) ? duration : null);
   const length = set && end != null ? Math.max(0, end - (range.in ?? 0)) : null;
@@ -134,7 +135,9 @@ function RangeRow({ t, duration }: { t: Transport; duration: number }) {
     <div className="mp-desk__range">
       {field("in")}
       {field("out")}
-      <span className="mp-desk__length" title="Length of the range">{length == null ? "Whole file" : `${formatTimecode(length)} long`}</span>
+      {problem
+        ? <span className="mp-desk__length is-bad" id={problemId}>{problem}</span>
+        : <span className="mp-desk__length" title="Length of the range">{length == null ? "Whole file" : `${formatTimecode(length)} long`}</span>}
       <button type="button" className="mp-desk__icon" onClick={t.toggleLoop} aria-pressed={t.loop}
         aria-label={set ? "Loop the range" : "Loop the whole file"} title={set ? "Loop the range (R)" : "Loop the whole file (R)"}>
         <Icon name="repeat" size={15} />
@@ -292,14 +295,19 @@ function NoteInput({ desk, time, initial }: { desk: DeskApi; time: number; initi
 
 const SHAPES: AspectId[] = ["9x16", "1x1", "4x5"];
 
-function Exports({ desk, kind, request, crop }: DeskProps) {
+function Exports({ desk, kind, request, crop, problemId }: DeskProps & { problemId: string }) {
   if (!desk.file) return <p className="mp-desk__empty">Save the file first. Exports are written beside it.</p>;
+  // Said once, beside the range. The rows it stops keep telling what they do.
+  const problem = rangeProblem(request.range, request.duration);
+  const range = problem ? { in: 0, out: 1 } : request.range;
   const row = (what: ExportKind, icon: ReactNode, label: string, how?: string) => {
-    const plan = planExport(what, { ...request, taken: [] });
+    const plan = planExport(what, { ...request, range, taken: [] });
+    const stopped = !!problem && what !== "frame";
     const off = "unavailable" in plan ? plan.unavailable : null;
     return (
-      <button type="button" className="mp-export" aria-disabled={off ? true : undefined}
-        onClick={() => { if (!off) desk.export(what); }}>
+      <button type="button" className="mp-export" aria-disabled={off || stopped ? true : undefined}
+        aria-describedby={stopped ? problemId : undefined}
+        onClick={() => { if (!off && !stopped) desk.export(what); }}>
         <span className="mp-export__icon">{typeof icon === "string" ? <Icon name={icon} size={16} /> : icon}</span>
         <span className="mp-export__name">{label}</span>
         <span className="mp-export__how">{off ?? how ?? ("how" in plan ? plan.how : "")}</span>

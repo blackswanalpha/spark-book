@@ -299,6 +299,34 @@ describe("exports in the browser", () => {
   });
 });
 
+describe("a range that holds nothing", () => {
+  it("is named once, beside the range, and the frame on screen can still be saved", async () => {
+    await start();
+    await press("o");
+    fireEvent.click(screen.getByRole("tab", { name: "Export" }));
+    const said = screen.getAllByText("Out has to come after In.");
+    expect(said).toHaveLength(1);
+    expect(said[0].closest(".mp-desk__range")).not.toBeNull();
+    const cut = screen.getByRole("button", { name: /^Cut/ });
+    expect(cut.getAttribute("aria-disabled")).toBe("true");
+    expect(document.getElementById(cut.getAttribute("aria-describedby")!)).toBe(said[0]);
+    // A reason of its own stays where it belongs.
+    expect(screen.getByRole("button", { name: /^Burn in subtitles/ }).textContent).toMatch(/Turn on a subtitle file first/);
+
+    const frame = screen.getByRole("button", { name: /^Save this frame/ });
+    expect(frame.getAttribute("aria-disabled")).toBeNull();
+    await act(async () => { fireEvent.click(frame); });
+    expect(document.querySelector(".mp-command pre")!.textContent).toMatch(/frames\/teaser-00-00-000\.png/);
+
+    // Still said while the notes are open, and gone with the range.
+    fireEvent.click(screen.getByRole("tab", { name: "Notes" }));
+    expect(screen.getAllByText("Out has to come after In.")).toHaveLength(1);
+    act(() => root().focus());
+    await press("x");
+    expect(screen.queryByText("Out has to come after In.")).toBeNull();
+  });
+});
+
 describe("audio", () => {
   it("starts with the desk closed, opens it for a note, and has no picture exports", async () => {
     await start("voice.mp3", "audio");

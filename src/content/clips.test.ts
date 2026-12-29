@@ -3,7 +3,7 @@
    suite. What is pinned here is what those runs settled. */
 import { describe, it, expect } from "vitest";
 import {
-  commandLine, cropBox, filterPath, formatTimecode, freeName, parseTimecode, planExport, quoteArg, GIF_LIMIT, MAX_COMMAND,
+  commandLine, cropBox, filterPath, formatTimecode, freeName, parseTimecode, planExport, rangeProblem, quoteArg, GIF_LIMIT, MAX_COMMAND,
   type ExportInput, type ExportKind, type ExportPlan,
 } from "./clips";
 
@@ -174,6 +174,23 @@ describe("planExport", () => {
     const sound = (name: string) => plan("cut", { media: "audio", name, codecs: null }).output;
     expect([sound("a.wav"), sound("a.mp3"), sound("a.flac"), sound("a.ogg"), sound("a.wma")])
       .toEqual(["a-cut.wav", "a-cut.mp3", "a-cut.flac", "a-cut.opus", "a-cut.m4a"]);
+  });
+});
+
+describe("a range that holds nothing", () => {
+  it("stops every export but the frame on screen", () => {
+    const empty = { range: { in: null, out: 0 } };
+    expect(planExport("cut", input(empty))).toEqual({ unavailable: "Out has to come after In." });
+    expect(planExport("gif", input(empty))).toEqual({ unavailable: "Out has to come after In." });
+    expect(plan("frame", { ...empty, frame: 1 }).output).toMatch(/^frames\//);
+  });
+
+  it("is told apart from a range that is only not set", () => {
+    expect(rangeProblem({ in: null, out: null }, 60)).toBeNull();
+    expect(rangeProblem({ in: 2, out: 5 }, 60)).toBeNull();
+    expect(rangeProblem({ in: 2, out: null }, null)).toBeNull();
+    expect(rangeProblem({ in: null, out: 0 }, 60)).toBe("Out has to come after In.");
+    expect(rangeProblem({ in: 60, out: null }, 60)).toBe("In is at the end of the file. Set it earlier.");
   });
 });
 

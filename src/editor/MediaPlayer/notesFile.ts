@@ -145,7 +145,7 @@ export function useNotes(path: string | null): NotesState {
     if (!path || inTab) return;
     const read = () => { if (!writing.has(path)) void refresh(path); };
     read();
-    return watchFile(path, read);
+    return watchFile(path, read).stop;
   }, [path, inTab]);
 
   const text = buffer ?? file.text;

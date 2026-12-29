@@ -31,6 +31,10 @@ export function formatRemaining(time: number, duration: number): string {
   return `-${formatTime(Math.max(0, duration - time), duration)}`;
 }
 
+/** Where to send a player for the end of its file. Sent to the length
+    itself, WebKitGTK starts a streamed film over. */
+export const lastMoment = (duration: number) => Math.max(0, duration - 0.005);
+
 /** 1× · 1.5× · 0.25× */
 export function formatRate(rate: number): string {
   return `${Number(rate.toFixed(2))}×`;
