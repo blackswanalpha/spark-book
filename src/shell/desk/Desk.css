@@ -119,7 +119,7 @@ button.turn__fold { cursor: pointer; border-radius: var(--radius-sm); }
 .changed__name .count { margin-left: auto; }
 
 .diff { border-radius: var(--radius-sm); background: var(--surface-2); overflow: auto; max-height: 420px; }
-.diff pre { width: max-content; min-width: 100%; margin: 0; padding: 6px 0; font-family: var(--font-code); font-size: var(--size-sm); line-height: 1.5; }
+.diff pre { width: max-content; min-width: 100%; margin: 0; padding: 6px 0; font-family: var(--font-code); font-size: var(--size-sm); line-height: 1.5; font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }
 .diff pre > span { display: block; padding: 0 10px; }
 .diff .is-added { background: color-mix(in srgb, var(--success) 14%, transparent); }
 .diff .is-removed { background: color-mix(in srgb, var(--danger) 12%, transparent); }
@@ -174,7 +174,8 @@ button.turn__fold { cursor: pointer; border-radius: var(--radius-sm); }
 .ask__why { margin-top: 8px; font-size: var(--size-sm); color: var(--text-muted); }
 .ask .diff { max-height: 260px; }
 .ask__plan { max-height: 40vh; overflow-y: auto; padding-right: 6px; }
-.ask > :last-child, .ask > form:last-child > :last-child { padding-bottom: 12px; }
+/* A question answered by its choices alone has no row of buttons below. */
+.ask > form:not(.ask__do) > :last-child:not(.ask__do) { padding-bottom: 12px; }
 .ask__do { position: sticky; bottom: 0; display: flex; align-items: center; gap: 6px; margin-top: 4px; padding: 8px 0 12px; background: var(--surface-1); }
 .ask__do kbd { margin-left: auto; font-size: var(--size-xs); color: var(--text-muted); }
 .ask__field { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text); font-size: var(--size-sm); }
