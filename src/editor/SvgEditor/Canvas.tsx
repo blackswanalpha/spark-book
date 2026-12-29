@@ -8,10 +8,13 @@
    file can listen in.
    ============================================================ */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   FRAME_PAGE, draw, inParentUnits, keyAt, outlineOf, preview, unpreview, type Drawing,
 } from "./drawing";
+import { useKept } from "@editor/shared/kept";
 import { findNode, moveBy, viewBoxOf, type SvgDoc, type SvgNode } from "./model";
+import { arrive } from "./motion";
 
 const ZOOM_STEPS = [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32];
 /** The frame is one surface to paint, and those have a size limit. */
@@ -28,16 +31,20 @@ export interface CanvasView {
   zoomTo: (zoom: number) => void;
   step: (dir: 1 | -1) => void;
   pan: { x: number; y: number };
-  setPan: (pan: { x: number; y: number }) => void;
+  /** Move the drawing by hand. */
+  panTo: (pan: { x: number; y: number }) => void;
+  /** The last change came from a button, and not from the hand. */
+  eased: boolean;
   /** For the element the drawing is shown in. */
   paneRef: (el: HTMLElement | null) => void;
 }
 
 /** Zoom and pan. The drawing fits its pane until the user picks a size. */
-export function useCanvasView(doc: SvgDoc | null): CanvasView {
+export function useCanvasView(docId: string, doc: SvgDoc | null): CanvasView {
   const { w, h } = viewBoxOf(doc?.attrs ?? {});
-  const [picked, setPicked] = useState<number | null>(null);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [picked, setPicked] = useKept<number | null>(docId, "svg-zoom", null);
+  const [pan, setPan] = useKept(docId, "svg-pan", { x: 0, y: 0 });
+  const [eased, setEased] = useState(false);
   const [pane, setPane] = useState<HTMLElement | null>(null);
   const [room, setRoom] = useState({ w: 0, h: 0 });
 
@@ -56,17 +63,51 @@ export function useCanvasView(doc: SvgDoc | null): CanvasView {
   const least = fitting > 0 ? Math.min(0.05, fitting) : 0.05;
   const clamp = (z: number) => Math.max(least, Math.min(limit, z));
   const zoom = clamp(picked ?? (room.w && room.h ? fitting : 1));
+
+  /** Zoom around a point of the pane, given from its middle. */
+  const zoomAround = (to: number, at: { x: number; y: number }) => {
+    const next = clamp(to);
+    const k = next / zoom;
+    setPicked(next);
+    setPan({ x: at.x - (at.x - pan.x) * k, y: at.y - (at.y - pan.y) * k });
+  };
+  const panTo = (to: { x: number; y: number }) => { setEased(false); setPan(to); };
+
+  /* React listens for the wheel without the right to stop it, and the
+     webview would go on to zoom the whole app. */
+  const onWheel = useRef((_e: WheelEvent) => {});
+  onWheel.current = (e) => {
+    e.preventDefault();
+    if (!(e.ctrlKey || e.metaKey)) { panTo({ x: pan.x - e.deltaX, y: pan.y - e.deltaY }); return; }
+    const box = pane!.getBoundingClientRect();
+    setEased(false);
+    zoomAround(zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12), {
+      x: e.clientX - box.left - box.width / 2, y: e.clientY - box.top - box.height / 2,
+    });
+  };
+  useEffect(() => {
+    if (!pane) return;
+    const listen = (e: WheelEvent) => flushSync(() => onWheel.current(e));
+    pane.addEventListener("wheel", listen, { passive: false });
+    return () => pane.removeEventListener("wheel", listen);
+  }, [pane]);
+
+  const center = { x: 0, y: 0 };
   return {
     zoom,
     fitted: picked === null,
     hasActualSize: limit >= 1,
-    fit: () => { setPicked(null); setPan({ x: 0, y: 0 }); },
-    zoomTo: (z) => { setPicked(clamp(z)); setPan({ x: 0, y: 0 }); },
-    step: (dir) => setPicked(clamp(dir > 0
-      ? Math.min(zoom * 2.5, ZOOM_STEPS.find((s) => s > zoom + 1e-6) ?? limit)
-      : Math.max(zoom / 2.5, [...ZOOM_STEPS].reverse().find((s) => s < zoom - 1e-6) ?? 0))),
+    fit: () => { setEased(true); setPicked(null); setPan(center); },
+    zoomTo: (z) => { setEased(true); setPicked(clamp(z)); setPan(center); },
+    step: (dir) => {
+      setEased(true);
+      zoomAround(dir > 0
+        ? Math.min(zoom * 2.5, ZOOM_STEPS.find((s) => s > zoom + 1e-6) ?? limit)
+        : Math.max(zoom / 2.5, [...ZOOM_STEPS].reverse().find((s) => s < zoom - 1e-6) ?? 0), center);
+    },
     pan,
-    setPan,
+    panTo,
+    eased,
     paneRef: setPane,
   };
 }
@@ -98,6 +139,18 @@ export function Canvas({ doc, view, drawing, onDrawn, selectedKey, onSelect, mov
     setOutline(selectedKey && drawing ? outlineOf(drawing.elements.get(selectedKey)) : null);
   }, [drawing, selectedKey, move, zoom]);
 
+  /* A button's zoom moves from what was shown to what is. */
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const shown = useRef({ zoom, pan });
+  useLayoutEffect(() => {
+    const was = shown.current;
+    shown.current = { zoom, pan };
+    const k = was.zoom / zoom;
+    if (view.eased && (k !== 1 || was.pan !== pan)) {
+      arrive(canvasRef.current, { scale: String(k), translate: `${was.pan.x - k * pan.x}px ${was.pan.y - k * pan.y}px` });
+    }
+  }, [zoom, pan, view.eased]);
+
   const stopRef = useRef<(() => void) | null>(null);
   useEffect(() => () => stopRef.current?.(), []);
 
@@ -119,16 +172,29 @@ export function Canvas({ doc, view, drawing, onDrawn, selectedKey, onSelect, mov
     window.addEventListener("pointercancel", cancel);
   }, []);
 
+  /** The shape under the pointer. */
+  const under = (e: React.PointerEvent): string | null => {
+    const frame = frameRef.current;
+    if (!drawing || !frame) return null;
+    const box = frame.getBoundingClientRect();
+    return keyAt(drawing, e.clientX - box.left, e.clientY - box.top);
+  };
+  /** Say what a press would do. */
+  const onPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.buttons) return;
+    const key = under(e);
+    e.currentTarget.toggleAttribute("data-over", key !== null && findNode(doc.nodes, key)?.kind !== "foreign");
+  };
+
   const onPointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 0 || !drawing || !frameRef.current) return;
+    if (e.button !== 0 || !drawing) return;
     const at = { x: e.clientX, y: e.clientY };
-    const box = frameRef.current.getBoundingClientRect();
-    const key = keyAt(drawing, at.x - box.left, at.y - box.top);
+    const key = under(e);
     onSelect(key);
     const node = key && findNode(doc.nodes, key);
     if (!node) {
       const from = { x: at.x - pan.x, y: at.y - pan.y };
-      follow((ev) => view.setPan({ x: ev.clientX - from.x, y: ev.clientY - from.y }), () => {});
+      follow((ev) => view.panTo({ x: ev.clientX - from.x, y: ev.clientY - from.y }), () => {});
       return;
     }
     let attrs: Record<string, string> | null = null;
@@ -147,13 +213,13 @@ export function Canvas({ doc, view, drawing, onDrawn, selectedKey, onSelect, mov
   };
 
   return (
-    <div ref={view.paneRef} className="svg-editor__canvas-wrap" onPointerDown={onPointerDown}>
-      <div className="svg-editor__canvas"
+    <div ref={view.paneRef} className="svg-editor__canvas-wrap" onPointerDown={onPointerDown} onPointerMove={onPointerMove}>
+      <div ref={canvasRef} className="svg-editor__canvas"
         style={{ width: w * zoom, height: h * zoom, transform: `translate(${pan.x}px, ${pan.y}px)` }}>
         <iframe ref={frameRef} title="Drawing" sandbox="allow-same-origin" srcDoc={FRAME_PAGE} tabIndex={-1}
           onLoad={() => setPage(frameRef.current?.contentDocument ?? null)} />
         <svg className="svg-editor__selection" aria-hidden>
-          {outline && <polygon points={outline} />}
+          {outline && <polygon key={selectedKey} points={outline} />}
         </svg>
       </div>
     </div>

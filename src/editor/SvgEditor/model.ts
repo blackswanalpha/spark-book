@@ -361,26 +361,36 @@ export function moveBy(node: SvgNode, dx: number, dy: number): Record<string, st
    New shapes
    ------------------------------------------------------------------ */
 
-const PAINT = { fill: "#6c5ce7", stroke: "#2d3436", "stroke-width": "2" };
+const PAINT = { fill: "#6c5ce7", stroke: "#2d3436" };
 
-const NEW_SHAPE: Record<SvgShapeKind, { attrs: Record<string, string>; text?: string }> = {
-  rect: { attrs: { ...PAINT, x: "100", y: "100", width: "160", height: "100", rx: "8" } },
-  circle: { attrs: { ...PAINT, cx: "200", cy: "200", r: "60" } },
-  ellipse: { attrs: { ...PAINT, cx: "200", cy: "200", rx: "80", ry: "50" } },
-  line: { attrs: { stroke: "#2d3436", "stroke-width": "2", x1: "100", y1: "100", x2: "300", y2: "200" } },
-  path: { attrs: { ...PAINT, d: "M 100 180 C 150 80, 250 80, 300 180", fill: "none" } },
-  text: {
-    attrs: { x: "120", y: "200", fill: "#2d3436", "font-size": "24", "font-family": "Inter, sans-serif" },
-    text: "Hello SVG",
-  },
-  g: { attrs: {} },
+/** New shapes, as they are in a drawing of 800 by 600. In another they take
+    up as much of it: these numbers would lie outside an icon of 24 by 24.
+    `at` is for the coordinates and `long` for the lengths. */
+type Scale = (n: number) => string;
+const NEW_SHAPE: Record<SvgShapeKind, (atX: Scale, atY: Scale, long: Scale) => Record<string, string>> = {
+  rect: (x, y, l) => ({ ...PAINT, "stroke-width": l(2), x: x(100), y: y(100), width: l(160), height: l(100), rx: l(8) }),
+  circle: (x, y, l) => ({ ...PAINT, "stroke-width": l(2), cx: x(200), cy: y(200), r: l(60) }),
+  ellipse: (x, y, l) => ({ ...PAINT, "stroke-width": l(2), cx: x(200), cy: y(200), rx: l(80), ry: l(50) }),
+  line: (x, y, l) => ({ stroke: PAINT.stroke, "stroke-width": l(2), x1: x(100), y1: y(100), x2: x(300), y2: y(200) }),
+  path: (x, y, l) => ({
+    ...PAINT, "stroke-width": l(2), fill: "none",
+    d: `M ${x(100)} ${y(180)} C ${x(150)} ${y(80)}, ${x(250)} ${y(80)}, ${x(300)} ${y(180)}`,
+  }),
+  text: (x, y, l) => ({ x: x(120), y: y(200), fill: PAINT.stroke, "font-size": l(24), "font-family": "Inter, sans-serif" }),
+  g: () => ({}),
 };
 
-/** Markup for a new shape, with `overrides` such as where it goes. */
-export function shapeMarkup(kind: SvgShapeKind, overrides: Record<string, string> = {}): string {
-  const { attrs, text } = NEW_SHAPE[kind];
+/** Markup for a new shape in a drawing that shows `box`. */
+export function shapeMarkup(kind: SvgShapeKind, box: Box): string {
+  const k = Math.min(box.w / 800, box.h / 600);
+  const places = Math.max(0, Math.ceil(-Math.log10(k)) + 1);
+  const round = (n: number) => String(+n.toFixed(Math.min(20, places)));
+  const attrs = NEW_SHAPE[kind](
+    (n) => round(box.x + (box.w - 800 * k) / 2 + n * k),
+    (n) => round(box.y + (box.h - 600 * k) / 2 + n * k),
+    (n) => round(n * k),
+  );
   const id = `${kind}_${Math.random().toString(36).slice(2, 8)}`;
-  const written = Object.entries({ id, ...attrs, ...overrides })
-    .map(([k, v]) => ` ${k}="${escapeAttr(v)}"`).join("");
-  return text === undefined ? `<${kind}${written}/>` : `<${kind}${written}>${escapeText(text)}</${kind}>`;
+  const written = Object.entries({ id, ...attrs }).map(([name, v]) => ` ${name}="${escapeAttr(v)}"`).join("");
+  return kind === "text" ? `<text${written}>Hello SVG</text>` : `<${kind}${written}/>`;
 }

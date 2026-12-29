@@ -30,8 +30,9 @@ export function useGlide(list: RefObject<HTMLElement>, order: string): void {
   useLayoutEffect(() => {
     const was = tops.current;
     tops.current = new Map();
-    for (const el of list.current?.children ?? []) {
-      const top = (el as HTMLElement).offsetTop;
+    if (!list.current) return;
+    for (const el of list.current.children) {
+      const top = (el as HTMLElement).offsetTop - list.current.offsetTop;
       const from = was.get(el);
       tops.current.set(el, top);
       if (from !== undefined && from !== top) arrive(el, { translate: `0 ${from - top}px` });

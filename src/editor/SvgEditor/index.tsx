@@ -16,15 +16,15 @@ import { useKept } from "@editor/shared/kept";
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
 import {
-  BLANK_SVG, appendShape, bringToFront, findNode, parseSvg, removeNode, setAttrs, setPaint, setText,
-  shapeMarkup, siblingsOf, type SvgNode, type SvgShapeKind,
+  BLANK_SVG, appendShape, bringToFront, findNode, moveBy, parseSvg, removeNode, setAttrs, setPaint, setText,
+  shapeMarkup, siblingsOf, viewBoxOf, type SvgNode, type SvgShapeKind,
 } from "./model";
-import { computedPaint, isShape, type Drawing } from "./drawing";
+import { computedPaint, inParentUnits, isShape, type Drawing } from "./drawing";
 import { Canvas, useCanvasView, type Move } from "./Canvas";
 import { Properties } from "./Properties";
 import { SourcePane } from "./SourcePane";
 import { useRoom } from "./room";
-import { useUndoKeys } from "./undoKeys";
+import { takesText, useUndoKeys } from "./undoKeys";
 import "./SvgEditor.css";
 import "../editor.css";
 
@@ -53,7 +53,7 @@ export function SvgEditor({ docId }: { docId: string }) {
   const parsed = useMemo(() => parseSvg(source), [source]);
   const file = parsed.ok ? parsed.doc : null;
   const selected = file && selectedKey ? findNode(file.nodes, selectedKey) : null;
-  const view = useCanvasView(file);
+  const view = useCanvasView(docId, file);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const room = useRoom(rootRef);
@@ -64,7 +64,7 @@ export function SvgEditor({ docId }: { docId: string }) {
 
   const addShape = (kind: SvgShapeKind) => {
     if (!file) return;
-    edit(appendShape(source, file, shapeMarkup(kind)));
+    edit(appendShape(source, file, shapeMarkup(kind, viewBoxOf(file.attrs))));
     setSelectedKey(String(file.nodes.length));
   };
 
@@ -81,10 +81,27 @@ export function SvgEditor({ docId }: { docId: string }) {
     setSelectedKey(`${parent}${siblingsOf(file, selected.key).length - 1}`);
   };
 
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || takesText(e.target) || !file || !selected) return;
+    const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (e.key === "Delete" || e.key === "Backspace") deleteSelected();
+    else if (e.key === "Escape") setSelectedKey(null);
+    else if (way && drawing) {
+      // One unit, or what is close to it in an icon or a plan.
+      const { w, h } = viewBoxOf(file.attrs);
+      const unit = 10 ** Math.round(Math.log10(Math.max(w, h) / 500)) * (e.shiftKey ? 10 : 1);
+      const by = inParentUnits(drawing, selected, way[0] * unit * view.zoom, way[1] * unit * view.zoom);
+      const attrs = by && moveBy(selected, ...by);
+      if (attrs) edit(setAttrs(source, selected.at, attrs));
+    } else return;
+    e.preventDefault();
+  };
+
   if (!doc) return null;
 
   return (
-    <div ref={rootRef} className="svg-editor" data-room={room} data-takes-keys={!split || undefined} tabIndex={0}>
+    <div ref={rootRef} className="svg-editor" data-room={room} data-takes-keys={!split || undefined} tabIndex={0}
+      onKeyDown={onKeyDown}>
       <div className="svg-editor__toolbar" role="toolbar" aria-label="SVG toolbar">
         <div className="svg-editor__group">
           <Button size="sm" icon="tool-cursor" aria-label="Select" aria-pressed
@@ -95,7 +112,7 @@ export function SvgEditor({ docId }: { docId: string }) {
           ))}
         </div>
         <div className="svg-editor__sep" aria-hidden />
-        <Button size="sm" variant="ghost" icon="trash" aria-label="Delete shape" title="Delete the selected shape"
+        <Button size="sm" variant="ghost" icon="trash" aria-label="Delete shape" title="Delete the selected shape (Delete)"
           disabled={!selected} onClick={deleteSelected} />
         <span className="svg-editor__spacer" aria-hidden />
         <div className="svg-editor__group">
@@ -183,7 +200,7 @@ const Layers = memo(function Layers({ nodes, drawing, selectedKey, onSelect }: {
       <p className="svg-editor__hint">
         {nodes.length === 0
           ? "No shapes yet. Add one from the toolbar."
-          : "Drag a shape to move it, or beside the shapes to pan."}
+          : "Drag a shape or press the arrow keys to move it. Drag beside the shapes to pan. Ctrl+wheel zooms."}
       </p>
     </aside>
   );
