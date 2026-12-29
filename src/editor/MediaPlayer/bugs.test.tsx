@@ -289,6 +289,39 @@ describe("a streamed file", () => {
     expect(media().currentTime).toBe(0);
   });
 
+  it("stands still at its end when it is sent there while it plays, unless it loops", async () => {
+    await mount(open("streamed.mp4"));
+    ready(60);
+    act(() => { root().focus(); key(" "); key("End"); });
+    expect(media().paused).toBe(true);
+    expect(document.querySelector(".mp-time")!.textContent).toBe("1:00/1:00");
+    act(() => { key(" "); });
+    act(() => { key("r"); });
+    act(() => { key("End"); });
+    expect(media().paused).toBe(false);
+  });
+
+  it("stays paused after fast forward, though the engine plays on when its speed was changed first", async () => {
+    await mount(open("streamed.mp4"));
+    ready(60);
+    act(() => { root().focus(); key("l"); key("l"); });
+    expect(media().playbackRate).toBe(2);
+    const speeds: number[] = [];
+    pause.mockImplementationOnce(function (this: HTMLMediaElement) {
+      speeds.push(this.playbackRate);
+      fake(this).paused = true;
+      this.dispatchEvent(new Event("pause"));
+    });
+    act(() => { key("k"); });
+    expect(speeds).toEqual([2]);
+    expect(media().playbackRate).toBe(1);
+    // As when the speed menu was used just before.
+    act(() => { fake(media()).paused = false; media().dispatchEvent(new Event("play")); });
+    expect(media().paused).toBe(true);
+    act(() => { key("k"); });
+    expect(media().paused).toBe(false);
+  });
+
   it("is not read from start to end for a thumbnail", async () => {
     await mount(open("streamed.mp4"));
     ready(60);
