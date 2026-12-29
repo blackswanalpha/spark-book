@@ -121,6 +121,13 @@ interface Props {
    the window that adopts it. Consumed by the unmount that finds it. */
 const handedOff = new Set<string>();
 
+/** The window is coming down without anyone having closed it. Its shells
+    stay, for the page that is loaded in its place. */
+let keeping = false;
+export function keepShells() {
+  keeping = true;
+}
+
 /** Keep `id`'s shell alive through the next unmount of its view. */
 export function detachOnUnmount(id: string) {
   handedOff.add(id);
@@ -430,7 +437,7 @@ export function TerminalView({
       const id = spawnedId ?? sessionRef.current;
       if (id) {
         sessionRef.current = null;
-        if (handedOff.delete(id)) return;
+        if (keeping || handedOff.delete(id)) return;
         void ptyKill(id).catch(() => {});
       }
     };

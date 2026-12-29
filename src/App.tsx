@@ -26,12 +26,15 @@ import { Home } from "@shell/home/Home";
 import { openPath } from "@shell/openDocument";
 import { activateProject, bootProjects, closeProject, flushProjects, removeProject } from "@shell/projectSession";
 import { saveAs } from "@shell/save";
+import { SurfaceBoundary } from "@shell/SurfaceBoundary";
 import { shortcutFor, YIELDS, isMac } from "@shell/shortcuts";
 import { useUnsavedGuard } from "@shell/useUnsavedGuard";
 import { ThemeProvider } from "@theme/ThemeProvider";
 import { ToastProvider, useToast } from "@ui/Toast";
 import { basename, docsOnlyIn, flushSurfaces, useDocs, type DocMode } from "@store/documents";
 import { useTerminal } from "@store/terminal";
+import { tabsOfLive } from "@shell/Terminal/sessions";
+import { ptyList } from "@bridge/pty";
 import { dirName, isUnder, useExplorer } from "@store/explorer";
 import { loadRecents, useRecents } from "@store/recents";
 import { hydrateSettings } from "@store/settings";
@@ -465,9 +468,11 @@ function Shell() {
               <>
                 {activeDoc.conflict && <ConflictBanner doc={activeDoc} />}
                 <div key={activeDoc.id + activeDoc.mode} className="app__surface" ref={surfaceRef}>
-                  <Suspense fallback={<div className="app__surface-loading">Opening {activeDoc.name}…</div>}>
-                    <Surface docId={activeDoc.id} />
-                  </Suspense>
+                  <SurfaceBoundary doc={activeDoc}>
+                    <Suspense fallback={<div className="app__surface-loading">Opening {activeDoc.name}…</div>}>
+                      <Surface docId={activeDoc.id} />
+                    </Suspense>
+                  </SurfaceBoundary>
                 </div>
               </>
             ) : (
@@ -543,13 +548,20 @@ function TerminalStandalone() {
   const cwd = params.get("cwd") || "/";
   const initialPrivilege = params.get("privilege") === "root" ? "root" : "user";
   const initialMobile = params.get("mobile") === "1";
-  const tabs = parsePoppedTabs(params.get("tabs"));
+  /* A page loaded again finds the shells this window had by then, which are
+     not the ones its address was made with. */
+  const [tabs, setTabs] = useState<PoppedTab[] | undefined | null>(null);
+  useEffect(() => {
+    const opened = parsePoppedTabs(new URLSearchParams(window.location.search).get("tabs"));
+    void ptyList().catch(() => []).then((live) => setTabs(live.length ? tabsOfLive(live, opened) : opened));
+  }, []);
   const activeIndex = Number(params.get("active") ?? 0) || 0;
 
   /* This window has its own store instance, so it hydrates settings for
      itself and then follows the main window over the same broadcast. */
   useEffect(() => hydrateSettings(), []);
 
+  if (tabs === null) return null;
   return (
     <Suspense
       fallback={

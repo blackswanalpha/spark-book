@@ -949,8 +949,10 @@ pub fn pty_spawn(
         home
     };
 
+    // Saved with its tab, so no other run may give the same one out.
     let id = format!(
-        "pty-{}",
+        "pty-{}-{}",
+        std::process::id(),
         manager.next_id.fetch_add(1, Ordering::SeqCst) + 1
     );
     let cmd = build_command(&shell, &cwd, privilege)?;
@@ -1887,11 +1889,18 @@ pub fn pty_adopt(
     })
 }
 
+/// The live sessions of the calling window.
 #[tauri::command]
-pub fn pty_list(manager: tauri::State<'_, PtyManager>) -> Result<Vec<PtySession>, HostError> {
+pub fn pty_list(
+    window: tauri::Window,
+    manager: tauri::State<'_, PtyManager>,
+) -> Result<Vec<PtySession>, HostError> {
     let sessions = manager.sessions.lock().map_err(poisoned)?;
     let mut out = Vec::with_capacity(sessions.len());
     for s in sessions.values() {
+        if *s.owner.lock().map_err(poisoned)? != window.label() {
+            continue;
+        }
         let (rows, cols) = *s.size.lock().map_err(poisoned)?;
         out.push(PtySession {
             id: s.id.clone(),

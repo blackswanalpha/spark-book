@@ -40,11 +40,9 @@ import "./TerminalPanel.css";
 
 const DRAWER_MIN = 120;
 
-/** One tab as handed to the pop-out window in its URL. */
-export interface PoppedTab extends RestoredTab {
-  /** Live host session to adopt; absent when the shell had ended. */
-  adopt?: string;
-}
+/** One tab as handed to the pop-out window in its URL. One whose shell had
+    ended has none to adopt. */
+export type PoppedTab = RestoredTab;
 
 /* ---------- Attention ----------
 

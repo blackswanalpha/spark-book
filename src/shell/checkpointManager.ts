@@ -218,9 +218,9 @@ function settled(ack: SaveAck): boolean {
 }
 
 function schedule() {
-  if (!live) return;
+  // From the first change, as the autosave it follows (workspace.ts).
+  if (!live || timer) return;
   const gen = live.generation;
-  if (timer) clearTimeout(timer);
   timer = setTimeout(() => {
     timer = null;
     void writeNow(gen);

@@ -186,7 +186,8 @@ interface Actions {
       in `project`. A path that is already open gives that document. */
   open: (init: DocInit, project?: string) => string;
   /** Put a project's saved tabs back in front of any it has gained since
-      the restore began. A tab the user opened meanwhile keeps focus. */
+      the restore began. A tab the user opened meanwhile keeps focus. With
+      no `activePath` none of them is in front. */
   restoreTabs: (project: string, tabs: DocInit[], activePath: string | null) => void;
   /** Put unsaved text back into `project`, as a change that can be undone.
       Text its file has moved on from is a conflict, and a document that
@@ -441,7 +442,7 @@ return {
       history,
       ...withGroup(s, project, {
         order: [...restored, ...now.order.filter((id) => !restored.includes(id))],
-        active: now.active ?? active ?? restored[0] ?? null,
+        active: now.active ?? (activePath === null ? null : active ?? restored[0] ?? null),
       }),
     };
   }),

@@ -28,7 +28,7 @@ import {
   patchSession,
   type TerminalSession,
 } from "@shell/Terminal/sessions";
-import type { PtyPrivilege } from "@bridge/pty";
+import type { PtyPrivilege, PtySessionInfo } from "@bridge/pty";
 import type { TerminalStatus } from "@shell/Terminal/TerminalView";
 
 /** Floating panel geometry. Lives here rather than in TerminalDialog's
@@ -37,13 +37,16 @@ export interface PanelRect { x: number; y: number; w: number; h: number }
 
 export const DEFAULT_PANEL: PanelRect = { x: 0, y: 0, w: 720, h: 300 };
 
-/** One restored terminal tab: the shell is respawned, not replayed. */
+/** One restored terminal tab: the shell is respawned, not replayed, unless
+    it is still running. */
 export interface RestoredTab {
   cwd: string;
   privilege: PtyPrivilege;
   label: string;
   /** The name the user gave the tab, if any. */
   name?: string | null;
+  /** The live host session to take over. */
+  adopt?: string;
 }
 
 /** Extras for a tab that is more than a plain shell. */
@@ -51,6 +54,8 @@ export interface NewSessionOptions {
   name?: string;
   /** Typed into the shell once it starts. */
   initialInput?: string;
+  /** Show this live host session, and start no shell. */
+  adopt?: Pick<PtySessionInfo, "id" | "privilege">;
 }
 
 /** One project's terminal tabs. */
@@ -167,6 +172,14 @@ export function mountedSessions(s: Groups): TerminalSession[] {
   return inOrder([s, ...Object.values(s.parked)].filter((g) => g.spawned));
 }
 
+/** The host's id of the shell in this tab, while it runs. */
+export function hostSession(s: Pick<TerminalState, "statuses">, session: TerminalSession): string | undefined {
+  const status = s.statuses[session.id];
+  if (status?.phase === "running") return status.id;
+  // Its view has not taken it over yet.
+  return isLive(status) && session.restartKey === 0 ? session.adopt : undefined;
+}
+
 /** Drop what is kept per session for every session that is gone, or it
     grows for the life of the window. */
 function prune(s: TerminalState, next: Partial<TerminalState>): Partial<TerminalState> {
@@ -249,7 +262,11 @@ export const useTerminal = create<TerminalState>((set) => ({
 
   addSession: (cwd, opts) =>
     set((s) => ({
-      ...appended(s, cwd, { name: cleanName(opts?.name), initialInput: opts?.initialInput }),
+      ...appended(s, cwd, {
+        name: cleanName(opts?.name),
+        initialInput: opts?.initialInput,
+        ...(opts?.adopt && { adopt: opts.adopt.id, privilege: opts.adopt.privilege }),
+      }),
       restoredOpen: false,
     })),
 
@@ -330,6 +347,7 @@ export const useTerminal = create<TerminalState>((set) => ({
         ...createSession(t.cwd, t.privilege, i + 1, s.nextId + i),
         label: t.label,
         name: cleanName(t.name),
+        adopt: t.adopt,
       }));
       const idx = activeIndex >= 0 && activeIndex < sessions.length ? activeIndex : 0;
       const shown = isOpen && sessions.length > 0;
@@ -339,7 +357,9 @@ export const useTerminal = create<TerminalState>((set) => ({
         nextOrdinal: Math.max(nextOrdinal, sessions.length + 1),
         nextId: s.nextId + sessions.length,
         isOpen: shown,
-        spawned: shown,
+        // A shell that runs already needs its view, or nothing would end it
+        // when its tab is closed.
+        spawned: shown || sessions.some((x) => x.adopt),
         restoredOpen: shown,
       });
     }),

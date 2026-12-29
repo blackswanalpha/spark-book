@@ -19,8 +19,9 @@ import { findOpenDoc, readForMode } from "./openDocument";
 import { landDrafts } from "./drafts";
 import { useDocs, groupOf, isBinaryMode, type DocInit } from "@store/documents";
 import { useExplorer, sliceOf } from "@store/explorer";
-import { useTerminal, terminalsOf } from "@store/terminal";
-import { currentCwd } from "@shell/Terminal/sessions";
+import { hostSession, useTerminal, terminalsOf } from "@store/terminal";
+import { currentCwd, type TerminalSession } from "@shell/Terminal/sessions";
+import { takeSurvivor } from "@shell/Terminal/survivors";
 import {
   useProjects,
   EMPTY_WORKSPACE,
@@ -85,6 +86,7 @@ export function captureWorkspace(project = useDocs.getState().project): Workspac
   const e = sliceOf(useExplorer.getState(), project);
   const t = terminalsOf(useTerminal.getState(), project);
   const { panel, mobile } = useTerminal.getState();
+  const running = (s: TerminalSession) => hostSession(useTerminal.getState(), s);
 
   // Untitled buffers have no path and cannot be reopened from disk, so
   // they are dropped rather than persisted as empty shells.
@@ -121,6 +123,7 @@ export function captureWorkspace(project = useDocs.getState().project): Workspac
         privilege: s.privilege,
         label: s.label,
         ...(s.name ? { name: s.name } : {}),
+        ...(running(s) ? { session: running(s) } : {}),
       })),
       activeIndex: terminalActive >= 0 ? terminalActive : t.sessions.length ? 0 : -1,
       isOpen: t.isOpen,
@@ -151,11 +154,12 @@ export interface RestoreResult {
  * Put `project` in front, rebuilt from its snapshot. The tree and the
  * terminals are there at once and the tabs follow when their files have
  * been read, into this project even if another is in front by then.
- * Returns how much came back.
+ * Returns how much came back. Without `withFile` no tab is in front.
  */
 export async function restoreWorkspace(
   ws: Workspace,
   project = useDocs.getState().project,
+  withFile = true,
 ): Promise<RestoreResult> {
   const token = Symbol(project);
   useRestoring.setState({ [project]: token });
@@ -169,7 +173,7 @@ export async function restoreWorkspace(
     terminal.enterProject(project);
     if (isTauri && ws.terminal.tabs.length) {
       terminal.restoreTabs(
-        ws.terminal.tabs,
+        ws.terminal.tabs.map((t) => ({ ...t, adopt: takeSurvivor(t.session) })),
         ws.terminal.activeIndex,
         ws.terminal.nextOrdinal,
         ws.terminal.isOpen,
@@ -207,9 +211,12 @@ export async function restoreWorkspace(
         scrollTop,
       });
     });
-    const untouched = groupOf(useDocs.getState(), project).active === null;
-    useDocs.getState().restoreTabs(project, found, ws.tabs[ws.activeIndex]?.path ?? null);
+    const nothing = groupOf(useDocs.getState(), project).active === null;
+    const untouched = withFile && nothing;
+    useDocs.getState().restoreTabs(project, found, (withFile && ws.tabs[ws.activeIndex]?.path) || null);
     const back = landDrafts(project, untouched);
+    // A draft that lands where nothing is in front comes to the front.
+    if (!withFile && nothing) useDocs.getState().showHome();
     return {
       opened: found.length,
       missing: missing.filter((path) => !back.some((d) => d.path === path)),
@@ -248,12 +255,21 @@ export function openWorkspaces(): Record<string, Workspace> {
 
 function write() {
   timer = null;
-  if (hydrated) useProjects.getState().saveWorkspaces(openWorkspaces());
+  if (!hydrated) return;
+  const { get, saveWorkspaces } = useProjects.getState();
+  const now = openWorkspaces();
+  // Most of what the stores report, a title or a cursor, is not kept.
+  for (const id of Object.keys(now)) {
+    if (JSON.stringify(now[id]) === JSON.stringify(get(id)?.workspace)) delete now[id];
+  }
+  if (Object.keys(now).length > 0) saveWorkspaces(now);
 }
 
+/* Counted from the first change, not the last. A program that animates its
+   terminal's title changes something many times a second, and waiting for
+   it to stop left the session unsaved for as long as it ran. */
 function schedule() {
-  if (!hydrated) return;
-  if (timer) clearTimeout(timer);
+  if (!hydrated || timer) return;
   timer = setTimeout(write, DEBOUNCE_MS);
 }
 

@@ -2,6 +2,7 @@ mod checkpoint;
 #[cfg(target_os = "linux")]
 mod media;
 mod drafts;
+mod page;
 mod project;
 mod project_new;
 mod pty;
@@ -779,6 +780,8 @@ pub fn run() {
         drafts::draft_save,
         drafts::draft_remove,
         drafts::drafts_load,
+        page::page_recovery,
+        page::page_error,
         pty::pty_spawn,
         pty::pty_write,
         pty::pty_resize,
@@ -817,6 +820,7 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_process::init())
+        .plugin(page::plugin())
         // Trace is far too loud for a shipped app: notify alone logs a
         // line per inotify registration, which on a large project means
         // tens of thousands of lines written to stdout and to a 40 KB

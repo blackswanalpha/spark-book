@@ -15,7 +15,7 @@
    moved, and with several tabs open there is no single "current"
    directory to follow anyway.
    ============================================================ */
-import type { PtyPrivilege } from "@bridge/pty";
+import type { PtyPrivilege, PtySessionInfo } from "@bridge/pty";
 
 export interface TerminalSession {
   id: string;
@@ -162,4 +162,19 @@ export function cycleFrom(
 export function cleanName(name: string | null | undefined): string | null {
   const t = (name ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
   return t || null;
+}
+
+/**
+ * The tabs of a window whose shells `live` run already: the ones it was
+ * `opened` with that are still there, then those started in it since.
+ */
+export function tabsOfLive<T extends { adopt?: string }>(
+  live: Pick<PtySessionInfo, "id" | "cwd" | "privilege">[],
+  opened: T[] = [],
+): (T | { cwd: string; privilege: PtyPrivilege; label: string; adopt: string })[] {
+  const known = new Set(opened.map((t) => t.adopt));
+  const started = live
+    .filter((s) => !known.has(s.id))
+    .map((s, i) => ({ cwd: s.cwd, privilege: s.privilege, label: `Terminal ${opened.length + i + 1}`, adopt: s.id }));
+  return [...opened.filter((t) => live.some((s) => s.id === t.adopt)), ...started];
 }
