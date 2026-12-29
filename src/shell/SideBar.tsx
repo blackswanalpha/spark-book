@@ -16,6 +16,7 @@ import {
   Component, Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type ReactNode,
 } from "react";
+import { Logo } from "@ui/Logo";
 import { Icon } from "@ui/Icon";
 import { FileIcon } from "@ui/FileIcon";
 import { Spinner as Loader } from "@ui/Loader";
@@ -73,7 +74,7 @@ export function SideBar({ onOpen, activePath, onRequestOpenFolder, onInfo, onErr
   return (
     <div className="sidebar">
       <header className="sidebar__head" data-tauri-drag-region>
-        <img src="/spark-mark.svg" alt="" width={18} height={18} data-tauri-drag-region />
+        <Logo height={18} />
         <span className="sidebar__brand" data-tauri-drag-region>sparkBook</span>
         <button type="button" className="icon-btn" aria-label="Hide sidebar" title="Hide sidebar (Ctrl+B)" onClick={onCollapse}>
           <Icon name="sidebar-toggle" size={15} />

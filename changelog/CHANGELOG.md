@@ -8,6 +8,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+A new logo, and an opening screen that moves.
+
+### Changed
+
+- **The logo is a capital B with a spark cut into it**, on the desktop, in the taskbar, in the sidebar and on the opening screen. The app icon and the mark inside the app were two different stars. In the app it takes the colour of the theme.
+- **The opening screen moves while your session loads.** The B lands, the spark spins into it and turns, then grows over the window. Loading does not wait for it: the app takes keys and clicks from the moment it is ready, and with reduced motion the screen is gone at once.
+
 ---
 
 ## [0.12.0] — 2026-12-29
