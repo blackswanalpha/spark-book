@@ -5,7 +5,7 @@
    it crops media to, where its feed stops the text, and what becomes
    clickable. Drawn in the app's own type and colours.
    ============================================================ */
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
 import { Kbd } from "@ui/Kbd";
@@ -123,7 +123,9 @@ function Body({ platform, post, posts, copied, titleCopied, onCopy, onCopyTitle,
 /** How the feed ends a text it cuts. */
 const MORE: Partial<Record<PlatformId, string>> = { facebook: "See more" };
 
-function Text({ platform, text }: { platform: PlatformId; text: string }) {
+/** Finding what is clickable takes milliseconds in a long text, so a key in
+    another field, or in another part of the thread, does not ask again. */
+const Text = memo(function Text({ platform, text }: { platform: PlatformId; text: string }) {
   const [open, setOpen] = useState(false);
   if (!text) return null;
   const { overflow } = measure(platform, text);
@@ -152,7 +154,7 @@ function Text({ platform, text }: { platform: PlatformId; text: string }) {
       )}
     </p>
   );
-}
+});
 
 /* ---------- Media ---------- */
 

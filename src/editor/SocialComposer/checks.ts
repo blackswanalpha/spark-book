@@ -2,7 +2,7 @@
    sparkBook · src/editor/SocialComposer/checks.ts
    What to tell the author about a post on one platform.
    ============================================================ */
-import { findAllMarks, measure, PLATFORMS, type Fact, type PlatformId, type Ratios } from "@/content/platforms";
+import { findAllMarks, measure, PLATFORMS, type Fact, type Mark, type PlatformId, type Ratios } from "@/content/platforms";
 import { textFor, titleOver, type Post } from "@/content/post";
 
 export interface MediaFacts {
@@ -40,12 +40,20 @@ export function ratioLabel(ratio: number): string {
 const SLACK = 1.01;
 const fits = (ratio: number, { min, max }: Ratios) => ratio * SLACK >= min && ratio <= max * SLACK;
 
+/** The platforms mostly share one text, and to find its links and hashtags
+    takes milliseconds when it is long. Kept for the next one that asks. */
+let found: { text: string; marks: Mark[] } = { text: "", marks: [] };
+function marksOf(text: string): Mark[] {
+  if (found.text !== text) found = { text, marks: findAllMarks(text) };
+  return found.marks;
+}
+
 export function notesFor(platform: PlatformId, post: Post, media: MediaFacts[]): Note[] {
   const { name, text: limit, title, fold, hashtags, links, marks, threads, media: rules } = PLATFORMS[platform];
   const text = textFor(post, platform);
   const { count, over, posts } = measure(platform, text);
-  const found = findAllMarks(text);
-  const total = (kind: string) => found.filter((m) => m.kind === kind).length;
+  const all = marksOf(text);
+  const total = (kind: string) => all.filter((m) => m.kind === kind).length;
   const notes: Note[] = [];
   const say = (id: string, tone: Note["tone"], line: string) => notes.push({ id, tone, text: line });
 

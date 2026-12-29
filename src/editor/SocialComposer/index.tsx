@@ -4,7 +4,7 @@
    Writes one post for several platforms, over a `*.post.md` file. It
    ends at the clipboard: posting is done on the platform's own page.
    ============================================================ */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDocs } from "@store/documents";
 import { keep, recall, useKept } from "@editor/shared/kept";
 import { Button } from "@ui/Button";
@@ -70,6 +70,7 @@ function Composer({ docId }: { docId: string }) {
   const path = useDocs((s) => s.docs[docId]?.path ?? null);
   const { post, type, commit, flush } = usePostDraft(docId);
   const root = useRef<HTMLDivElement>(null);
+  const id = useId();
   useWidthSteps(root, WIDTHS);
   const box = useRef<HTMLTextAreaElement>(null);
   const title = useRef<HTMLInputElement>(null);
@@ -347,7 +348,7 @@ function Composer({ docId }: { docId: string }) {
                       <button key={p} type="button" className="soc-chip" aria-pressed={p === inView}
                         aria-label={`Preview ${PLATFORMS[p].name}`} title={PLATFORMS[p].name}
                         onClick={() => { setLooked(p); if (tab !== "all") choose(p); }}>
-                        {p === inView && <motion.i className="soc__chosen" {...chosenMark("post-preview")} />}
+                        {p === inView && <motion.i className="soc__chosen" {...chosenMark(id)} />}
                         <Icon name={PLATFORMS[p].icon} size={16} />
                       </button>
                     ))}
@@ -376,6 +377,7 @@ const TONES: Note["tone"][] = ["danger", "warning", "info"];
 function TabStrip({ tab, post, onChoose }: { tab: Tab; post: Post; onChoose: (tab: Tab) => void }) {
   const tabs: Tab[] = ["all", ...post.platforms];
   const strip = useRef<HTMLDivElement>(null);
+  const id = useId();
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const at = tabs.indexOf(tab);
@@ -394,7 +396,7 @@ function TabStrip({ tab, post, onChoose }: { tab: Tab; post: Post; onChoose: (ta
         const common = { role: "tab", type: "button", className: "soc-tab", id: `soc-tab-${t}`, "aria-selected": on, "aria-controls": "soc-panel", tabIndex: on ? 0 : -1, onClick: () => onChoose(t) } as const;
         // Only when another tab is chosen: the counts change its width with
         // every letter.
-        const mark = on && <motion.i className="soc__chosen" {...chosenMark("post-text")} layoutDependency={tab} />;
+        const mark = on && <motion.i className="soc__chosen" {...chosenMark(id)} layoutDependency={tab} />;
         if (t === "all") return <button key={t} {...common}>{mark}All platforms</button>;
         const { name, icon, threads } = PLATFORMS[t];
         const { count, limit, over, posts } = measure(t, textFor(post, t));
