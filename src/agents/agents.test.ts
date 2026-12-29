@@ -89,6 +89,17 @@ describe("Claude", () => {
     expect((only(t).items[0] as Step).status).toBe("declined");
   });
 
+  it("shows what an edit would change, and not the lines it only quotes", () => {
+    const would = (old_string: string, new_string: string) => {
+      const ask = turn(["out", { type: "control_request", request_id: "r-3", request: {
+      subtype: "can_use_tool", tool_name: "Edit", input: { file_path: "/home/me/harbor/sync.ts", old_string, new_string } } }]).asks[0];
+      return ask.kind === "approve" && ask.detail;
+    };
+    expect(would("start\nold\n}", "start\nnew\nmore\n}")).toBe(" start\n-old\n+new\n+more\n }");
+    expect(would("a\na", "a\na\na")).toBe(" a\n a\n+a");
+    expect(would("gone", "")).toBe("-gone");
+  });
+
   it("puts a question to the user with its choices", () => {
     const question = { question: "Which queue?", header: "Queue", multiSelect: false, options: [{ label: "Disk", description: "Kept" }] };
     const t = turn(["out", { type: "control_request", request_id: "r-2", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", input: { questions: [question] } } }]);

@@ -19,6 +19,7 @@ import { useThreads, type ThreadInfo } from "@store/threads";
 import { useTalks } from "../../agents/runtime";
 import { Desk } from "./Desk";
 import { ModeSwitch } from "./ModeSwitch";
+import { ThreadDialogs, mayEndAgents } from "./ThreadDialogs";
 
 const project = (name: string) => ({ id: `/${name}`, rootPath: `/${name}`, name, lastOpened: 1 });
 const info = (over: Partial<ThreadInfo> = {}): ThreadInfo => ({
@@ -197,4 +198,33 @@ it("the switch says how many threads wait, and remembers the side", () => {
   fireEvent.click(screen.getByRole("button", { name: "Desktop, 1 thread waiting" }));
   expect(useSettings.getState().settings.workspace.mode).toBe("desktop");
   act(() => useSettings.getState().setMode("terminal"));
+});
+
+describe("quitting", () => {
+  it("does not ask when no agent works", async () => {
+    useThreads.setState({ threads: [info()] });
+    expect(await mayEndAgents()).toBe(true);
+  });
+
+  it("asks when one does, and quits only on a yes", async () => {
+    useThreads.setState({ threads: [info({ stand: "working" })] });
+    render(<ThreadDialogs />);
+    let first!: Promise<boolean>, second!: Promise<boolean>;
+    act(() => { first = mayEndAgents(); });
+    expect(screen.getByRole("dialog", { name: "Quit while agents work?" }).textContent).toContain("1 thread will stop");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await first).toBe(false);
+    act(() => { second = mayEndAgents(); });
+    fireEvent.click(screen.getByRole("button", { name: "Quit" }));
+    expect(await second).toBe(true);
+  });
+
+  it("leaves no earlier question without an answer", async () => {
+    useThreads.setState({ threads: [info({ stand: "waiting" })] });
+    render(<ThreadDialogs />);
+    let first!: Promise<boolean>;
+    act(() => { first = mayEndAgents(); void mayEndAgents(); });
+    expect(await Promise.race([first, new Promise((r) => setTimeout(r, 50, "never"))])).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  });
 });

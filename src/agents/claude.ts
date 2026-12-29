@@ -104,10 +104,22 @@ function readAsk(d: Draft, id: string, request: Json, t: number) {
 
 /** What an edit would do, before it is allowed. */
 function proposed(tool: string, input: Json): string {
-  const lines = (v: unknown, sign: string) => (str(v) ? str(v).split("\n").map((l) => sign + l).join("\n") : "");
-  if (tool === "Write") return lines(input.content, "+");
+  const lines = (v: unknown) => (str(v) ? str(v).split("\n") : []);
+  const signed = (ls: string[], sign: string) => ls.map((l) => sign + l);
+  if (tool === "Write") return signed(lines(input.content), "+").join("\n");
   const edits = tool === "MultiEdit" ? list(input.edits) : [input];
-  return edits.map((e) => [lines(e.old_string, "-"), lines(e.new_string ?? e.new_source, "+")].filter(Boolean).join("\n")).join("\n");
+  return edits.flatMap((e) => {
+    const was = lines(e.old_string), is = lines(e.new_string ?? e.new_source);
+    // An edit quotes the lines around it to say where it goes. Those stay.
+    const most = Math.min(was.length, is.length);
+    let head = 0, tail = 0;
+    while (head < most && was[head] === is[head]) head++;
+    while (tail < most - head && was[was.length - 1 - tail] === is[is.length - 1 - tail]) tail++;
+    return [
+      ...signed(was.slice(0, head), " "), ...signed(was.slice(head, was.length - tail), "-"),
+      ...signed(is.slice(head, is.length - tail), "+"), ...signed(was.slice(was.length - tail), " "),
+    ];
+  }).join("\n");
 }
 
 function readAssistant(d: Draft, m: Json, t: number) {

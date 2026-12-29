@@ -26,6 +26,8 @@ function answerQuit(quit: boolean) {
 /** Whether agents at work may be ended. Yes at once when there are none. */
 export function mayEndAgents(): Promise<boolean> {
   if (!workingThreads().length) return Promise.resolve(true);
+  // Asked again while it still asks: the earlier close waits no longer.
+  useAsked.getState().answer?.(false);
   return new Promise((answer) => useAsked.setState({ what: "quit", answer }));
 }
 
