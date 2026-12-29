@@ -2,13 +2,14 @@
    Pure pieces of the media players: clock formatting, key map, peaks,
    tag reading and the remembered state. */
 import { describe, it, expect, beforeEach } from "vitest";
-import { formatTime, formatRate, stepRate, snapFps } from "./time";
-import { keyToAction } from "./keymap";
+import { formatTime, formatRate, formatRemaining, stepRate, snapFps, estimateFps, evenStart, frameIndex } from "./time";
+import { keyToAction, repeats } from "./keymap";
+import { moveMark } from "./useTransport";
 import { computePeaks, resamplePeaks } from "./peaks";
 import { readTags } from "./tags";
 import { loadPrefs, savePrefs, loadResume, saveResume, RESUME_LIMIT } from "./prefs";
 import { describeMediaError } from "./source";
-import { dirOf } from "./videoHooks";
+import { dirOf } from "./paths";
 
 describe("formatTime", () => {
   it("formats minutes and hours", () => {
@@ -23,6 +24,61 @@ describe("formatTime", () => {
     expect(formatTime(NaN)).toBe("--:--");
     expect(formatTime(Infinity)).toBe("--:--");
     expect(formatTime(-5)).toBe("-0:05");
+  });
+});
+
+describe("the clock at the edges", () => {
+  it("never shows sixty seconds, and never rounds up to a second that has not come", () => {
+    expect(formatTime(59.999)).toBe("0:59");
+    expect(formatTime(60)).toBe("1:00");
+    expect(formatTime(3599.9999)).toBe("59:59");
+  });
+  it("counts down to zero and stops there", () => {
+    expect(formatRemaining(58, 60)).toBe("-0:02");
+    expect(formatRemaining(60.04, 60)).toBe("-0:00");
+  });
+});
+
+describe("estimateFps", () => {
+  const times = (fps: number, n: number, round = (t: number) => t) => Array.from({ length: n }, (_, i) => round(i / fps));
+  const toMs = (t: number) => Math.round(t * 1000) / 1000;
+  it("is not fooled by times rounded to a millisecond", () => {
+    for (const fps of [24, 25, 30, 50, 60]) expect(estimateFps(times(fps, 40, toMs))).toBe(fps);
+    expect(estimateFps(times(30000 / 1001, 40, toMs))).toBe(29.97);
+  });
+  it("is not fooled by frames that were dropped", () => {
+    expect(estimateFps(times(25, 60).filter((_, i) => i % 7 !== 3))).toBe(25);
+  });
+  it("waits for enough frames", () => {
+    expect(estimateFps(times(25, 5))).toBeNull();
+  });
+});
+
+describe("the frame at a time", () => {
+  it("is the one that started last, also when its start was rounded down", () => {
+    const starts = Float64Array.of(0, 0.041708, 0.2, 0.241708);
+    expect([0, 0.0416, 0.042, 0.1, 0.1994, 0.2, 9].map((t) => frameIndex(starts, t))).toEqual([0, 1, 1, 1, 1, 2, 3]);
+  });
+  it("is found by the rate alone, to the end of a long film", () => {
+    expect(evenStart(10.06, 25)).toBeCloseTo(10.04, 6);
+    expect(evenStart(10.04, 25)).toBeCloseTo(10.04, 6);
+    // 23.976 as stated is 24000/1001 as filmed.
+    const start = (170_000 * 1001) / 24000;
+    expect(evenStart(start, 23.976)).toBeCloseTo(start, 6);
+    expect(evenStart(start + 0.02, 23.976)).toBeCloseTo(start, 6);
+  });
+});
+
+describe("moveMark", () => {
+  const none = { in: null, out: null };
+  it("sets either end", () => {
+    expect(moveMark(none, "in", 2)).toEqual({ in: 2, out: null });
+    expect(moveMark({ in: 2, out: null }, "out", 5)).toEqual({ in: 2, out: 5 });
+  });
+  it("drops the other end when they would cross", () => {
+    expect(moveMark({ in: 2, out: 5 }, "in", 7)).toEqual({ in: 7, out: null });
+    expect(moveMark({ in: 2, out: 5 }, "out", 1)).toEqual({ in: null, out: 1 });
+    expect(moveMark({ in: 2, out: 5 }, "out", 2)).toEqual({ in: null, out: 2 });
   });
 });
 
@@ -46,12 +102,13 @@ describe("rates", () => {
 });
 
 describe("keyToAction", () => {
-  it("maps the YouTube-style keys", () => {
+  it("maps the playback keys", () => {
     expect(keyToAction({ key: " " }, "video")).toEqual({ type: "toggle" });
     expect(keyToAction({ key: "K" }, "video")).toEqual({ type: "toggle" });
     expect(keyToAction({ key: "ArrowRight" }, "video")).toEqual({ type: "seekBy", seconds: 5 });
     expect(keyToAction({ key: "ArrowLeft", shiftKey: true }, "video")).toEqual({ type: "seekBy", seconds: -1 });
-    expect(keyToAction({ key: "l" }, "audio")).toEqual({ type: "seekBy", seconds: 10 });
+    expect(keyToAction({ key: "j" }, "video")).toEqual({ type: "shuttle", dir: -1 });
+    expect(keyToAction({ key: "l" }, "audio")).toEqual({ type: "shuttle", dir: 1 });
     expect(keyToAction({ key: "7" }, "video")).toEqual({ type: "seekFraction", fraction: 0.7 });
     expect(keyToAction({ key: ">" }, "video")).toEqual({ type: "rate", dir: 1 });
   });
@@ -60,9 +117,19 @@ describe("keyToAction", () => {
     expect(keyToAction({ key: "k", metaKey: true }, "video")).toBeNull();
     expect(keyToAction({ key: "ArrowLeft", altKey: true }, "video")).toBeNull();
   });
+  it("takes the brackets from AltGr, where many keyboards have them", () => {
+    expect(keyToAction({ key: "[", ctrlKey: true, altKey: true }, "video")).toEqual({ type: "goNote", dir: -1 });
+    expect(keyToAction({ key: "]" }, "audio")).toEqual({ type: "goNote", dir: 1 });
+  });
+  it("repeats movement and nothing else", () => {
+    const held = (key: string) => repeats(keyToAction({ key }, "video")!);
+    expect([".", "ArrowRight", "ArrowUp", "]"].every(held)).toBe(true);
+    expect([" ", "n", "i", "s", "l", "f", "m"].some(held)).toBe(false);
+  });
   it("gives audio no picture controls", () => {
     expect(keyToAction({ key: "f" }, "audio")).toBeNull();
-    expect(keyToAction({ key: "c" }, "audio")).toBeNull();
+    expect(keyToAction({ key: "v" }, "audio")).toBeNull();
+    expect(keyToAction({ key: "s" }, "audio")).toBeNull();
     expect(keyToAction({ key: "." }, "audio")).toBeNull();
     expect(keyToAction({ key: "f" }, "video")).toEqual({ type: "fullscreen" });
   });

@@ -22,6 +22,10 @@
   flex-wrap: wrap;
 }
 .anim__group { display: flex; align-items: center; gap: 4px; }
+.anim__group--fields { gap: var(--sp-3); }
+.anim__scenepop { display: grid; gap: var(--sp-2); padding: var(--sp-3); }
+.anim__scenepop .anim__field > span:first-child { flex: 1; }
+.anim__scenepop .colorfield { justify-content: flex-end; }
 .anim__sep { width: 1px; align-self: stretch; margin: 2px 0; background: var(--border); }
 .anim__spacer { flex: 1; }
 
@@ -43,30 +47,27 @@
 }
 .anim__field--stack { flex-direction: column; align-items: stretch; gap: 3px; }
 .anim__field > em { font-style: normal; opacity: 0.7; }
-.anim__field input[type="number"] { width: 64px; }
-.anim__field input[type="text"] { width: 100%; }
-.anim__field input[type="color"] {
-  width: 26px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: none;
-  cursor: pointer;
-}
+.anim__field input[type="number"] { width: 60px; }
+.anim__field--stack input[type="text"] { width: 100%; }
 .anim__field input[type="text"],
 .anim__field input[type="number"],
 .anim__field select,
 .anim__layername,
-.anim__propRow input {
+.anim__propRow input[type="number"] {
+  height: 22px;
   background: var(--surface-1);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 3px 6px;
+  padding: 0 6px;
   font-size: var(--size-xs);
   font-family: inherit;
+  font-variant-numeric: tabular-nums;
 }
+.anim__field input:hover,
+.anim__field select:hover,
+.anim__layername:hover,
+.anim__propRow input:hover { border-color: var(--border-strong); }
 
 .anim__check {
   display: flex;
@@ -78,6 +79,15 @@
 }
 .anim__check input { accent-color: var(--accent); }
 
+.anim--error {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--sp-3);
+  color: var(--text-muted);
+  font-size: var(--size-sm);
+}
+.anim--error p { margin: 0; max-width: 44ch; text-align: center; }
 .anim__notice {
   display: flex;
   align-items: center;
@@ -87,6 +97,7 @@
   color: var(--text);
   border-bottom: 1px solid var(--border);
   font-size: var(--size-xs);
+  animation: m-drop var(--t-med) var(--ease-out);
 }
 .anim__notice button {
   margin-left: auto;
@@ -102,7 +113,7 @@
 /* ---------- Body ---------- */
 .anim__body {
   display: grid;
-  grid-template-columns: 190px 1fr 240px;
+  grid-template: minmax(0, 1fr) / 190px minmax(0, 1fr) 240px;
   flex: 1;
   min-height: 0;
 }
@@ -121,10 +132,8 @@
 
 .anim__panelhead h3 {
   margin: 0 0 var(--sp-2);
-  font-size: 11px;
+  font-size: var(--size-sm);
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-muted);
 }
 .anim__hint {
@@ -138,6 +147,7 @@
 .anim__layerlist { list-style: none; margin: 0; padding: 0; }
 .anim__layeritem {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   padding: 3px 4px;
@@ -153,6 +163,15 @@
   background: transparent;
 }
 .anim__layername:focus { border-color: var(--border); background: var(--surface-1); }
+/* On a line of its own, under the name: the two do not fit side by side. */
+.anim__layerkind {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding: 0 4px 2px 54px;
+  overflow-wrap: anywhere;
+  font-size: var(--size-xs);
+  color: var(--text-muted);
+}
 .anim__empty { font-size: var(--size-xs); color: var(--text-faint); padding: var(--sp-2) 0; }
 
 .anim__iconbtn {
@@ -160,6 +179,7 @@
   place-items: center;
   width: 20px;
   height: 20px;
+  padding: 0;
   flex: none;
   border: 0;
   border-radius: 4px;
@@ -168,6 +188,7 @@
   cursor: pointer;
 }
 .anim__iconbtn:hover { background: var(--surface-3); color: var(--text); }
+.anim__layeritem .anim__iconbtn svg { animation: m-pop var(--t-fast) var(--ease-out); }
 
 .anim__layeractions {
   display: flex;
@@ -192,6 +213,13 @@
   box-shadow: 0 4px 26px rgba(0, 0, 0, 0.28);
   touch-action: none;
 }
+.anim__selection { animation: m-fade var(--t-fast) var(--ease-out); }
+.anim__handle {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: scale var(--t-fast) var(--ease-out);
+}
+.anim__handle:hover { scale: 1.35; }
 
 /* ---------- Properties ---------- */
 .anim__divider {
@@ -200,7 +228,7 @@
   margin: var(--sp-2) 0;
 }
 .anim__props .anim__field { margin-bottom: 6px; }
-.anim__props .anim__field > span { min-width: 54px; }
+.anim__props .anim__field > span:first-child { flex: 1; }
 
 .anim__propRow {
   display: flex;
@@ -214,21 +242,16 @@
   color: var(--text-muted);
 }
 .anim__propRow input[type="number"] { width: 74px; }
-.anim__propRow input[type="color"] {
-  width: 32px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: none;
-  cursor: pointer;
-}
+.anim__insource { width: 74px; font-size: var(--size-xs); color: var(--text-muted); }
+/* An easing from the file can be a long text. */
+.anim__field select { max-width: 130px; }
 
 .anim__keybtn {
   display: grid;
   place-items: center;
   width: 20px;
   height: 20px;
+  padding: 0;
   flex: none;
   border: 1px solid transparent;
   border-radius: 4px;
@@ -240,6 +263,7 @@
 /* Outlined = the property is animated; filled = a key sits at the playhead. */
 .anim__keybtn.is-animated { color: var(--accent); }
 .anim__keybtn.is-keyed { background: var(--accent); color: var(--accent-fg); }
+.anim__keybtn.is-keyed svg { animation: m-tick var(--t-med) var(--ease-out); }
 
 /* ---------- Timeline ---------- */
 .anim__timeline {
@@ -258,10 +282,8 @@
   border-bottom: 1px solid var(--border);
 }
 .anim__tltitle {
-  font-size: 11px;
+  font-size: var(--size-sm);
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-muted);
 }
 .anim__tlhint { font-size: var(--size-xs); color: var(--text-faint); }
@@ -282,10 +304,8 @@
   display: flex;
   align-items: center;
   padding: 0 var(--sp-2);
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-faint);
+  font-size: var(--size-sm);
+  color: var(--text-muted);
   border-bottom: 1px solid var(--border);
 }
 .anim__tlrowlabel {
@@ -308,17 +328,21 @@
   padding: 0 var(--sp-2) 0 24px;
   font-size: 10px;
   color: var(--text-muted);
+  animation: m-drop var(--t-fast) var(--ease-out);
 }
 .anim__tlproplabel--muted { color: var(--text-faint); font-style: italic; }
 
 .anim__tltracks { position: relative; min-width: 0; }
+/* Room beside 0% and 100% for a whole key, and for the time at the end.
+   As borders, so that both percentages and the row's colour still fit. */
+.anim__tlruler,
+.anim__tlrow { border: 0 solid transparent; border-width: 0 26px 0 10px; }
 .anim__tlruler {
   position: relative;
   height: 24px;
-  border-bottom: 1px solid var(--border);
+  box-shadow: inset 0 -1px var(--border);
   background: var(--surface-1);
   cursor: ew-resize;
-  overflow: hidden;
   touch-action: none;
 }
 .anim__tick {
@@ -329,8 +353,8 @@
   align-items: center;
   padding-left: 3px;
   border-left: 1px solid var(--border);
-  font-size: 9px;
-  color: var(--text-faint);
+  font-size: 10px;
+  color: var(--text-muted);
   pointer-events: none;
   font-variant-numeric: tabular-nums;
 }
@@ -360,7 +384,7 @@
 }
 .anim__tlrow:hover { background: var(--surface-1); }
 .anim__tlrow.is-active { background: var(--accent-soft); }
-.anim__tlrow--prop { height: 20px; background: var(--surface-1); }
+.anim__tlrow--prop { height: 20px; background: var(--surface-1); animation: m-drop var(--t-fast) var(--ease-out); }
 
 .anim__kf {
   position: absolute;
@@ -372,28 +396,40 @@
   border: 1px solid var(--surface-1);
   transform: rotate(45deg);
   cursor: ew-resize;
+  touch-action: none;
+  animation: m-tick var(--t-med) var(--ease-out);
+  transition: scale var(--t-fast) var(--ease-out), background-color var(--t-fast) var(--ease);
 }
-.anim__kf--summary { background: var(--text-muted); cursor: pointer; }
+.anim__kf:hover { scale: 1.3; }
+.anim__kf.is-held { scale: 1.5; }
+.anim__kf--summary { background: var(--text-muted); }
 .anim__kf.is-current { background: var(--danger); }
 
 .anim__easingbar {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
+  /* As high without a key at the playhead, or the stage moves in play. */
+  min-height: 35px;
   padding: 4px var(--sp-3);
   border-top: 1px solid var(--border);
   background: var(--surface-1);
   flex-wrap: wrap;
 }
 .anim__easinglabel {
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-faint);
+  font-size: var(--size-sm);
+  color: var(--text-muted);
 }
 
-@media (max-width: 900px) {
-  .anim__body { grid-template-columns: 150px 1fr 200px; }
-  .anim__tlgrid { grid-template-columns: 150px 1fr; }
-  .anim__tlhint { display: none; }
-}
+/* ---------- Narrow ---------- */
+.anim:not([data-room="wide"]) .anim__tlhint { display: none; }
+.anim[data-room="narrow"] .anim__body { grid-template-columns: 150px minmax(0, 1fr) 220px; }
+.anim[data-room="narrow"] .anim__tlgrid { grid-template-columns: 150px 1fr; }
+/* Too narrow for three columns: the stage goes on top. */
+.anim[data-room="tight"] .anim__body { grid-template: minmax(0, 1fr) minmax(0, 45%) / 130px minmax(0, 1fr); }
+.anim[data-room="tight"] .anim__stagewrap { grid-area: 1 / 1 / 2 / 3; padding: var(--sp-2); border-bottom: 1px solid var(--border); }
+.anim[data-room="tight"] .anim__tlgrid { grid-template-columns: 130px 1fr; }
+.anim[data-room="tight"] .anim__topbar { gap: 4px; padding-inline: 4px; }
+.anim[data-room="tight"] .anim__group { gap: 0; }
+.anim[data-room="tight"] .btn--sm { --btn-px: 6px; }
+.anim[data-room="tight"] .anim__sep { display: none; }

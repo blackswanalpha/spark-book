@@ -33,12 +33,12 @@ function buildTheme(name: string, bg: string, fg: string, c: Record<string, stri
 }
 
 export const themeTokens = {
-  light: buildTheme("spark-light", "#ffffff", "#171b21", {
-    comment: "#616a78", keyword: "#8b1a8b", string: "#146c2e", number: "#9a4d06",
-    func: "#1f5ed0", tag: "#b3261e", type: "#0e6f68", attr: "#5f4327", regex: "#a8265c",
+  light: buildTheme("spark-light", "#ffffff", "#18181b", {
+    comment: "#64646f", keyword: "#8b1a8b", string: "#146c2e", number: "#9a4d06",
+    func: "#1d4fd7", tag: "#b3261e", type: "#0e6f68", attr: "#5f4327", regex: "#a8265c",
   }),
-  dark: buildTheme("spark-dark", "#181c23", "#e8ebf0", {
-    comment: "#8b95a3", keyword: "#d8b4fe", string: "#86e08e", number: "#ffc078",
+  dark: buildTheme("spark-dark", "#0b0b0d", "#ededf0", {
+    comment: "#8b8b96", keyword: "#d8b4fe", string: "#86e08e", number: "#ffc078",
     func: "#83c3ff", tag: "#ff8f86", type: "#6fdcc8", attr: "#cfd67a", regex: "#ff9ec4",
   }),
   navy: buildTheme("spark-navy", "#0e1c30", "#e9f1ff", {

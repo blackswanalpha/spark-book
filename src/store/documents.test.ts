@@ -2,6 +2,9 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 vi.mock("@bridge/commands", () => ({
+  // Nothing on disk to compare with. documents.disk.test.ts has a disk.
+  readFile: vi.fn(async () => { throw { kind: "NotFound" }; }),
+  readFileBase64: vi.fn(async () => { throw { kind: "NotFound" }; }),
   writeFile: vi.fn(async (_path, _contents) => ({
     path: _path,
     bytes: _contents.length,
@@ -21,7 +24,7 @@ vi.mock("@bridge/commands", () => ({
   copyPath: vi.fn(async () => undefined),
 }));
 
-import { useDocs, basename, isBinaryMode, isStreamMode, switchableModes } from "./documents";
+import { useDocs, basename, isBinaryMode, isStreamMode, switchableModes, viewsOf, type DocMode } from "./documents";
 import { writeFile, writeFileBase64, saveFileDialog, recentsAdd, copyPath } from "@bridge/commands";
 
 const mockedWriteFile = vi.mocked(writeFile);
@@ -324,12 +327,25 @@ describe("binary documents", () => {
     expect(useDocs.getState().docs[id].mode).toBe("pdf");
   });
 
+  it("offers the SVG editor only for an SVG", () => {
+    const offered = (raw: string) => switchableModes({ name: "a.txt", mode: "code", raw, binary: false }).includes("svg");
+    expect(offered("<svg xmlns='x'></svg>")).toBe(true);
+    expect(offered("<?xml version='1.0'?>\n<!-- made by hand -->\n<svg>")).toBe(true);
+    expect(offered("# Notes about <svg>")).toBe(false);
+    expect(offered("<svgfoo>")).toBe(false);
+  });
+
   it("lists the surfaces each kind of document can switch to", () => {
-    expect(switchableModes({ mode: "markdown", binary: false })).toEqual(["markdown", "rich", "code", "html", "svg"]);
-    expect(switchableModes({ mode: "image", binary: true })).toEqual(["image", "imageedit"]);
-    expect(switchableModes({ mode: "pdf", binary: true })).toEqual(["pdf"]);
-    expect(switchableModes({ mode: "video", binary: true })).toEqual(["video"]);
-    expect(switchableModes({ mode: "animation", binary: false })).toEqual(["animation", "code"]);
+    const modes = (name: string, mode: DocMode, raw = "", binary = false) => switchableModes({ name, mode, raw, binary });
+    expect(modes("a.md", "markdown")).toEqual(["markdown", "rich", "code", "html"]);
+    expect(modes("a.png", "image", "", true)).toEqual(["image", "imageedit"]);
+    expect(modes("a.pdf", "pdf", "", true)).toEqual(["pdf"]);
+    expect(modes("a.mp4", "video", "", true)).toEqual(["video"]);
+    expect(modes("a.sparkanim", "animation")).toEqual(["animation", "code"]);
+    // Shown as its source, it can still go back.
+    expect(modes("a.sparkanim", "code")).toEqual(["animation", "code"]);
+    expect(modes("launch.post.md", "code")).toEqual(["social", "markdown", "code"]);
+    expect(modes("teaser.shots.md", "storyboard")).toEqual(["storyboard", "markdown", "code"]);
   });
 });
 
@@ -379,5 +395,68 @@ describe("streamed documents (video, audio)", () => {
     const img = useDocs.getState().open({ name: "a.png", mode: "image", raw: "QUJD" });
     useDocs.getState().setMode(img, "video");
     expect(useDocs.getState().docs[img].mode).toBe("image");
+  });
+});
+
+describe("undo history", () => {
+  it("takes changes in a row with one name as one step, until a pause or another change", () => {
+    vi.useFakeTimers();
+    try {
+      const id = useDocs.getState().open({ name: "a.svg", raw: "0" });
+      const set = (raw: string, run?: string) => useDocs.getState().setRaw(id, raw, run);
+      const steps = () => useDocs.getState().history[id].past.map((p) => p.raw);
+      for (const raw of ["1", "12", "120"]) { set(raw, "width"); vi.advanceTimersByTime(300); }
+      expect(steps()).toEqual(["0"]);
+      set("red", "fill");
+      set("moved");
+      set("121", "width");
+      vi.advanceTimersByTime(1000);
+      set("122", "width");
+      expect(steps()).toEqual(["0", "120", "red", "moved", "121"]);
+      useDocs.getState().undo(id);
+      // What comes after an undo is a step of its own.
+      set("123", "width");
+      expect(steps()).toEqual(["0", "120", "red", "moved", "121"]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("does not hold a hundred copies of a large file", () => {
+    useDocs.setState({ docs: {}, order: [], active: null, history: {} });
+    const big = "x".repeat(3_000_000);
+    const id = useDocs.getState().open({ path: "/big.svg", name: "big.svg", raw: big, mode: "svg" });
+    for (let i = 0; i < 60; i++) useDocs.getState().setRaw(id, big + i);
+    const { past } = useDocs.getState().history[id];
+    expect(past.reduce((n, p) => n + p.raw.length, 0)).toBeLessThanOrEqual(20_000_000);
+    useDocs.getState().undo(id);
+    expect(useDocs.getState().docs[id].raw).toBe(big + 58);
+  });
+
+  it("always keeps one step back, however large the file, and a hundred for a small one", () => {
+    useDocs.setState({ docs: {}, order: [], active: null, history: {} });
+    const huge = "x".repeat(21_000_000);
+    const id = useDocs.getState().open({ path: "/huge.svg", name: "huge.svg", raw: huge, mode: "svg" });
+    useDocs.getState().setRaw(id, "small");
+    useDocs.getState().undo(id);
+    expect(useDocs.getState().docs[id].raw.length).toBe(huge.length);
+    for (let i = 0; i < 150; i++) useDocs.getState().setRaw(id, `v${i}`);
+    expect(useDocs.getState().history[id].past).toHaveLength(100);
+  });
+});
+
+describe("viewsOf", () => {
+  const views = (name: string, mode: DocMode, raw = "") => viewsOf({ name, mode, raw, binary: isBinaryMode(mode) });
+  it.each<[string, DocMode, DocMode[]]>([
+    ["app.ts", "code", ["code"]],
+    ["notes.md", "markdown", ["markdown", "rich", "code"]],
+    ["index.html", "html", ["code", "html"]],
+    ["a.post.md", "social", ["social", "markdown", "code"]],
+    ["photo.png", "image", ["image", "imageedit"]],
+    ["clip.mp4", "video", ["video"]],
+    ["scene.sparkanim", "animation", ["animation", "code"]],
+  ])("offers %s only what suits it", (name, mode, expected) => {
+    expect([...views(name, mode)].sort()).toEqual([...expected].sort());
+  });
+  it("keeps the view the user put the file in", () => {
+    expect(views("app.ts", "markdown")).toContain("markdown");
   });
 });

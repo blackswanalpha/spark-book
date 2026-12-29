@@ -143,6 +143,13 @@ export const ptyWrite = (id: string, data: string) => host<void>("pty_write", { 
 export const ptyResize = (id: string, rows: number, cols: number) =>
   host<void>("pty_resize", { id, rows, cols });
 export const ptyRefresh = (id: string) => host<void>("pty_refresh", { id });
+/**
+ * Say whether any view shows this terminal. A hidden one paints about once
+ * a second; its exit, bell, title and directory still arrive as they
+ * happen. Showing it again sends a full frame.
+ */
+export const ptySetVisible = (id: string, visible: boolean) =>
+  host<void>("pty_set_visible", { id, visible });
 export const ptyKill = (id: string) => host<void>("pty_kill", { id });
 /** Take over a live session from another window (the pop-out path). */
 export const ptyAdopt = (id: string) => host<PtySessionInfo>("pty_adopt", { id });
@@ -276,9 +283,9 @@ const clipboards = new Fanout<PtyClipboard>(["pty://clipboard"]);
 const bells = new Fanout<PtyBell>(["pty://bell"]);
 
 /**
- * Frames for one session. `pty://cursor` delivers the cheaper cursor-only
- * updates; both are handed to the same handler because the renderer
- * applies them identically.
+ * Frames for one session. `pty://cursor` delivers the cheaper updates that
+ * change no row (the cursor, the title, the directory); both are handed to
+ * the same handler because the renderer applies them identically.
  *
  * Subscribing by id rather than filtering in the handler is what lets the
  * fan-out above decode each frame once no matter how many tabs are open.

@@ -1,11 +1,11 @@
-//! Checkpoint: the projects the app knows about, and the windows that
-//! were on screen when it last quit.
+//! Checkpoint: the projects the app knows about, and what its window
+//! showed when it last quit.
 //!
-//! Every window writes here, so this module — not the renderer — is the
-//! authority. One mutex covers the tables, the label counter and the
-//! restore plan, which is what lets four windows autosave at the same
-//! moment without a lost update, and what makes "reopen the session"
-//! happen exactly once no matter how many windows ask.
+//! The host is the authority for the file, not the renderer. One mutex
+//! covers the tables and the restore plan, which is what makes "reopen the
+//! session" happen exactly once however often the renderer asks. Older
+//! versions had a window per project, so a file can hold several window
+//! rows; the plan hands out all of them.
 //!
 //! The rules are the ones stated in `src/store/checkpoint.ts`; the two
 //! implementations are kept in step deliberately, because the renderer
@@ -13,9 +13,7 @@
 //! vitest).
 //!
 //! What keeps it bounded: `MAX_WINDOWS` window rows, `MAX_PROJECTS`
-//! project rows, and `MAX_WORKSPACE_BYTES` per workspace blob. A row is
-//! dropped when its window is destroyed, unless the app is quitting —
-//! in which case the row is the session.
+//! project rows, and `MAX_WORKSPACE_BYTES` per workspace blob.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -23,17 +21,14 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
-
-use crate::HostError;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 pub const SCHEMA_VERSION: u32 = 1;
-/// Windows reopened on launch. Past this a restore is a fork bomb.
+/// Window rows read from an old file or kept in a new one.
 pub const MAX_WINDOWS: usize = 8;
 pub const MAX_PROJECTS: usize = 20;
 /// Serialized ceiling for one workspace snapshot.
 pub const MAX_WORKSPACE_BYTES: usize = 256 * 1024;
-pub const EDITOR_LABEL_PREFIX: &str = "editor-";
 pub const MAIN_LABEL: &str = "main";
 const FILE_NAME: &str = "checkpoint.json";
 
@@ -194,14 +189,9 @@ impl SaveAck {
 pub struct Inner {
     pub file: CheckpointFile,
     pub pending: Option<Vec<WindowRecord>>,
-    next_label: u64,
     next_order: u64,
+    /// From here on a write has to be on disk before the call returns.
     exiting: bool,
-    /// Labels whose windows are gone but whose rows were kept because
-    /// each was the last row standing. The Projects window outlives
-    /// every editor, so a window can open after the "last" one closed;
-    /// the kept row is then a ghost and goes when the new row arrives.
-    closed: HashSet<String>,
     path: Option<PathBuf>,
 }
 
@@ -215,9 +205,8 @@ fn blank(s: &Option<String>) -> Option<String> {
 
 impl Inner {
     /// Start a run from whatever was on disk. The previous run's windows
-    /// become the pending plan and the live table starts empty, so a
-    /// label is never reused across runs and a row left by a window that
-    /// crashed cannot outlive the run that made it.
+    /// become the pending plan and the live table starts empty, so a row
+    /// that nothing in this run writes cannot outlive the run that made it.
     pub fn open(raw: Option<Value>, now: i64) -> Self {
         let mut file = raw
             .and_then(|v| serde_json::from_value::<CheckpointFile>(v).ok())
@@ -235,6 +224,12 @@ impl Inner {
                 .then(b.last_opened.cmp(&a.last_opened))
         });
         file.projects.truncate(MAX_PROJECTS);
+        // The renderer counts its writes from 1 again on every launch, so
+        // last run's count would make the first ones of this run stale.
+        for p in &mut file.projects {
+            p.rev = 0;
+            p.writer.clear();
+        }
 
         let mut seen = HashSet::new();
         file.windows
@@ -252,27 +247,19 @@ impl Inner {
         Self {
             file,
             pending,
-            next_label: 1,
             next_order: 1,
             exiting: false,
-            closed: HashSet::new(),
             path: None,
         }
     }
 
     /// Hand out the previous run's window list. Exactly one caller per
-    /// run gets it; every later caller gets `None`, which is what stops
-    /// two windows from both reopening the session.
+    /// run gets it; every later caller gets `None`, so a reloaded page
+    /// does not reopen the session on top of itself.
     pub fn claim_restore(&mut self) -> Option<Vec<WindowRecord>> {
         let mut plan = self.pending.take()?;
         plan.truncate(MAX_WINDOWS);
         Some(plan)
-    }
-
-    pub fn allocate_label(&mut self) -> String {
-        let label = format!("{EDITOR_LABEL_PREFIX}{}", self.next_label);
-        self.next_label += 1;
-        label
     }
 
     /// Upsert one window row. A window is the only writer of its own
@@ -308,13 +295,7 @@ impl Inner {
         let rev = row.rev;
         match existing {
             Some(i) => self.file.windows[i] = row,
-            None => {
-                self.file.windows.push(row);
-                if !self.closed.is_empty() {
-                    let closed = std::mem::take(&mut self.closed);
-                    self.file.windows.retain(|w| !closed.contains(&w.label));
-                }
-            }
+            None => self.file.windows.push(row),
         }
 
         self.file.windows.sort_by_key(|w| w.order);
@@ -326,42 +307,6 @@ impl Inner {
         }
         self.file.updated_at = now;
         SaveAck::ok(rev)
-    }
-
-    /// Drop a window row.
-    ///
-    /// Two cases keep the row instead. While `exiting` the table *is*
-    /// the session being saved. And the last window standing is the one
-    /// whose closing quits the app: on most platforms its `Destroyed`
-    /// arrives before the runtime's exit event, so forgetting it here
-    /// would mean quitting from a single window always relaunched into
-    /// an empty one.
-    pub fn forget_window(&mut self, label: &str, now: i64) -> bool {
-        if self.exiting {
-            return false;
-        }
-        if self.file.windows.len() <= 1 {
-            if self.file.windows.iter().any(|w| w.label == label) {
-                self.closed.insert(label.to_string());
-            }
-            return false;
-        }
-        let before = self.file.windows.len();
-        self.file.windows.retain(|w| w.label != label);
-        if self.file.windows.len() == before {
-            return false;
-        }
-        self.file.updated_at = now;
-        true
-    }
-
-    pub fn mark_exiting(&mut self) {
-        self.exiting = true;
-    }
-
-    #[cfg(test)]
-    pub fn is_exiting(&self) -> bool {
-        self.exiting
     }
 
     /// Upsert one project row.
@@ -476,6 +421,58 @@ fn workspace_bytes(v: &Value) -> usize {
 
 /* ---------- Persistence ---------- */
 
+/// Puts the table on disk from a thread of its own. A write ends in an
+/// fsync, which on a busy disk takes long enough to see, and every
+/// autosave used to wait for one on the UI thread.
+#[derive(Default)]
+struct Disk {
+    /// The newest table not yet written. One that is still waiting when
+    /// the next arrives is never written at all.
+    next: Mutex<Option<(PathBuf, CheckpointFile)>>,
+    ready: Condvar,
+    /// Held while the file is written, so two writes cannot cross.
+    writing: Mutex<()>,
+    thread: OnceLock<()>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Disk {
+    fn write_soon(self: &Arc<Self>, path: PathBuf, table: CheckpointFile) {
+        *lock(&self.next) = Some((path, table));
+        self.ready.notify_one();
+        self.thread.get_or_init(|| {
+            let disk = self.clone();
+            std::thread::spawn(move || disk.serve());
+        });
+    }
+
+    fn serve(&self) {
+        loop {
+            let mut next = lock(&self.next);
+            while next.is_none() {
+                next = self.ready.wait(next).unwrap_or_else(|e| e.into_inner());
+            }
+            drop(next);
+            // The table is taken only once the file is free. Taken before,
+            // it could end up on top of a newer one from `write_now`.
+            let _writing = lock(&self.writing);
+            let newest = lock(&self.next).take();
+            if let Some((path, table)) = newest {
+                store(&path, &table);
+            }
+        }
+    }
+
+    fn write_now(&self, path: &Path, table: &CheckpointFile) {
+        let _writing = lock(&self.writing);
+        lock(&self.next).take();
+        store(path, table);
+    }
+}
+
 /// Write through a sibling temp file and rename over the target, so a
 /// crash mid-write leaves the previous checkpoint intact rather than a
 /// half-written one that would fail to parse on the next launch.
@@ -492,13 +489,10 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     fs::rename(&tmp, path)
 }
 
-fn persist(inner: &Inner) {
-    let Some(path) = inner.path.clone() else {
-        return;
-    };
-    match serde_json::to_vec_pretty(&inner.to_disk()) {
+fn store(path: &Path, table: &CheckpointFile) {
+    match serde_json::to_vec_pretty(table) {
         Ok(bytes) => {
-            if let Err(e) = write_atomic(&path, &bytes) {
+            if let Err(e) = write_atomic(path, &bytes) {
                 log::warn!("checkpoint: could not write {}: {e}", path.display());
             }
         }
@@ -511,6 +505,7 @@ fn persist(inner: &Inner) {
 #[derive(Default)]
 pub struct CheckpointManager {
     inner: Mutex<Inner>,
+    disk: Arc<Disk>,
 }
 
 impl CheckpointManager {
@@ -518,13 +513,28 @@ impl CheckpointManager {
     /// tables are still consistent (every mutation is one method), so
     /// recovering beats bricking the checkpoint for the whole run.
     fn guard(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.inner)
+    }
+
+    /// Send the table to disk. `inner` is still locked by the caller, so
+    /// tables go out in the order the changes were made.
+    fn commit(&self, inner: &Inner) {
+        let Some(path) = inner.path.clone() else {
+            return;
+        };
+        let table = inner.to_disk();
+        if inner.exiting {
+            self.disk.write_now(&path, &table);
+        } else {
+            self.disk.write_soon(path, table);
+        }
     }
 
     #[cfg(test)]
     pub fn with_inner(inner: Inner) -> Self {
         Self {
             inner: Mutex::new(inner),
+            disk: Arc::default(),
         }
     }
 }
@@ -547,26 +557,24 @@ pub fn init(app: &tauri::AppHandle, manager: &CheckpointManager) {
     inner.path = path;
 }
 
-/// True for the windows the checkpoint is responsible for reopening.
-/// The terminal pop-out is a view onto another window's shells, not a
-/// session, so it is deliberately not one of them.
-pub fn tracks_window(label: &str) -> bool {
-    label == MAIN_LABEL || label.starts_with(EDITOR_LABEL_PREFIX)
-}
-
-/// A window went away. Called from the window event hook.
-pub fn on_window_destroyed(manager: &CheckpointManager, label: &str) {
+/// A page is starting. It takes up what the one before it left, the way a
+/// launch takes up what the last run left: one that died had claimed the
+/// plan, and one that starts counts its writes from 1 again.
+pub fn begin_page(manager: &CheckpointManager) {
     let mut inner = manager.guard();
-    if inner.forget_window(label, now_ms()) {
-        persist(&inner);
-    }
+    let left = serde_json::to_value(inner.to_disk()).ok();
+    let (path, exiting) = (inner.path.take(), inner.exiting);
+    *inner = Inner { path, exiting, ..Inner::open(left, now_ms()) };
 }
 
-/// The app is quitting: from here a destroyed window keeps its row.
+/// The app is quitting. What was still on its way to disk is written now,
+/// and so is every save that comes after.
 pub fn mark_exiting(manager: &CheckpointManager) {
     let mut inner = manager.guard();
-    inner.mark_exiting();
-    persist(&inner);
+    if !inner.exiting {
+        inner.exiting = true;
+        manager.commit(&inner);
+    }
 }
 
 /* ---------- Commands ---------- */
@@ -591,7 +599,7 @@ pub fn checkpoint_save_window(
     let mut inner = manager.guard();
     let ack = inner.save_window(save, now_ms());
     if ack.accepted {
-        persist(&inner);
+        manager.commit(&inner);
     }
     ack
 }
@@ -604,7 +612,7 @@ pub fn checkpoint_save_project(
     let mut inner = manager.guard();
     let ack = inner.save_project(save, now_ms());
     if ack.accepted {
-        persist(&inner);
+        manager.commit(&inner);
     }
     ack
 }
@@ -613,87 +621,8 @@ pub fn checkpoint_save_project(
 pub fn checkpoint_remove_project(manager: tauri::State<'_, CheckpointManager>, id: String) {
     let mut inner = manager.guard();
     if inner.remove_project(&id, now_ms()) {
-        persist(&inner);
+        manager.commit(&inner);
     }
-}
-
-/// Open another editor window bound to `project_id`.
-///
-/// The label is allocated and the row seeded under the lock *before*
-/// the webview exists, so the new window finds its own project the
-/// moment it boots — there is no window that is briefly unclaimed.
-/// The lock is released before the window is built: building one runs
-/// our own window hooks, which take the same lock.
-#[tauri::command]
-pub fn checkpoint_open_window(
-    app: tauri::AppHandle,
-    manager: tauri::State<'_, CheckpointManager>,
-    project_id: Option<String>,
-    geometry: Option<Geometry>,
-) -> Result<String, HostError> {
-    let label = {
-        let mut inner = manager.guard();
-        if inner.file.windows.len() >= MAX_WINDOWS {
-            return Err(HostError::Internal {
-                message: format!("at most {MAX_WINDOWS} windows"),
-            });
-        }
-        let label = inner.allocate_label();
-        // Seeded at rev 0 so the window's own first registration — rev 1,
-        // the first value its counter produces — is a newer write rather
-        // than a stale one, and its row starts being owned by it.
-        inner.save_window(
-            WindowSave {
-                label: label.clone(),
-                project_id: project_id.clone(),
-                geometry,
-                rev: 0,
-            },
-            now_ms(),
-        );
-        persist(&inner);
-        label
-    };
-
-    match build_window(&app, &label, geometry) {
-        Ok(()) => Ok(label),
-        Err(e) => {
-            let mut inner = manager.guard();
-            // The row would otherwise describe a window that does not
-            // exist, and the next launch would try to open it again.
-            inner.forget_window(&label, now_ms());
-            persist(&inner);
-            Err(e)
-        }
-    }
-}
-
-fn build_window(
-    app: &tauri::AppHandle,
-    label: &str,
-    geometry: Option<Geometry>,
-) -> Result<(), HostError> {
-    let mut builder = tauri::WebviewWindowBuilder::new(
-        app,
-        label,
-        tauri::WebviewUrl::App("index.html".into()),
-    )
-    .title("sparkBook")
-    .min_inner_size(720.0, 480.0)
-    // Matches tauri.conf.json's main window: the rendered titlebar is
-    // the chrome, so an OS one would be a second titlebar.
-    .decorations(false)
-    .resizable(true);
-
-    if let Some(g) = geometry.and_then(Geometry::sane) {
-        builder = builder.inner_size(g.w, g.h).position(g.x, g.y);
-    } else {
-        builder = builder.inner_size(1280.0, 800.0).center();
-    }
-
-    builder.build().map(|_| ()).map_err(|e| HostError::Internal {
-        message: e.to_string(),
-    })
 }
 
 /* ---------- Tests ---------- */
@@ -861,95 +790,24 @@ mod tests {
         assert_eq!(inner.file.windows[0].label, format!("editor-{}", 4));
     }
 
-    #[test]
-    fn closing_a_window_drops_its_row_but_quitting_does_not() {
-        let mut inner = Inner::open(None, T);
-        inner.save_window(win("main", "/a", 1), T);
-        inner.save_window(win("editor-1", "/b", 1), T);
-
-        assert!(inner.forget_window("editor-1", T));
-        assert_eq!(inner.file.windows.len(), 1);
-
-        inner.save_window(win("editor-2", "/c", 1), T);
-        inner.mark_exiting();
-        assert!(inner.is_exiting());
-        assert!(!inner.forget_window("editor-2", T), "quitting keeps the row");
-        assert_eq!(inner.file.windows.len(), 2);
-    }
-
-    #[test]
-    fn the_last_window_keeps_its_row_because_closing_it_is_the_quit() {
-        let mut inner = Inner::open(None, T);
-        inner.save_window(win("main", "/a", 1), T);
-        assert!(!inner.forget_window("main", T));
-        assert_eq!(inner.to_disk().windows.len(), 1);
-    }
-
-    #[test]
-    fn closing_windows_one_at_a_time_restores_only_the_last() {
-        let mut inner = Inner::open(None, T);
-        for (i, label) in ["main", "editor-1", "editor-2"].iter().enumerate() {
-            inner.save_window(win(label, &format!("/p{i}"), 1), T);
-        }
-        inner.forget_window("editor-1", T);
-        inner.forget_window("main", T);
-        inner.forget_window("editor-2", T); // the quit
-
-        let disk = inner.to_disk();
-        assert_eq!(disk.windows.len(), 1);
-        assert_eq!(disk.windows[0].label, "editor-2");
-    }
-
-    #[test]
-    fn a_window_opened_after_the_last_one_closed_replaces_its_row() {
-        let mut inner = Inner::open(None, T);
-        inner.save_window(win("main", "/a", 1), T);
-        // Closed while the Projects window keeps the app running.
-        assert!(!inner.forget_window("main", T));
-        assert_eq!(inner.to_disk().windows.len(), 1, "still the session if the app quits now");
-
-        let label = inner.allocate_label();
-        inner.save_window(win(&label, "/b", 0), T);
-        let disk = inner.to_disk();
-        assert_eq!(disk.windows.len(), 1, "the closed window's row is gone");
-        assert_eq!(disk.windows[0].label, label);
-    }
-
-    #[test]
-    fn only_editor_windows_are_tracked() {
-        assert!(tracks_window(MAIN_LABEL));
-        assert!(tracks_window("editor-3"));
-        assert!(!tracks_window("terminal"));
-    }
-
-    #[test]
-    fn a_seeded_row_is_taken_over_by_the_window_it_named() {
-        let mut inner = Inner::open(None, T);
-        let label = inner.allocate_label();
-        inner.save_window(
-            WindowSave {
-                label: label.clone(),
-                project_id: Some("/b".into()),
-                geometry: None,
-                rev: 0,
-            },
-            T,
-        );
-        // The window boots and registers with the first rev it has.
-        assert!(inner.save_window(win(&label, "/b", 1), T).accepted);
-        assert_eq!(inner.file.windows[0].rev, 1);
-    }
-
-    #[test]
-    fn labels_are_unique_within_a_run() {
-        let mut inner = Inner::open(None, T);
-        let a = inner.allocate_label();
-        let b = inner.allocate_label();
-        assert_ne!(a, b);
-        assert!(a.starts_with(EDITOR_LABEL_PREFIX));
-    }
-
     /* ---- project rows ---- */
+
+    /// The renderer counts its writes from 1 on every launch, so a rev
+    /// from the last run would refuse the first ones of this run.
+    #[test]
+    fn the_first_write_after_a_relaunch_is_not_stale() {
+        let mut run1 = Inner::open(None, T);
+        run1.save_project(proj("/a", "main", 40), T);
+        let disk = serde_json::to_value(run1.to_disk()).unwrap();
+
+        let mut run2 = Inner::open(Some(disk), T);
+        let mut pin = proj("/a", "main", 1);
+        pin.pinned = true;
+        let ack = run2.save_project(pin, T);
+        assert!(ack.accepted, "{ack:?}");
+        assert!(run2.file.projects[0].pinned);
+        assert!(!run2.save_project(proj("/a", "main", 1), T).accepted, "still guarded within a run");
+    }
 
     #[test]
     fn a_windows_own_stale_project_write_is_rejected() {
@@ -1065,17 +923,86 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// A pipe nobody reads stands in for a disk that has stalled: opening
+    /// it for writing blocks until the test reads from it.
+    #[cfg(unix)]
     #[test]
-    fn a_two_window_session_comes_back_as_two_windows() {
+    fn a_save_does_not_wait_for_the_disk() {
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("spark-cp-slow-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE_NAME);
+        let stalled = path.with_extension("json.tmp");
+        assert!(std::process::Command::new("mkfifo").arg(&stalled).status().unwrap().success());
+
+        let mut inner = Inner::open(None, T);
+        inner.path = Some(path.clone());
+        let manager = Arc::new(CheckpointManager::with_inner(inner));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let saver = manager.clone();
+        std::thread::spawn(move || {
+            for rev in 1..=50 {
+                let mut inner = saver.guard();
+                inner.save_window(win("main", &format!("/p{rev}"), rev), T);
+                saver.commit(&inner);
+            }
+            let _ = tx.send(());
+        });
+        let returned = rx.recv_timeout(Duration::from_secs(2)).is_ok();
+
+        // Let the stalled write go. What it wrote went into the pipe.
+        let mut pipe = fs::File::open(&stalled).unwrap();
+        fs::remove_file(&stalled).unwrap();
+        std::thread::spawn(move || std::io::copy(&mut pipe, &mut std::io::sink()));
+        assert!(returned, "the caller waited for the disk");
+
+        let mut inner = manager.guard();
+        inner.save_window(win("main", "/newest", 51), T);
+        manager.commit(&inner);
+        drop(inner);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !fs::read_to_string(&path).is_ok_and(|t| t.contains("\"/newest\"")) {
+            assert!(Instant::now() < deadline, "the newest table never reached the disk");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_table_is_on_disk_before_the_app_exits() {
+        let dir = std::env::temp_dir().join(format!("spark-cp-exit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join(FILE_NAME);
+        let mut inner = Inner::open(None, T);
+        inner.path = Some(path.clone());
+        let manager = CheckpointManager::with_inner(inner);
+        let on_disk = || fs::read_to_string(&path).unwrap_or_default();
+        for rev in 1..=20 {
+            let mut inner = manager.guard();
+            inner.save_window(win("main", &format!("/p{rev}"), rev), T);
+            manager.commit(&inner);
+        }
+        mark_exiting(&manager);
+        assert!(on_disk().contains("\"/p20\""), "{}", on_disk());
+        // The last write of a window that is closing arrives after that.
+        let mut inner = manager.guard();
+        inner.save_window(win("main", "/last", 21), T);
+        manager.commit(&inner);
+        assert!(on_disk().contains("\"/last\""), "{}", on_disk());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(on_disk().contains("\"/last\""), "an older write landed after it");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// As a version with a window per project left it.
+    #[test]
+    fn a_two_window_session_comes_back_as_two_rows() {
         let mut run1 = Inner::open(None, T);
         run1.save_window(win("main", "/a", 1), T);
         run1.save_project(proj("/a", "main", 1), T);
         run1.save_window(win("editor-1", "/b", 1), T);
         run1.save_project(proj("/b", "editor-1", 1), T);
-        run1.mark_exiting();
-        // Quitting destroys both windows; neither row is forgotten.
-        run1.forget_window("main", T);
-        run1.forget_window("editor-1", T);
 
         let disk = serde_json::to_value(run1.to_disk()).unwrap();
         let mut run2 = Inner::open(Some(disk), T);
@@ -1184,5 +1111,25 @@ mod tests {
         }
         let mut inner = manager.guard();
         assert!(inner.save_window(win("main", "/a", 1), T).accepted);
+    }
+
+    #[test]
+    fn a_page_that_starts_over_finds_the_session_and_can_save_it() {
+        let manager = CheckpointManager::with_inner(Inner::open(None, T));
+        {
+            let mut inner = manager.guard();
+            inner.path = Some("/nowhere/checkpoint.json".into());
+            inner.claim_restore();
+            assert!(inner.save_window(win("main", "/a", 7), T).accepted);
+            assert!(inner.save_project(proj("/a", "main", 9), T).accepted);
+        }
+        begin_page(&manager);
+        let mut inner = manager.guard();
+        assert!(inner.path.is_some(), "it still goes to disk");
+        let plan = inner.claim_restore().expect("the plan is there again");
+        assert_eq!(plan[0].project_id.as_deref(), Some("/a"));
+        // The new page counts from 1, below what the old one had got to.
+        assert!(inner.save_window(win("main", "/a", 1), T).accepted);
+        assert!(inner.save_project(proj("/a", "main", 1), T).accepted);
     }
 }

@@ -108,3 +108,30 @@ describe("findSidecars", () => {
     expect(findSidecars("a.mp4", ["ab.srt", "a-b.srt"])).toEqual([]);
   });
 });
+
+describe("files written by other tools", () => {
+  const three = ["1", "00:00:01,000 --> 00:00:02,000", "One", "", "2", "00:00:03,000 --> 00:00:04,000", "Two", ""];
+  const texts = (raw: string) => parseSubtitles(raw).map((c) => c.lines.map((l) => l.map((s) => s.text).join("")).join("/"));
+
+  it("reads every line ending, the doubled ones included", () => {
+    for (const eol of ["\n", "\r\n", "\r", "\r\r\n"]) expect(texts(three.join(eol))).toEqual(["One", "Two"]);
+  });
+
+  it("keeps cues apart when the blank line between them is missing", () => {
+    expect(texts("1\n00:00:01,000 --> 00:00:02,000\nOne\n2\n00:00:03,000 --> 00:00:04,000\nTwo")).toEqual(["One", "Two"]);
+  });
+
+  it("keeps a number that is the text of a cue", () => {
+    expect(texts("1\n00:00:01,000 --> 00:00:02,000\n1984\n\n2\n00:00:03,000 --> 00:00:04,000\nTwo")).toEqual(["1984", "Two"]);
+  });
+
+  it("shows an impossible character code as written instead of losing the file", () => {
+    expect(texts("1\n00:00:01,000 --> 00:00:02,000\nA &#99999999; B")).toEqual(["A &#99999999; B"]);
+  });
+
+  it("returns overlapping cues together", () => {
+    const cues = parseSubtitles("00:01.000 --> 00:05.000\nLong\n\n00:02.000 --> 00:03.000\nShort");
+    expect(cuesAt(cues, 2.5)).toHaveLength(2);
+    expect(cuesAt(cues, 4)).toHaveLength(1);
+  });
+});

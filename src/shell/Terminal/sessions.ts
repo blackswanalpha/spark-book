@@ -15,7 +15,7 @@
    moved, and with several tabs open there is no single "current"
    directory to follow anyway.
    ============================================================ */
-import type { PtyPrivilege } from "@bridge/pty";
+import type { PtyPrivilege, PtySessionInfo } from "@bridge/pty";
 
 export interface TerminalSession {
   id: string;
@@ -47,15 +47,18 @@ export interface TerminalSession {
  * treats as pure — a `useState` initialiser runs twice under StrictMode,
  * and the first window's first tab came up named "Terminal 2".
  *
- * Ordinals are never reused, so two live tabs cannot share a name.
+ * Ordinals are never reused, so two live tabs of a project cannot share
+ * a name. Projects each count from 1, so a list that spans projects also
+ * passes `idNumber`, which must be unique across all of them.
  */
 export function createSession(
   cwd: string,
   privilege: PtyPrivilege,
   ordinal: number,
+  idNumber = ordinal,
 ): TerminalSession {
   return {
-    id: `term-${ordinal}`,
+    id: `term-${idNumber}`,
     label: `Terminal ${ordinal}`,
     cwd,
     privilege,
@@ -159,4 +162,19 @@ export function cycleFrom(
 export function cleanName(name: string | null | undefined): string | null {
   const t = (name ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
   return t || null;
+}
+
+/**
+ * The tabs of a window whose shells `live` run already: the ones it was
+ * `opened` with that are still there, then those started in it since.
+ */
+export function tabsOfLive<T extends { adopt?: string }>(
+  live: Pick<PtySessionInfo, "id" | "cwd" | "privilege">[],
+  opened: T[] = [],
+): (T | { cwd: string; privilege: PtyPrivilege; label: string; adopt: string })[] {
+  const known = new Set(opened.map((t) => t.adopt));
+  const started = live
+    .filter((s) => !known.has(s.id))
+    .map((s, i) => ({ cwd: s.cwd, privilege: s.privilege, label: `Terminal ${opened.length + i + 1}`, adopt: s.id }));
+  return [...opened.filter((t) => live.some((s) => s.id === t.adopt)), ...started];
 }

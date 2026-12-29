@@ -86,22 +86,25 @@ export const popVariants: Variants = {
 /* ----------------------------------------------------------------
    3. Presets — composed for common patterns
    ---------------------------------------------------------------- */
+/* Dialogs, menus and popovers grow from where they were asked for. They have
+   the keys from their first frame, so the next key does not wait. They are
+   gone at once: one that stays to fade out takes the keyboard back from the
+   field its command has just opened. */
+const gone = { opacity: 0, transition: { duration: 0 } };
 export const overlayBackdropVariants: Variants = {
   initial: { opacity: 0 },
-  animate: { opacity: 1, transition: { duration: duration.med, ease: ease.standard } },
-  exit:    { opacity: 0, transition: { duration: duration.fast, ease: ease.standard } },
+  animate: { opacity: 1, transition: { duration: duration.fast, ease: "linear" } },
+  exit:    gone,
 };
-
 export const modalVariants: Variants = {
-  initial: { opacity: 0, scale: 0.96, y: 8 },
-  animate: { opacity: 1, scale: 1, y: 0, transition: transition.spring },
-  exit:    { opacity: 0, scale: 0.97, y: 4, transition: transition.fast },
+  initial: { opacity: 0, scale: 0.98, y: 8 },
+  animate: { opacity: 1, scale: 1, y: 0, transition: { duration: duration.med, ease: ease.out } },
+  exit:    gone,
 };
-
 export const popoverVariants: Variants = {
-  initial: { opacity: 0, scale: 0.95, y: -4 },
-  animate: { opacity: 1, scale: 1, y: 0, transition: transition.med },
-  exit:    { opacity: 0, scale: 0.97, y: -2, transition: transition.fast },
+  initial: { opacity: 0, scale: 0.96 },
+  animate: { opacity: 1, scale: 1, transition: { duration: duration.fast, ease: ease.out } },
+  exit:    gone,
 };
 
 export const toastVariants: Variants = {
@@ -110,34 +113,43 @@ export const toastVariants: Variants = {
   exit:    { opacity: 0, y: 8, scale: 0.95, transition: transition.fast },
 };
 
-export const splashVariants: Variants = {
-  initial: { opacity: 1 },
-  animate: { opacity: 1 },
-  exit:    { opacity: 0, transition: { duration: duration.slower, ease: ease.out } },
-};
-
-export const splashLogoVariants: Variants = {
-  initial: { opacity: 0, scale: 0.6, rotate: -8 },
-  animate: {
-    opacity: 1,
-    scale: 1,
-    rotate: 0,
-    transition: { type: "spring", stiffness: 180, damping: 16, mass: 1.1 },
-  },
-  exit: { opacity: 0, scale: 0.85, transition: { duration: duration.slow, ease: ease.out } },
-};
-
-export const splashBarVariants: Variants = {
-  initial: { scaleX: 0 },
-  animate: { scaleX: 1, transition: { duration: duration.slower, ease: ease.out } },
-};
-
 /* ----------------------------------------------------------------
    4. Helpers — micro-interactions
    ---------------------------------------------------------------- */
 export const tap = { scale: 0.97 };
 export const hover = { scale: 1.02 };
 export const buttonPress = { scale: 0.96 };
+
+/** The mark behind the chosen one of a few, gliding from choice to choice.
+    `group` names the row; two rows with one name would trade their marks. */
+export function chosenMark(group: string) {
+  return { layoutId: `chosen-${group}`, transition: { duration: duration.med, ease: ease.out }, "aria-hidden": true };
+}
+
+const still = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+const settle = { duration: duration.med * 1000, easing: `cubic-bezier(${ease.out.join(", ")})` };
+
+/** For the `ref` of something that can be dragged to another place. It comes
+    in once, when it is made: a CSS animation plays again after every move. */
+export function arrive(el: HTMLElement | null) {
+  if (el && !still()) el.animate?.([{ opacity: 0, scale: 0.94 }, {}], settle);
+}
+
+/** Make `change`, and let each of `els` glide from where it was to where it
+    is. `change` must be on the page by the time it returns. */
+export function glide(els: HTMLElement[], change: () => void): void {
+  const before = els.map((el) => el.getBoundingClientRect());
+  change();
+  if (still()) return;
+  // All are measured before the first one moves. In turns, each would have the
+  // page laid out again.
+  const after = els.map((el) => el.getBoundingClientRect());
+  els.forEach((el, i) => {
+    const x = before[i].left - after[i].left;
+    const y = before[i].top - after[i].top;
+    if (x || y) el.animate?.({ translate: [`${x}px ${y}px`, "0 0"] }, settle);
+  });
+}
 
 /* ----------------------------------------------------------------
    5. Stagger utilities — for lists and palettes
@@ -159,6 +171,7 @@ export const staggerItem: Variants = {
    ---------------------------------------------------------------- */
 export {
   motion,
+  MotionConfig,
   AnimatePresence,
   useReducedMotion,
   useAnimation,

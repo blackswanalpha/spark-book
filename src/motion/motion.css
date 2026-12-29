@@ -1,0 +1,47 @@
+/* ============================================================
+   sparkBook · src/motion/motion.css
+   The movements every surface shares, for use from CSS:
+
+     animation: m-rise var(--t-med) var(--ease-out) backwards;
+
+   Rules
+   • Movement never holds up the hand: what appears can be clicked and
+     typed into from its first frame, and what is closed is gone at once.
+   • Only opacity, transform, translate and scale move. A width or height
+     that changes in steps lays the page out again at every step, which
+     redraws a PDF and resizes a shell.
+   • Lists that are walked with the arrow keys, and text being typed, do
+     not animate.
+   • The keyframes name only where a thing comes from, so it always ends
+     as its own rules say. Reduced motion is handled in tokens.css.
+   ============================================================ */
+@keyframes m-fade  { from { opacity: 0; } }
+@keyframes m-rise  { from { opacity: 0; translate: 0 6px; } }
+@keyframes m-drop  { from { opacity: 0; translate: 0 -6px; } }
+@keyframes m-left  { from { opacity: 0; translate: -8px 0; } }
+@keyframes m-right { from { opacity: 0; translate: 8px 0; } }
+@keyframes m-pop   { from { opacity: 0; scale: 0.96; } }
+/* A thing that has just been done: ticked, marked, saved. */
+@keyframes m-tick  { 0% { scale: 0.6; } 60% { scale: 1.15; } }
+/* A thing that cannot be done. */
+@keyframes m-nudge { 20%, 60% { translate: -4px 0; } 40%, 80% { translate: 4px 0; } }
+
+/* Children that come one after the other. Set --i to the place of each;
+   from the ninth on they come together, so a long list is not waited for. */
+.m-stagger > * {
+  animation: m-rise var(--t-med) var(--ease-out) backwards;
+  animation-delay: calc(min(var(--i, 0), 8) * 24ms);
+}
+
+/* What every control does unless its own rules say otherwise. */
+:where(button, a, summary, [role="button"], [role="tab"], [role="switch"], input, select, textarea):where(:not([role="treeitem"], [role="option"], [role^="menuitem"])) {
+  transition:
+    background-color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease),
+    opacity var(--t-fast) var(--ease),
+    scale var(--t-fast) var(--ease-out);
+}
+/* A button that is only an icon gives under the pointer. Wide rows do not:
+   scaling them moves their text. */
+:where(button:not(:disabled):has(> svg:only-child)):active { scale: 0.9; }

@@ -5,12 +5,16 @@
 
    The document is plain JSON (`.sparkanim`), so the file stays
    diffable and hand-editable — the timeline is a view over it,
-   not a private binary format. Everything here is pure: the
-   component renders `sampleLayer(layer, t)` and never mutates a
+   not a private binary format. A file can hold more than the view
+   shows, so an edit is written as the difference between two views
+   (`writeScene`) and never as a whole one. Everything here is pure:
+   the component renders `sampleLayer(layer, t)` and never mutates a
    scene in place.
    ============================================================ */
+import { JsonText, type JsonNode, type ListEntry } from "./jsonText";
 
 export type LayerKind = "rect" | "ellipse" | "text" | "image";
+const LAYER_KINDS: readonly string[] = ["rect", "ellipse", "text", "image"] satisfies LayerKind[];
 
 export type AnimProp =
   | "x" | "y" | "width" | "height"
@@ -39,14 +43,20 @@ export interface Keyframe {
   /** Milliseconds from the start of the scene. */
   t: number;
   value: number | string;
-  /** Easing applied on the segment that *starts* at this keyframe. */
-  easing: Easing;
+  /** Easing applied on the segment that *starts* at this keyframe. One the
+      builder does not know is here as the file has it, and plays as linear. */
+  easing: string;
+  /** Where the key is in its list in the file. A new one is not there yet. */
+  at?: number;
 }
 
 export interface AnimLayer {
   id: string;
   name: string;
-  kind: LayerKind;
+  /** A `LayerKind`, or a kind the builder cannot draw (`isDrawn`). */
+  kind: string;
+  /** Where the layer is in the file, which holds the rest of it. */
+  at?: number;
   visible: boolean;
   locked: boolean;
   /** Values used wherever a property has no keyframes. */
@@ -64,6 +74,9 @@ export interface AnimLayer {
     src: string;
   };
   tracks: Partial<Record<AnimProp, Keyframe[]>>;
+  /** Properties the file animates in some way other than a list of keys.
+      Setting one would replace what is written there. */
+  unreadable: AnimProp[];
 }
 
 export interface AnimScene {
@@ -95,8 +108,10 @@ function nextId(): string {
 }
 
 export function createLayer(kind: LayerKind, scene: AnimScene): AnimLayer {
-  const w = kind === "text" ? 320 : 220;
-  const h = kind === "text" ? 64 : 140;
+  // The sizes suit a stage of 960 by 540. On a small one they would cover it.
+  const fit = Math.min(1, scene.width / 960, scene.height / 540);
+  const w = Math.max(4, Math.round((kind === "text" ? 320 : 220) * fit));
+  const h = Math.max(4, Math.round((kind === "text" ? 64 : 140) * fit));
   return {
     id: nextId(),
     name: `${kind[0].toUpperCase()}${kind.slice(1)} ${scene.layers.length + 1}`,
@@ -113,11 +128,22 @@ export function createLayer(kind: LayerKind, scene: AnimScene): AnimLayer {
       opacity: 1,
       fill: kind === "text" ? "#171b21" : "#1f5ed0",
     },
-    style: { ...DEFAULT_STYLE },
+    style: {
+      ...DEFAULT_STYLE,
+      radius: Math.round(DEFAULT_STYLE.radius * fit),
+      fontSize: Math.max(4, Math.round(DEFAULT_STYLE.fontSize * fit)),
+    },
     tracks: {},
+    unreadable: [],
   };
 }
 
+/** False for a kind the builder does not know, and for a layer it can read nothing of. */
+export function isDrawn(layer: AnimLayer): boolean {
+  return LAYER_KINDS.includes(layer.kind) && layer.unreadable.length < ANIM_PROPS.length;
+}
+
+/** Something to see and play at once: a box that rolls across the stage. */
 export function emptyScene(): AnimScene {
   const scene: AnimScene = {
     version: 1,
@@ -135,10 +161,6 @@ export function emptyScene(): AnimScene {
       { t: 0, value: 80, easing: "easeInOut" },
       { t: 3000, value: scene.width - 300, easing: "linear" },
     ],
-    opacity: [
-      { t: 0, value: 0, easing: "easeOut" },
-      { t: 600, value: 1, easing: "linear" },
-    ],
     rotation: [
       { t: 0, value: 0, easing: "easeInOut" },
       { t: 3000, value: 360, easing: "linear" },
@@ -152,7 +174,7 @@ export function emptyScene(): AnimScene {
    Easing
    ------------------------------------------------------------------ */
 
-export function ease(kind: Easing, t: number): number {
+export function ease(kind: string, t: number): number {
   const x = Math.min(1, Math.max(0, t));
   switch (kind) {
     case "linear":    return x;
@@ -201,7 +223,13 @@ function rgbaToHex(c: [number, number, number, number]): string {
   return c[3] >= 255 ? `#${h(c[0])}${h(c[1])}${h(c[2])}` : `#${h(c[0])}${h(c[1])}${h(c[2])}${h(c[3])}`;
 }
 
+const HEX = /^\s*#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\s*$/i;
+
 export function mixColor(a: string, b: string, k: number): string {
+  // "red" and "rgb(…)" are for the webview to read.
+  if (!HEX.test(a) || !HEX.test(b)) {
+    return `color-mix(in srgb, ${b} ${Math.max(0, Math.min(1, k)) * 100}%, ${a})`;
+  }
   const ca = hexToRgba(a);
   const cb = hexToRgba(b);
   return rgbaToHex([
@@ -275,14 +303,15 @@ export function sampleLayer(layer: AnimLayer, t: number): SampledLayer {
    Keyframe editing (pure — each returns a new layer)
    ------------------------------------------------------------------ */
 
-/** Snap a time to the nearest frame boundary for the scene's fps. */
+/** Snap a time to the nearest frame boundary for the scene's fps, to the
+    thousandth of a millisecond. The product alone gives 1000.0000000000001. */
 export function snapToFrame(t: number, fps: number): number {
   const frame = 1000 / Math.max(1, fps);
-  return Math.round(t / frame) * frame;
+  return Math.round(Math.round(t / frame) * frame * 1000) / 1000;
 }
 
 export function setKeyframe(
-  layer: AnimLayer, prop: AnimProp, t: number, value: number | string, easing: Easing = "easeInOut",
+  layer: AnimLayer, prop: AnimProp, t: number, value: number | string, easing = "easeInOut",
 ): AnimLayer {
   const track = sortedTrack(layer.tracks[prop] ?? []);
   const at = track.findIndex((k) => Math.abs(k.t - t) < 1);
@@ -307,14 +336,18 @@ export function moveKeyframe(
 ): AnimLayer {
   const track = layer.tracks[prop];
   if (!track) return layer;
-  const next = sortedTrack(
-    track.map((k) => (Math.abs(k.t - from) < 1 ? { ...k, t: Math.max(0, to) } : k)),
-  );
+  const t = Math.max(0, to);
+  const moves = (k: Keyframe) => Math.abs(k.t - from) < 1;
+  if (!track.some(moves)) return layer;
+  // Two keys at one time cannot be told apart, so the one that lands stays.
+  const next = sortedTrack(track.flatMap((k) => (
+    moves(k) ? [{ ...k, t }] : Math.abs(k.t - t) < 1 ? [] : [k]
+  )));
   return { ...layer, tracks: { ...layer.tracks, [prop]: next } };
 }
 
 export function setEasing(
-  layer: AnimLayer, prop: AnimProp, t: number, easing: Easing,
+  layer: AnimLayer, prop: AnimProp, t: number, easing: string,
 ): AnimLayer {
   const track = layer.tracks[prop];
   if (!track) return layer;
@@ -342,14 +375,21 @@ export function layerKeyTimes(layer: AnimLayer): number[] {
 
 const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
 const str = (v: unknown, d: string) => (typeof v === "string" ? v : d);
+const isObject = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Parse a `.sparkanim` document, repairing anything malformed rather
-    than throwing — a half-edited file should still open. */
-export function parseScene(raw: string): AnimScene {
+/** Parse a `.sparkanim` document, repairing missing or out-of-range fields
+    so a half-edited file still opens. An empty file is a new scene. Text
+    that holds no scene at all gives null: standing in the starter scene
+    would let the next edit replace the file with it. The result is for
+    showing and editing, and `writeScene` puts an edit back. */
+export function parseScene(raw: string): AnimScene | null {
   if (!raw.trim()) return emptyScene();
   let data: any;
-  try { data = JSON.parse(raw); } catch { return emptyScene(); }
-  if (!data || typeof data !== "object") return emptyScene();
+  try { data = JSON.parse(raw); } catch { return null; }
+  if (!isObject(data)) return null;
+  // Layers by name, say. There is no telling them apart here, and adding a
+  // layer would replace them all.
+  if (!Array.isArray(data.layers ?? [])) return null;
 
   const scene: AnimScene = {
     version: 1,
@@ -361,30 +401,35 @@ export function parseScene(raw: string): AnimScene {
     layers: [],
   };
 
-  const rawLayers = Array.isArray(data.layers) ? data.layers : [];
-  scene.layers = rawLayers.map((l: any, i: number): AnimLayer => {
-    const kind: LayerKind = ["rect", "ellipse", "text", "image"].includes(l?.kind) ? l.kind : "rect";
+  const ids = new Set<string>();
+  scene.layers = (data.layers ?? []).map((l: any, i: number): AnimLayer => {
+    // Two layers can share an id in a file. Edits here go by id.
+    let id = str(l?.id, `l${i}`);
+    while (ids.has(id)) id += `#${i}`;
+    ids.add(id);
     const base = l?.base ?? {};
     const style = l?.style ?? {};
     const tracks: AnimLayer["tracks"] = {};
+    const unreadable: AnimProp[] = [];
+    const shaped = [l?.base, l?.style, l?.tracks].every((part) => isObject(part ?? {}));
     for (const { key } of ANIM_PROPS) {
+      if (!shaped) { unreadable.push(key); continue; }
       const t = l?.tracks?.[key];
-      if (!Array.isArray(t) || t.length === 0) continue;
-      tracks[key] = sortedTrack(
-        t
-          .filter((k: any) => k && typeof k === "object" && Number.isFinite(k.t))
-          .map((k: any) => ({
-            t: Math.max(0, k.t),
-            value: typeof k.value === "string" ? k.value : num(k.value, 0),
-            easing: (EASINGS.includes(k.easing) ? k.easing : "easeInOut") as Easing,
-          })),
-      );
-      if (tracks[key]!.length === 0) delete tracks[key];
+      if (t === undefined || t === null) continue;
+      if (!Array.isArray(t)) { unreadable.push(key); continue; }
+      const keys = t.flatMap((k: any, at: number): Keyframe[] => (Number.isFinite(k?.t) ? [{
+        t: Math.max(0, k.t),
+        value: typeof k.value === "string" ? k.value : num(k.value, 0),
+        easing: k.easing === undefined ? "easeInOut" : asText(k.easing),
+        at,
+      }] : []));
+      if (keys.length > 0) tracks[key] = sortedTrack(keys);
     }
     return {
-      id: str(l?.id, `l${i}`),
+      id,
       name: str(l?.name, `Layer ${i + 1}`),
-      kind,
+      kind: isObject(l) ? asText(l.kind ?? "rect") : "unknown",
+      at: i,
       visible: l?.visible !== false,
       locked: l?.locked === true,
       base: {
@@ -408,27 +453,182 @@ export function parseScene(raw: string): AnimScene {
         src: str(style.src, ""),
       },
       tracks,
+      unreadable,
     };
   });
 
   return scene;
 }
 
+const asText = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
+
+/** What only the view needs, left out of what is written. */
+const forFile = (key: string, value: unknown) => (key === "at" || key === "unreadable" ? undefined : value);
+
+/** The text of a new file. */
 export function serializeScene(scene: AnimScene): string {
-  return `${JSON.stringify(scene, null, 2)}\n`;
+  return `${JSON.stringify(scene, forFile, 2)}\n`;
+}
+
+/* ------------------------------------------------------------------
+   Writing an edit. Only what differs from the file is put into its
+   text, so whatever the builder has no field for stays.
+   ------------------------------------------------------------------ */
+
+/** `raw` with the edit in it that made `edited` out of `parseScene(raw)`. */
+export function writeScene(raw: string, edited: AnimScene): string {
+  const before = parseScene(raw);
+  if (!raw.trim() || !before) return serializeScene(edited);
+  const file = new JsonText(raw);
+  const changes = inJson(changed(before, edited, ["width", "height", "duration", "fps", "background"]));
+
+  const node = file.get(file.root, "layers");
+  const layers = arrange(node?.items?.length ?? 0, before.layers, edited.layers);
+  if (node?.items) {
+    const text = file.withItems(node, layers.map(({ at, now }) => {
+      if (!now) return { at };
+      if (now.at === undefined) return { text: printed(file, now, node, node.items![0]?.value) };
+      return { at, text: layerText(file, node.items![now.at].value, before.layers[now.at], now) };
+    }));
+    if (text !== file.slice(node)) changes.layers = text;
+  } else if (edited.layers.length > 0) {
+    changes.layers = printed(file, edited.layers, file.root);
+  }
+  return raw.slice(0, file.root.start) + file.withMembers(file.root, changes) + raw.slice(file.root.end);
+}
+
+function layerText(file: JsonText, node: JsonNode, before: AnimLayer, now: AnimLayer): string {
+  // Not an object, so there is nowhere to put a change.
+  if (!node.items || node.isArray) return file.slice(node);
+  const changes = inJson(changed(before, now, ["id", "name", "kind", "visible", "locked"]));
+  for (const part of ["base", "style"] as const) {
+    const set = changed<object>(before[part], now[part], Object.keys(now[part]) as never[]);
+    if (Object.keys(set).length === 0) continue;
+    const inner = file.get(node, part);
+    changes[part] = inner?.items && !inner.isArray
+      ? file.withMembers(inner, inJson(set))
+      : file.print(set, node);
+  }
+
+  const inner = file.get(node, "tracks");
+  const tracks = inner?.items && !inner.isArray ? inner : undefined;
+  const like = tracks?.items!.find((i) => i.value.isArray && i.value.items!.length > 0)?.value;
+  const set: Record<string, string | undefined> = {};
+  for (const { key } of ANIM_PROPS) {
+    const was = before.tracks[key] ?? [], is = now.tracks[key] ?? [];
+    if (JSON.stringify(was) === JSON.stringify(is)) continue;
+    const track = file.get(tracks, key);
+    if (!track?.isArray) { set[key] = printed(file, is, tracks ?? node, like); continue; }
+    const keys = arrange(track.items!.length, was, is);
+    set[key] = keys.length === 0 ? undefined : file.withItems(track, keys.map(({ at, now: k }) => {
+      if (!k) return { at };
+      if (k.at === undefined) return { text: printed(file, k, track, track.items![0]?.value) };
+      return { at, text: file.withMembers(
+        track.items![k.at].value, inJson(changed(was.find((w) => w.at === k.at)!, k, ["t", "value", "easing"])),
+      ) };
+    }));
+  }
+  if (Object.keys(set).length > 0) {
+    changes.tracks = tracks
+      ? file.withMembers(tracks, set)
+      : printed(file, now.tracks, node);
+  }
+  return file.withMembers(node, changes);
+}
+
+/** A value the file does not have yet, laid out like `example`. */
+function printed(file: JsonText, value: unknown, inside: JsonNode, example?: JsonNode): string {
+  return file.print(JSON.parse(JSON.stringify(value, forFile)), inside, example);
+}
+
+/** Those of `keys` that differ, as they are now. */
+function changed<T extends object>(before: T, now: T, keys: Array<keyof T>): Partial<T> {
+  return Object.fromEntries(keys
+    .filter((key) => !Object.is(before[key], now[key]))
+    .map((key) => [key, now[key]])) as Partial<T>;
+}
+
+function inJson(values: object): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, JSON.stringify(value)]));
+}
+
+/** The order of a list of `count` after an edit. An entry with no `now` is
+    one the view does not show, and it stays where it is. */
+function arrange<T extends { at?: number }>(count: number, before: T[], now: T[]): Array<ListEntry & { now?: T }> {
+  // The first with a place in the file has it. A copy of one is new.
+  const kept = new Map<number, T>();
+  for (const e of now) if (e.at !== undefined && !kept.has(e.at)) kept.set(e.at, e);
+  const shown = new Set(before.map((e) => e.at));
+  // Keys written out of order stay that way. Those in order stay in order.
+  const ordered = before.every((e, i) => i === 0 || before[i - 1].at! < e.at!);
+  const queue = [...kept.values()];
+  if (!ordered) queue.sort((a, b) => a.at! - b.at!);
+
+  const list: Array<ListEntry & { now?: T }> = [];
+  let next = 0;
+  for (let at = 0; at < count; at++) {
+    if (!shown.has(at)) list.push({ at });
+    else if (kept.has(at)) { const e = queue[next++]; list.push({ at: e.at, now: e }); }
+  }
+  now.forEach((e, i) => {
+    if (e.at !== undefined && kept.get(e.at) === e) return;
+    list.splice(i === 0 ? 0 : list.findIndex((o) => o.now === now[i - 1]) + 1, 0, { now: e });
+  });
+  return list;
 }
 
 /* ------------------------------------------------------------------
    Standalone HTML export
    ------------------------------------------------------------------ */
 
+/** Keys that say something about a scene or a layer and show nothing. */
+const REMARKS = ["$schema", "title", "name", "author", "description", "note", "notes", "comment", "comments"];
+
+/** What is in the file but not in an export of it, by the names used there.
+    Remarks are not missed in a player. Any other key might be. */
+export function leftOut(raw: string): string[] {
+  const scene = parseScene(raw);
+  if (!raw.trim() || !scene) return [];
+  const data = JSON.parse(raw);
+  const out = new Set<string>();
+  const strangers = (from: any, known: object) => {
+    for (const key of Object.keys(from)) {
+      if (!Object.hasOwn(known, key) && !REMARKS.includes(key)) out.add(key);
+    }
+  };
+  /** Keys that are unknown, or known and holding something else. */
+  const misfits = (from: any, known: object) => {
+    for (const [key, value] of Object.entries(isObject(from) ? from : {})) {
+      if (!Object.hasOwn(known, key) || typeof value !== typeof (known as any)[key]) out.add(key);
+    }
+  };
+  strangers(data, scene);
+  for (const layer of scene.layers) {
+    if (!isDrawn(layer)) { out.add(`${layer.name} (${layer.kind})`); continue; }
+    const from = data.layers[layer.at!];
+    strangers(from, layer);
+    misfits(from.base, layer.base);
+    misfits(from.style, layer.style);
+    for (const [key, track] of Object.entries(from.tracks ?? {})) {
+      const read = layer.tracks[key as AnimProp]?.length ?? 0;
+      if (!ANIM_PROPS.some((p) => p.key === key) || !Array.isArray(track) || track.length > read) out.add(key);
+    }
+    for (const { easing } of Object.values(layer.tracks).flat()) {
+      if (!EASINGS.includes(easing as Easing)) out.add(easing);
+    }
+  }
+  return [...out];
+}
+
 /**
  * A single self-contained HTML file that replays the scene with the same
  * sampling code used here. Nothing is fetched at runtime, so the export
- * works from a file:// path or inside an email attachment.
+ * works from a file:// path or inside an email attachment. Layers the
+ * builder cannot draw are not in it (see `leftOut`).
  */
 export function exportHtml(scene: AnimScene, title: string): string {
-  const json = JSON.stringify(scene);
+  // A "</script>" in a text would end the script it is written into.
+  const json = JSON.stringify({ ...scene, layers: scene.layers.filter(isDrawn) }, forFile).replaceAll("<", "\\u003c");
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -519,7 +719,7 @@ var playBtn = document.getElementById("play");
 var scrub = document.getElementById("scrub");
 var timeEl = document.getElementById("time");
 var loopEl = document.getElementById("loop");
-playBtn.onclick = function () { playing = !playing; playBtn.textContent = playing ? "Pause" : "Play"; last = performance.now(); };
+playBtn.onclick = function () { playing = !playing; if (playing && t >= SCENE.duration) t = 0; playBtn.textContent = playing ? "Pause" : "Play"; last = performance.now(); };
 scrub.oninput = function () { t = +scrub.value; playing = false; playBtn.textContent = "Play"; render(t); timeEl.textContent = (t/1000).toFixed(2) + "s"; };
 function frame(now) {
   var dt = now - last; last = now;
@@ -575,6 +775,8 @@ function hexToRgba(hex) {
   return [0, 0, 0, 255];
 }
 function mixColor(a, b, k) {
+  var hex = /^\\s*#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\\s*$/i;
+  if (!hex.test(a) || !hex.test(b)) return "color-mix(in srgb, " + b + " " + Math.max(0, Math.min(1, k)) * 100 + "%, " + a + ")";
   var ca = hexToRgba(a), cb = hexToRgba(b);
   function h(n) { return Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0"); }
   var out = [0,1,2,3].map(function (i) { return ca[i] + (cb[i] - ca[i]) * k; });

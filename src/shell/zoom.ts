@@ -1,10 +1,13 @@
 /* ============================================================
    sparkBook · src/shell/zoom.ts
    Whole-UI zoom for View → Zoom In / Zoom Out / Reset Zoom.
-   CSS `zoom` on the root element scales every surface at once
-   and is honoured by both Chromium and WebKitGTK. The level is
+   The webview's own zoom, which makes the window smaller to the page.
+   CSS `zoom` on the root does not: what is sized or placed by the window
+   ends up outside it. That is left for a plain browser. The level is
    kept in localStorage and re-applied on boot.
    ============================================================ */
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { isTauri } from "@bridge/commands";
 
 const KEY = "spark.zoom";
 const MIN = 0.5;
@@ -17,9 +20,11 @@ function apply(next: number) {
   // Rounded to one decimal so repeated steps land on 1.1, 1.2, …
   // instead of accumulating float error.
   level = Math.round(Math.min(MAX, Math.max(MIN, next)) * 10) / 10;
-  const root = document.documentElement.style;
-  if (level === 1) root.removeProperty("zoom");
-  else root.setProperty("zoom", String(level));
+  if (isTauri) {
+    getCurrentWebview().setZoom(level).catch((e) => console.error("[zoom]", e));
+  } else {
+    document.documentElement.style.setProperty("zoom", String(level));
+  }
   try { localStorage.setItem(KEY, String(level)); } catch { /* storage blocked: the zoom still holds for this session */ }
 }
 

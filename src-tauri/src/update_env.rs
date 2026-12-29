@@ -30,7 +30,6 @@
 use serde::{Deserialize, Serialize};
 use tauri::utils::config::BundleType;
 use tauri::utils::platform::{bundle_type, current_exe};
-use tauri::Manager;
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -165,13 +164,14 @@ pub fn update_environment(app: tauri::AppHandle) -> UpdateEnvironment {
 
 /// Restart the app.
 ///
-/// Delegates to `tauri::process::restart`, which resolves the binary via
-/// `current_binary()` — that already prefers `$APPIMAGE` over
+/// Asked of the event loop, so the exit events run first: they end the
+/// shells and write the checkpoint. The binary is resolved by
+/// `current_binary()`, which already prefers `$APPIMAGE` over
 /// `current_exe()`, so an updated AppImage is re-executed rather than the
 /// squashfs mount of the image it replaced.
 #[tauri::command]
-pub fn restart_app(app: tauri::AppHandle) -> Result<(), crate::HostError> {
-    tauri::process::restart(&app.env());
+pub fn restart_app(app: tauri::AppHandle) {
+    app.request_restart();
 }
 
 #[cfg(test)]

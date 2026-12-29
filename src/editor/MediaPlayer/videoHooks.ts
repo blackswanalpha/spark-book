@@ -1,41 +1,31 @@
 /* ============================================================
    sparkBook · src/editor/MediaPlayer/videoHooks.ts
-   Video-only behaviour: subtitles, scrubber thumbnails, frame
-   rate measurement, fullscreen and picture-in-picture.
+   Video-only behaviour: subtitles, scrubber thumbnails, frames,
+   fullscreen and picture-in-picture.
    ============================================================ */
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { isTauri, openFileDialog, readDir, readFileBase64 } from "@bridge/commands";
+import { onFileChanged } from "@bridge/events";
 import { basename } from "@store/documents";
 import { base64ToBytes } from "@lib/binary";
 import {
-  decodeSubtitleBytes, findSidecars, parseSubtitles, SUBTITLE_EXTENSIONS,
-  type Cue, type SubtitleTrack,
+  decodeSubtitleBytes, findSidecars, parseSubtitles, subtitleEncoding, SUBTITLE_EXTENSIONS,
+  type Cue, type SubtitleEncoding, type SubtitleTrack,
 } from "./subtitles";
-import { snapFps } from "./time";
-
-/* ---------- Paths ---------- */
-
-/** Parent directory of `path`, keeping the separator style of the input. */
-export function dirOf(path: string): string {
-  const i = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  if (i < 0) return ".";
-  if (i === 0) return path[0];
-  const dir = path.slice(0, i);
-  return /^[A-Za-z]:$/.test(dir) ? `${dir}\\` : dir;
-}
-
-function sibling(path: string, name: string): string {
-  const dir = dirOf(path);
-  const sep = path.includes("\\") && !path.includes("/") ? "\\" : "/";
-  return dir.endsWith(sep) ? `${dir}${name}` : `${dir}${sep}${name}`;
-}
+import { dirOf, sibling } from "./paths";
+import { useViewState } from "./session";
+import type { VideoInfo } from "./probe";
+import { estimateFps, evenStart, frameIndex, lastMoment } from "./time";
 
 /* ---------- Subtitles ---------- */
+
+interface SubtitleFile { path: string; cues: Cue[]; encoding: SubtitleEncoding; error: string | null }
 
 export interface SubtitleState {
   tracks: SubtitleTrack[];
   active: string | null;
   cues: Cue[];
+  encoding: SubtitleEncoding;
   /** Seconds added to every cue. Positive shows subtitles later. */
   delay: number;
   error: string | null;
@@ -46,65 +36,65 @@ export interface SubtitleState {
   addFromDialog: () => Promise<void>;
 }
 
-export function useSubtitles(videoPath: string | null): SubtitleState {
-  const [tracks, setTracks] = useState<SubtitleTrack[]>([]);
-  const [active, setActive] = useState<string | null>(null);
-  const [cues, setCues] = useState<Cue[]>([]);
-  const [delay, setDelay] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const cache = useRef(new Map<string, Cue[]>());
+const NO_CUES: Cue[] = [];
+
+async function loadSubtitles(path: string): Promise<SubtitleFile> {
+  try {
+    const bytes = base64ToBytes(await readFileBase64(path));
+    const cues = parseSubtitles(decodeSubtitleBytes(bytes));
+    return { path, cues, encoding: subtitleEncoding(bytes), error: cues.length ? null : "No subtitle cues were found in this file." };
+  } catch {
+    return { path, cues: NO_CUES, encoding: "utf-8", error: "The subtitle file could not be read." };
+  }
+}
+
+export function useSubtitles(docId: string, videoPath: string | null): SubtitleState {
+  const [beside, setBeside] = useState<SubtitleTrack[]>([]);
+  const [loaded, setLoaded] = useViewState(docId, "loaded", []);
+  const [chosen, choose] = useViewState(docId, "subtitle", undefined);
+  const [delay, setDelay] = useViewState(docId, "subtitleDelay", 0);
+  const [file, setFile] = useState<SubtitleFile | null>(null);
   const lastActive = useRef<string | null>(null);
+
+  const tracks = useMemo(
+    () => [...beside, ...loaded.filter((l) => !beside.some((b) => b.path === l.path))],
+    [beside, loaded],
+  );
+  const active = chosen === undefined ? beside[0]?.path ?? null : chosen;
+  if (active) lastActive.current = active;
 
   // Sidecar discovery: film.srt, film.en.vtt … next to the video.
   useEffect(() => {
-    setTracks([]);
-    setActive(null);
-    setDelay(0);
-    setError(null);
-    cache.current.clear();
-    lastActive.current = null;
     if (!videoPath) return;
     let cancelled = false;
     readDir(dirOf(videoPath))
       .then((entries) => {
         if (cancelled) return;
         const names = entries.filter((e) => e.isFile).map((e) => e.name);
-        const found = findSidecars(basename(videoPath), names)
-          .map((s) => ({ path: sibling(videoPath, s.name), label: s.label }));
-        setTracks(found);
-        if (found.length) setActive(found[0].path);
+        setBeside(findSidecars(basename(videoPath), names)
+          .map((s) => ({ path: sibling(videoPath, s.name), label: s.label })));
       })
       .catch(() => { /* unreadable folder: no sidecars, not an error */ });
     return () => { cancelled = true; };
   }, [videoPath]);
 
   useEffect(() => {
-    if (active) lastActive.current = active;
-    if (!active) { setCues([]); setError(null); return; }
-    const hit = cache.current.get(active);
-    if (hit) { setCues(hit); setError(null); return; }
+    if (!active) return;
     let cancelled = false;
-    readFileBase64(active)
-      .then((b64) => {
-        const parsed = parseSubtitles(decodeSubtitleBytes(base64ToBytes(b64)));
-        cache.current.set(active, parsed);
-        if (cancelled) return;
-        setCues(parsed);
-        setError(parsed.length ? null : "No subtitle cues were found in this file.");
-      })
-      .catch(() => {
-        if (!cancelled) { setCues([]); setError("The subtitle file could not be read."); }
-      });
-    return () => { cancelled = true; };
+    const read = () => void loadSubtitles(active).then((f) => { if (!cancelled) setFile(f); });
+    read();
+    // Subtitles are corrected while watching them.
+    const unlisten = onFileChanged((e) => { if (e.path === active && e.kind !== "removed") read(); });
+    return () => { cancelled = true; void unlisten.then((stop) => stop()); };
   }, [active]);
 
   const toggle = useCallback(() => {
-    if (active) { setActive(null); return true; }
+    if (active) { choose(null); return true; }
     const next = lastActive.current ?? tracks[0]?.path ?? null;
     if (!next) return false;
-    setActive(next);
+    choose(next);
     return true;
-  }, [active, tracks]);
+  }, [active, tracks, choose]);
 
   const addFromDialog = useCallback(async () => {
     const picked = await openFileDialog({
@@ -112,118 +102,102 @@ export function useSubtitles(videoPath: string | null): SubtitleState {
     });
     const path = Array.isArray(picked) ? picked[0] : picked;
     if (!path) return;
-    setTracks((t) => (t.some((x) => x.path === path) ? t : [...t, { path, label: basename(path) }]));
-    cache.current.delete(path);
-    setActive(path);
-  }, []);
+    if (!loaded.some((x) => x.path === path)) setLoaded([...loaded, { path, label: basename(path) }]);
+    choose(path);
+  }, [loaded, setLoaded, choose]);
 
-  return { tracks, active, cues, delay, error, select: setActive, setDelay, toggle, addFromDialog };
+  const shown = active && file?.path === active ? file : null;
+  return {
+    tracks, active, delay, setDelay, toggle, addFromDialog, select: choose,
+    cues: shown?.cues ?? NO_CUES, encoding: shown?.encoding ?? "utf-8", error: shown?.error ?? null,
+  };
 }
 
 /* ---------- Scrubber thumbnails ---------- */
 
-const THUMB_WIDTH = 160;
-const THUMB_CACHE = 150;
-
 /**
- * Frames for the scrubber tooltip, grabbed from a second, muted <video>
- * on the same URL so the main picture never moves. Requests are
- * coalesced: while one seek is in flight only the latest hover position
- * is kept, and finished frames are cached per time bucket.
+ * The frame under the pointer, for the scrubber tooltip: a second, muted
+ * <video> on the same URL, so the main picture never moves. It is put in
+ * the tooltip itself. A copy on a canvas stays empty in WebKitGTK when the
+ * graphics card decodes the film. Requests are coalesced: while one seek
+ * is in flight only the latest hover position is kept.
  */
 export function useThumbnailer(url: string | null) {
   const s = useRef({
     video: null as HTMLVideoElement | null,
-    cache: new Map<number, HTMLCanvasElement>(),
+    box: null as HTMLElement | null,
     want: null as number | null,
     inFlight: null as number | null,
-    target: null as HTMLCanvasElement | null,
-    failed: false,
+    shown: null as number | null,
   });
-  const [available, setAvailable] = useState(true);
-
-  const draw = useCallback((key: number) => {
-    const frame = s.current.cache.get(key);
-    const target = s.current.target;
-    if (!frame || !target) return;
-    if (target.width !== frame.width || target.height !== frame.height) {
-      target.width = frame.width;
-      target.height = frame.height;
-    }
-    target.getContext("2d")?.drawImage(frame, 0, 0);
-  }, []);
+  const [failed, setFailed] = useState<string | null>(null);
 
   const next = useCallback(() => {
     const st = s.current;
     const v = st.video;
     if (!v || st.inFlight != null || st.want == null || v.readyState < 1) return;
-    if (st.cache.has(st.want)) { draw(st.want); return; }
+    // Until the first frame is there, and when the tooltip comes back, what
+    // it holds is of another time.
+    if (st.shown === st.want) { v.classList.add("is-there"); return; }
     st.inFlight = st.want;
     v.currentTime = st.want;
-  }, [draw]);
+  }, []);
 
   useEffect(() => {
     const st = s.current;
-    setAvailable(!!url);
-    st.failed = false;
     return () => {
       if (st.video) {
+        st.video.remove();
         st.video.removeAttribute("src");
         st.video.load();
       }
-      st.video = null;
-      st.cache.clear();
-      st.want = null;
-      st.inFlight = null;
+      Object.assign(st, { video: null, want: null, inFlight: null, shown: null });
     };
   }, [url]);
 
   const ensure = useCallback(() => {
     const st = s.current;
-    if (st.video || !url || st.failed) return;
+    if (st.video || !url) return;
     const v = document.createElement("video");
     v.muted = true;
-    v.preload = "auto";
+    // "auto" makes WebKitGTK copy the whole film into /var/tmp first.
+    v.preload = "metadata";
     v.playsInline = true;
     v.addEventListener("loadedmetadata", next);
     v.addEventListener("seeked", () => {
-      const key = st.inFlight;
-      st.inFlight = null;
-      if (key != null && v.videoWidth > 0) {
-        const c = document.createElement("canvas");
-        c.width = THUMB_WIDTH;
-        c.height = Math.max(1, Math.round((THUMB_WIDTH * v.videoHeight) / v.videoWidth));
-        c.getContext("2d")?.drawImage(v, 0, 0, c.width, c.height);
-        st.cache.set(key, c);
-        if (st.cache.size > THUMB_CACHE) st.cache.delete(st.cache.keys().next().value as number);
-        if (st.want === key) draw(key);
+      if (st.inFlight != null) {
+        st.shown = st.inFlight;
+        st.inFlight = null;
+        v.classList.add("is-there");
       }
       next();
     });
-    v.addEventListener("error", () => { st.failed = true; setAvailable(false); });
+    v.addEventListener("error", () => setFailed(url));
     v.src = url;
     st.video = v;
-  }, [url, next, draw]);
+    st.box?.append(v);
+  }, [url, next]);
 
   const request = useCallback((t: number, duration: number) => {
-    if (!url || s.current.failed) return;
+    if (!url || failed === url) return;
     const step = duration > 1800 ? 5 : duration > 300 ? 2 : duration > 60 ? 1 : 0.25;
-    const key = Math.min(Math.max(0, duration - 0.05), Math.round(t / step) * step);
-    s.current.want = key;
-    if (s.current.cache.has(key)) { draw(key); return; }
+    s.current.want = Math.min(Math.max(0, duration - 0.05), Math.round(t / step) * step);
     ensure();
     next();
-  }, [url, ensure, next, draw]);
+  }, [url, failed, ensure, next]);
 
-  const setTarget = useCallback((c: HTMLCanvasElement | null) => {
-    s.current.target = c;
-    if (c && s.current.want != null) draw(s.current.want);
-  }, [draw]);
+  const setTarget = useCallback((box: HTMLElement | null) => {
+    const { video } = s.current;
+    s.current.box = box;
+    if (!box || !video) return;
+    video.classList.remove("is-there");
+    box.append(video);
+  }, []);
 
-  return { available, request, setTarget };
+  return { available: !!url && failed !== url, request, setTarget };
 }
 
-/* ---------- Frame rate ---------- */
+/* ---------- Frames ---------- */
 
 type FrameMeta = { mediaTime: number };
 type RvfcVideo = HTMLVideoElement & {
@@ -231,46 +205,162 @@ type RvfcVideo = HTMLVideoElement & {
   cancelVideoFrameCallback?: (h: number) => void;
 };
 
+/** Frames looked at to measure the rate. */
+const MEASURE = 40;
+/** Longest a seek is waited for while stepping. */
+const STEP_WAIT_MS = 500;
+
+export interface Frames {
+  /** Frames a second: as the file states, or measured while it plays. */
+  fps: number | null;
+  /** Start of the frame on screen, in seconds. */
+  now: () => number;
+  step: (dir: 1 | -1) => void;
+}
+
 /**
- * Measured frame rate, or null until enough frames were seen. The media
- * element does not expose the stream's rate, so it is inferred from the
- * smallest gap between presented frames and snapped to the nearest
- * broadcast rate. Used for frame stepping and the stats overlay.
+ * The frame on screen and the way to the next one. `currentTime` says
+ * where playback is, which is anywhere inside a frame, and a seek to the
+ * very edge of a frame may land on either side of it. So steps aim at the
+ * middle of a frame.
+ *
+ * What the engine says of a frame is when it starts, except in WebKitGTK
+ * after a seek: there it is the time that was asked for. So where a frame
+ * starts comes from the file's own list, or from its rate. Without a list
+ * a step looks at which frame came up, because where frames differ in
+ * length the middle of the next can still be this one.
  */
-export function useFrameRate(video: HTMLVideoElement | null): number | null {
-  const [fps, setFps] = useState<number | null>(null);
+export function useFrames(video: HTMLVideoElement | null, file: Pick<VideoInfo, "fps" | "starts"> | null): Frames {
+  const [measured, setMeasured] = useState<number | null>(null);
+  const fps = file?.fps ?? measured;
+  const starts = file?.starts;
+  const shown = useRef<number | null>(null);
+  /** What `shown` holds is only the time of a seek. */
+  const sought = useRef(false);
+  const onShown = useRef<(() => void) | null>(null);
+
   useEffect(() => {
-    setFps(null);
+    setMeasured(null);
+    shown.current = null;
     const v = video as RvfcVideo | null;
     if (!v || typeof v.requestVideoFrameCallback !== "function") return;
     let handle = 0;
-    let last: number | null = null;
-    let best = Infinity;
-    let seen = 0;
+    let times: number[] = [];
+    let seeked = false;
     const onFrame = (_: number, meta: FrameMeta) => {
-      if (last != null) {
-        const d = meta.mediaTime - last;
-        if (d > 0.002 && d < 0.2 && d < best) best = d;
-        if (++seen >= 8 && Number.isFinite(best)) setFps(snapFps(1 / best));
+      shown.current = meta.mediaTime;
+      sought.current = seeked && Math.abs(meta.mediaTime - v.currentTime) < 0.001;
+      seeked = v.seeking;
+      onShown.current?.();
+      if (v.paused || v.seeking) times = [];
+      else if (times.length < MEASURE) {
+        times.push(meta.mediaTime);
+        if (times.length >= 9) setMeasured(estimateFps(times));
       }
-      last = meta.mediaTime;
       handle = v.requestVideoFrameCallback!(onFrame);
     };
     handle = v.requestVideoFrameCallback(onFrame);
-    return () => v.cancelVideoFrameCallback?.(handle);
+    const forget = () => { shown.current = null; };
+    const onSeek = () => { seeked = true; };
+    v.addEventListener("emptied", forget);
+    v.addEventListener("seeking", onSeek);
+    return () => {
+      v.cancelVideoFrameCallback?.(handle);
+      v.removeEventListener("emptied", forget);
+      v.removeEventListener("seeking", onSeek);
+    };
   }, [video]);
-  return fps;
+
+  const length = 1 / (fps ?? 30);
+  const now = useCallback(() => {
+    if (!video) return 0;
+    const at = video.currentTime;
+    const start = shown.current;
+    // Mid-seek the frame on screen is still the old one. The clock can stop
+    // a little before the frame that came up last.
+    const known = start != null && at > start - 0.1 && at - start < 1.1 && !video.seeking;
+    const t = known ? start : at;
+    if (starts) return starts[frameIndex(starts, t)];
+    return fps && (!known || sought.current) ? evenStart(t, fps) : t;
+  }, [video, starts, fps]);
+
+  const queue = useRef(0);
+  const stepping = useRef(false);
+  const step = useCallback((dir: 1 | -1) => {
+    if (!video || video.readyState < 1) return;
+    video.pause();
+    queue.current = Math.max(-3, Math.min(3, queue.current + dir));
+    if (stepping.current) return;
+    stepping.current = true;
+
+    const land = (t: number) => new Promise<void>((done) => {
+      const finish = () => {
+        window.clearTimeout(timer);
+        onShown.current = null;
+        done();
+      };
+      const timer = window.setTimeout(finish, STEP_WAIT_MS);
+      onShown.current = finish;
+      video.currentTime = t;
+    });
+    const one = async (way: number) => {
+      const from = shown.current;
+      const base = now();
+      if (starts) {
+        const next = frameIndex(starts, base) + way;
+        const end = starts[next + 1] ?? video.duration;
+        await land(next < 0 ? 0 : next < starts.length ? (starts[next] + end) / 2 : lastMoment(video.duration));
+        return;
+      }
+      for (let tries = 0; tries < 8; tries++) {
+        const t = way > 0 ? base + (tries + 1.5) * length : base - (tries + 0.5) * length;
+        if (t < 0 || t > video.duration) {
+          if (tries === 0) await land(Math.max(0, Math.min(lastMoment(video.duration), t)));
+          return;
+        }
+        await land(t);
+        if (from == null || shown.current !== from) return;
+      }
+    };
+    void (async () => {
+      while (queue.current && video.isConnected) {
+        const way = Math.sign(queue.current);
+        queue.current -= way;
+        await one(way);
+      }
+      queue.current = 0;
+      stepping.current = false;
+    })();
+  }, [video, starts, length, now]);
+
+  return useMemo(() => ({ fps, now, step }), [fps, now, step]);
 }
 
 /* ---------- Fullscreen ---------- */
 
-async function setWindowFullscreen(on: boolean) {
-  if (!isTauri) return;
+/** Put the window in fullscreen. Resolves to what puts it back as it was.
+    `onLeft` runs when the window leaves fullscreen some other way. */
+async function windowFullscreen(onLeft: () => void): Promise<() => void> {
+  if (!isTauri) return () => {};
   try {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
-    await getCurrentWindow().setFullscreen(on);
+    const win = getCurrentWindow();
+    const before = await win.isFullscreen();
+    if (!before) await win.setFullscreen(true);
+    let entered = before;
+    const unlisten = await win.onResized(() => {
+      void win.isFullscreen().then((on) => {
+        if (on) entered = true;
+        else if (entered) onLeft();
+      });
+    });
+    return () => {
+      unlisten();
+      if (!before) void win.setFullscreen(false);
+    };
   } catch {
     /* permission missing or unsupported: the in-window fallback still works */
+    return () => {};
   }
 }
 
@@ -292,10 +382,17 @@ export function useFullscreen(ref: RefObject<HTMLElement>) {
   useEffect(() => {
     if (!pseudo) return;
     document.documentElement.classList.add("mp-pseudo-fs");
-    void setWindowFullscreen(true);
+    const restore = windowFullscreen(() => setPseudo(false));
+    // On the document: nothing else can be clicked, so a player that lost
+    // the keyboard would have no way out.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) setPseudo(false);
+    };
+    document.addEventListener("keydown", onKey);
     return () => {
+      document.removeEventListener("keydown", onKey);
       document.documentElement.classList.remove("mp-pseudo-fs");
-      void setWindowFullscreen(false);
+      void restore.then((back) => back());
     };
   }, [pseudo]);
 
@@ -313,7 +410,7 @@ export function useFullscreen(ref: RefObject<HTMLElement>) {
     setPseudo(true);
   }, [native, pseudo, exit, ref]);
 
-  return { active: native || pseudo, pseudo, toggle, exit };
+  return useMemo(() => ({ active: native || pseudo, pseudo, toggle, exit }), [native, pseudo, toggle, exit]);
 }
 
 /* ---------- Picture in picture ---------- */
@@ -342,6 +439,9 @@ export function usePictureInPicture(video: HTMLVideoElement | null) {
       v.removeEventListener("enterpictureinpicture", on);
       v.removeEventListener("leavepictureinpicture", off);
       v.removeEventListener("webkitpresentationmodechanged", wk);
+      // The window would outlive the tab, with nothing left to play in it.
+      if (document.pictureInPictureElement === v && !v.isConnected) void document.exitPictureInPicture().catch(() => {});
+      setActive(false);
     };
   }, [v]);
 

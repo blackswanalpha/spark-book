@@ -18,6 +18,8 @@ import {
   type ProjectsCache,
 } from "./projects";
 
+import { DEFAULT_PANEL } from "./terminal";
+
 const STORE_KEY = "spark.projects";
 
 function makeProject(id: string, lastOpened = 0) {
@@ -36,13 +38,13 @@ function cacheOf(projects: unknown[], activeId: string | null = null) {
 
 beforeEach(() => {
   localStorage.clear();
-  useProjects.setState({ version: SCHEMA_VERSION, activeId: null, projects: [], hydrated: false });
+  useProjects.setState({ version: SCHEMA_VERSION, activeId: null, openIds: [], projects: [], hydrated: false });
 });
 
 describe("coerce — untrusted input", () => {
   it("returns an empty cache for null, a non-object, and an empty object", () => {
     for (const raw of [null, undefined, 42, "nope", {}]) {
-      expect(coerce(raw)).toEqual({ version: 1, activeId: null, projects: [] });
+      expect(coerce(raw)).toEqual({ version: 1, activeId: null, openIds: [], projects: [] });
     }
   });
 
@@ -141,6 +143,19 @@ describe("coerceWorkspace", () => {
   });
 });
 
+describe("the height of the terminal", () => {
+  const heightOf = (panel: unknown) => coerceWorkspace({ terminal: { panel } }).terminal.panel.h;
+
+  it("starts at the drawer's own, also where the floating one's was saved", () => {
+    expect(EMPTY_WORKSPACE.terminal.panel.h).toBe(DEFAULT_PANEL.h);
+    expect(heightOf({ x: 0, y: 0, w: 720, h: 440 })).toBe(DEFAULT_PANEL.h);
+  });
+
+  it("is what it was dragged to", () => {
+    expect(heightOf({ x: 0, y: 0, w: 720, h: 520 })).toBe(520);
+  });
+});
+
 describe("identity", () => {
   it("normalizes away trailing slashes, file:// and backslashes", () => {
     expect(projectId("/a/b/")).toBe("/a/b");
@@ -169,25 +184,24 @@ describe("store mutations", () => {
     expect(after.activeId).toBe("/a");
   });
 
-  it("saveWorkspace writes onto the active project only", () => {
+  const withTab = (path: string) => ({
+    ...EMPTY_WORKSPACE,
+    tabs: [{ path, mode: "code" as const, cursor: { line: 2, col: 3 }, scrollTop: 40 }],
+    activeIndex: 0,
+  });
+
+  it("saveWorkspaces writes each project's own snapshot and makes only the front one newer", () => {
     const s = useProjects.getState();
     s.openProject("/a");
     s.openProject("/b");
-    useProjects.getState().saveWorkspace({
-      ...EMPTY_WORKSPACE,
-      tabs: [{ path: "/b/x.ts", mode: "code", cursor: { line: 2, col: 3 }, scrollTop: 40 }],
-      activeIndex: 0,
-    });
+    useProjects.setState((x) => ({ projects: x.projects.map((p) => ({ ...p, lastOpened: 5 })) }));
+    s.saveWorkspaces({ "/a": withTab("/a/x.ts"), "/b": withTab("/b/x.ts"), "/unknown": withTab("/x") });
     const after = useProjects.getState();
-    expect(after.get("/b")!.workspace.tabs).toHaveLength(1);
-    expect(after.get("/a")!.workspace.tabs).toHaveLength(0);
-  });
-
-  it("saveWorkspace is a no-op with no active project", () => {
-    useProjects.getState().openProject("/a");
-    useProjects.getState().clearActive();
-    useProjects.getState().saveWorkspace({ ...EMPTY_WORKSPACE, tabs: [{ path: "/x", mode: "code", cursor: { line: 1, col: 1 }, scrollTop: 0 }] });
-    expect(useProjects.getState().get("/a")!.workspace.tabs).toHaveLength(0);
+    expect(after.get("/a")!.workspace.tabs[0].path).toBe("/a/x.ts");
+    expect(after.get("/b")!.workspace.tabs[0].path).toBe("/b/x.ts");
+    expect(after.get("/a")!.lastOpened).toBe(5);
+    expect(after.get("/b")!.lastOpened).toBeGreaterThan(5);
+    expect(after.projects).toHaveLength(2);
   });
 
   it("ignores a blank rename and keeps a trimmed one", () => {
@@ -230,7 +244,7 @@ describe("localStorage mirror", () => {
       activeIndex: 0,
       explorer: { root: "/a", expanded: ["/a/src"], showHidden: true, selectedPath: "/a/x.ts" },
     };
-    useProjects.getState().saveWorkspace(ws);
+    useProjects.getState().saveWorkspaces({ "/a": ws });
     const raw = JSON.parse(localStorage.getItem(STORE_KEY)!);
     expect(coerce(raw).projects[0].workspace).toEqual(coerceWorkspace(ws));
   });
@@ -275,5 +289,50 @@ describe("terminal tab names", () => {
     });
     expect(ws.terminal.tabs[0].name).toBe("server");
     expect("name" in ws.terminal.tabs[1]).toBe(false);
+  });
+});
+
+describe("open projects", () => {
+  const s = () => useProjects.getState();
+
+  it("opens at the end of the sidebar and keeps its place when it comes to the front", () => {
+    s().openProject("/a");
+    s().openProject("/b");
+    s().openProject("/a");
+    expect(s().openIds).toEqual(["/a", "/b"]);
+    expect(s().activeId).toBe("/a");
+  });
+
+  it("closing keeps the project and its place in the recent list", () => {
+    s().openProject("/a");
+    s().openProject("/b");
+    s().closeProject("/b");
+    expect(s().openIds).toEqual(["/a"]);
+    expect(s().activeId).toBeNull();
+    expect(s().get("/b")).not.toBeNull();
+  });
+
+  it("moves a project in the sidebar", () => {
+    for (const p of ["/a", "/b", "/c"]) s().openProject(p);
+    s().moveOpen("/c", 0);
+    expect(s().openIds).toEqual(["/c", "/a", "/b"]);
+    s().moveOpen("/nope", 0);
+    expect(s().openIds).toEqual(["/c", "/a", "/b"]);
+  });
+
+  it("never forgets a project that is open, however old", () => {
+    s().openProject("/oldest");
+    for (let i = 0; i < MAX_PROJECTS + 3; i++) {
+      s().openProject(`/p${i}`);
+      s().closeProject(`/p${i}`);
+    }
+    expect(s().get("/oldest")).not.toBeNull();
+    expect(s().projects).toHaveLength(MAX_PROJECTS);
+  });
+
+  it("reads a cache from before projects shared a window", () => {
+    const row = (id: string) => ({ id, rootPath: id, name: id, lastOpened: 1, workspace: {} });
+    expect(coerce({ version: 1, activeId: "/a", projects: [row("/a"), row("/b")] }).openIds).toEqual(["/a"]);
+    expect(coerce({ version: 1, activeId: null, openIds: ["/b", "/gone", "/b"], projects: [row("/b")] }).openIds).toEqual(["/b"]);
   });
 });

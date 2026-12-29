@@ -5,6 +5,10 @@
    for the sidebar tree.  Backed by zustand + immer.
    Independent from the document store — the explorer is a
    different concern with its own lifecycle.
+
+   The tree at the top level of the state belongs to the project in
+   front. Every other open project's tree waits in `parked`, listings
+   included, so coming back to it shows it at once.
    ============================================================ */
 import { create } from "zustand";
 import { enableMapSet } from "immer";
@@ -21,7 +25,8 @@ import {
   unwatchPath as bridgeUnwatchPath,
 } from "@bridge/commands";
 import { on, type FileChangeEvent } from "@bridge/events";
-import { useDocs } from "@store/documents";
+import { moveFiles, useDocs } from "@store/documents";
+import { LOOSE_ID } from "@store/projectKey";
 
 enableMapSet();
 
@@ -31,6 +36,7 @@ export interface ExplorerNode {
   path: string;        // absolute, joined from parent + name
   isDir: boolean;
   isFile: boolean;
+  isLink?: boolean;
 }
 
 /**
@@ -66,23 +72,34 @@ export type ExplorerEdit =
   | { kind: "rename"; path: string };
 
 /* ---------- State ---------- */
-interface State {
+/** What one project's tree is made of. */
+export interface ExplorerSlice {
   root: string | null;
   explicitRoot: boolean;
   expanded: Set<string>;
   children: Map<string, ExplorerNode[]>;
-  loading: Set<string>;
-  errors: Map<string, string>;
   selectedPath: string | null;
   showHidden: boolean;
   history: string[];
   historyIndex: number;
+  /** Name filter typed into the explorer; "" shows the whole tree. */
+  filter: string;
+}
+
+/** What a tree can be rebuilt from when there is no live one. */
+export type SavedTree = Pick<ExplorerSlice, "root" | "showHidden" | "selectedPath"> & { expanded: string[] };
+
+interface State extends ExplorerSlice {
+  /** The project in front, which the tree at this level belongs to. */
+  project: string;
+  /** The trees of every other open project, by project id. */
+  parked: Record<string, ExplorerSlice>;
+  loading: Set<string>;
+  errors: Map<string, string>;
   /** Active cut/copy clipboard entry. `pasteInto` consumes it. */
   clipboard: ClipboardEntry | null;
   /** The inline create/rename row, if one is open. */
   edit: ExplorerEdit | null;
-  /** Name filter typed into the explorer; "" shows the whole tree. */
-  filter: string;
   /** True while the folder is being listed ahead of a filter. */
   indexing: boolean;
 }
@@ -139,6 +156,11 @@ interface Actions {
   openInTerminal: (cwd: string) => Promise<CreateFileResult>;
   revealInOS: (path: string) => Promise<CreateFileResult>;
   subscribeToFileChanges: () => Promise<() => void>;
+  /** Bring another project's tree to the front: the live one, or one
+      rebuilt from `saved`. */
+  enterProject: (project: string, saved?: SavedTree) => void;
+  /** Forget a project's tree. */
+  dropProject: (project: string) => void;
 }
 
 /* ---------- Module-scope: monotonic load generation.
@@ -314,17 +336,6 @@ export function validateName(name: string, siblings: string[], opts: { nested?: 
   return null;
 }
 
-/** Point every open tab at or under `from` to its new location. */
-function retargetOpenDocs(from: string, to: string) {
-  const docs = useDocs.getState();
-  for (const d of Object.values(docs.docs)) {
-    if (!d.path || !isUnder(d.path, from)) continue;
-    const next = to + d.path.slice(from.length);
-    docs.setPath(d.id, next);
-    docs.setName(d.id, baseName(next));
-  }
-}
-
 /* Folders a filter never descends into: they are rarely what the user is
    looking for and can hold more entries than the rest of the tree. */
 const INDEX_SKIP = new Set([
@@ -342,6 +353,40 @@ function parentOf(path: string): string | null {
   const idx = Math.max(norm.lastIndexOf("/"), norm.lastIndexOf("\\"));
   if (idx <= 0) return "/";
   return norm.slice(0, idx) || "/";
+}
+
+/** The folders from `root` down to `dir`, both included; none when `dir`
+ *  is outside it. */
+function chainTo(root: string, dir: string): string[] {
+  if (!isUnder(dir, root)) return [];
+  const chain = [dir];
+  for (let cur = dir; cur !== root && cur !== "/"; ) {
+    cur = dirName(cur);
+    chain.unshift(cur);
+  }
+  return chain;
+}
+
+/** `path` after the entry at `from` moved to `to`. */
+function moved(path: string, from: string, to: string): string {
+  return path !== from && isUnder(path, from) ? to + path.slice(from.length) : path === from ? to : path;
+}
+
+/** Everything the tree remembers by path, after an entry moved. The
+ *  listed nodes carry their own paths, so they move with their key. */
+function remap(s: State, children: Map<string, ExplorerNode[]>, from: string, to: string): Partial<State> {
+  return {
+    children: new Map(
+      [...children].map(([dir, nodes]) =>
+        isUnder(dir, from)
+          ? [moved(dir, from, to), nodes.map((n) => ({ ...n, path: moved(n.path, from, to) }))]
+          : [dir, nodes],
+      ),
+    ),
+    expanded: new Set([...s.expanded].map((e) => moved(e, from, to))),
+    selectedPath: s.selectedPath && moved(s.selectedPath, from, to),
+    clipboard: s.clipboard && { ...s.clipboard, path: moved(s.clipboard.path, from, to) },
+  };
 }
 
 /** Keep a selection only while it remains inside `root`. */
@@ -409,13 +454,13 @@ async function nextAvailableDest(targetDir: string, name: string): Promise<strin
  *  snake_case flags, so both spellings are accepted. */
 function toNodes(dir: string, entries: unknown): ExplorerNode[] {
   const list = (Array.isArray(entries) ? entries : []) as Array<{
-    name: string; isDir?: boolean; is_dir?: boolean; isFile?: boolean; is_file?: boolean;
+    name: string; isDir?: boolean; is_dir?: boolean; isFile?: boolean; is_file?: boolean; isSymlink?: boolean;
   }>;
   return list.map((e) => {
     const isDir = Boolean(e.isDir ?? e.is_dir);
     const isFileRaw = e.isFile ?? e.is_file;
     const isFile = isFileRaw !== undefined ? Boolean(isFileRaw) : !isDir;
-    return { name: e.name, path: joinPath(dir, e.name), isDir, isFile };
+    return { name: e.name, path: joinPath(dir, e.name), isDir, isFile, ...(e.isSymlink && { isLink: true }) };
   }).sort(compareNodes);
 }
 
@@ -492,7 +537,8 @@ async function indexTree(get: () => State & Actions, set: (p: Partial<State>) =>
       }
     }
     for (const n of nodes) {
-      if (n.isDir && !INDEX_SKIP.has(n.name) && !n.name.startsWith(".")) queue.push(n.path);
+      // A link can lead back up to a folder that holds it.
+      if (n.isDir && !n.isLink && !INDEX_SKIP.has(n.name) && !n.name.startsWith(".")) queue.push(n.path);
     }
     if (pending.size >= 40) flush();
   }
@@ -550,39 +596,95 @@ async function moveRoot(
   await get().loadChildren(target);
 }
 
-/* ---------- Store ---------- */
-export const useExplorer = create<State & Actions>((set, get) => ({
+/* ---------- Projects ---------- */
+const emptySlice = (): ExplorerSlice => ({
   root: null,
   explicitRoot: false,
   expanded: new Set<string>(),
   children: new Map<string, ExplorerNode[]>(),
-  loading: new Set<string>(),
-  errors: new Map<string, string>(),
   selectedPath: null,
   showHidden: false,
   history: [],
   historyIndex: -1,
+  filter: "",
+});
+
+function sliceFrom(saved: SavedTree): ExplorerSlice {
+  const { root, showHidden, selectedPath, expanded } = saved;
+  if (!root) return { ...emptySlice(), showHidden };
+  return {
+    ...emptySlice(),
+    root,
+    explicitRoot: true,
+    expanded: new Set([root, ...expanded]),
+    showHidden,
+    selectedPath,
+    history: [root],
+    historyIndex: 0,
+  };
+}
+
+/** The tree of `project`, in front or parked; null when it has none. */
+export function sliceOf(s: ExplorerSlice & Pick<State, "project" | "parked">, project: string): ExplorerSlice | null {
+  if (project !== s.project) return s.parked[project] ?? null;
+  const { root, explicitRoot, expanded, children, selectedPath, showHidden, history, historyIndex, filter } = s;
+  return { root, explicitRoot, expanded, children, selectedPath, showHidden, history, historyIndex, filter };
+}
+
+/* ---------- Store ---------- */
+export const useExplorer = create<State & Actions>((set, get) => ({
+  ...emptySlice(),
+  project: LOOSE_ID,
+  parked: {},
+  loading: new Set<string>(),
+  errors: new Map<string, string>(),
   clipboard: null,
   edit: null,
-  filter: "",
   indexing: false,
+
+  enterProject: (project, saved) => {
+    const s = get();
+    if (project === s.project && !saved) return;
+    // Reads still under way belong to the tree being left.
+    _loadGen++;
+    _indexedRoot = null;
+    const next = saved ? sliceFrom(saved) : s.parked[project] ?? emptySlice();
+    const { [project]: _entering, ...parked } = { ...s.parked, [s.project]: sliceOf(s, s.project)! };
+    set({
+      ...next,
+      project,
+      parked,
+      loading: new Set<string>(),
+      errors: new Map<string, string>(),
+      edit: null,
+      indexing: false,
+    });
+    void retargetWatch(next.root);
+    window.dispatchEvent(new CustomEvent("spark:explorer:root-changed", { detail: { root: next.root } }));
+    // Nothing watched this tree while it was parked. What is listed stays
+    // on screen while it is read again; the rest loads as usual.
+    for (const dir of next.expanded) {
+      void get().loadChildren(dir, { quiet: next.children.has(dir) });
+    }
+    if (next.filter.trim()) get().setFilter(next.filter);
+  },
+
+  dropProject: (project) => {
+    if (project === get().project) return void get().setRoot(null);
+    const { [project]: _gone, ...parked } = get().parked;
+    set({ parked });
+  },
 
   setRoot: async (path) => {
     _loadGen++;
     _indexedRoot = null;
     if (path === null) {
       set({
-        root: null,
-        explicitRoot: false,
-        expanded: new Set<string>(),
-        children: new Map<string, ExplorerNode[]>(),
+        ...emptySlice(),
+        showHidden: get().showHidden,
         loading: new Set<string>(),
         errors: new Map<string, string>(),
-        selectedPath: null,
-        history: [],
-        historyIndex: -1,
         edit: null,
-        filter: "",
         indexing: false,
       });
       void retargetWatch(null);
@@ -764,7 +866,7 @@ export const useExplorer = create<State & Actions>((set, get) => ({
     const to = joinPath(parent, newName);
     if (to === path) return { ok: true };
     try {
-      await bridgeRename(path, to);
+      await moveFiles(path, to, () => bridgeRename(path, to));
     } catch (err) {
       return { ok: false, error: describeError(err) };
     }
@@ -780,37 +882,15 @@ export const useExplorer = create<State & Actions>((set, get) => ({
       const sorted = replaced.slice().sort(compareNodes);
       children.set(parent, sorted);
     }
-    // 2) cached children of the entry itself (if it was a dir): remap keys
-    const remapped = new Map<string, ExplorerNode[]>();
-    for (const [k, v] of children) {
-      if (k === path) {
-        // old cached children of renamed dir are now at `to`
-        remapped.set(to, v);
-      } else if (k.startsWith(path + "/")) {
-        remapped.set(to + k.slice(path.length), v);
-      } else {
-        remapped.set(k, v);
-      }
-    }
-    // 3) expanded set: same key remap
-    const expanded = new Set<string>();
-    for (const e of get().expanded) {
-      if (e === path) expanded.add(to);
-      else if (e.startsWith(path + "/")) expanded.add(to + e.slice(path.length));
-      else expanded.add(e);
-    }
-    // 4) selection moves too
-    const sel = get().selectedPath;
-    const selected = sel === path ? to : (sel && sel.startsWith(path + "/") ? to + sel.slice(path.length) : sel);
-    set({ children: remapped, expanded, selectedPath: selected });
-    retargetOpenDocs(path, to);
+    // 2) everything under the entry, if it was a folder
+    set(remap(get(), children, path, to));
     return { ok: true, path: to };
   },
 
   moveTo: async (from, to) => {
     if (from === to) return { ok: true };
     try {
-      await bridgeRename(from, to);
+      await moveFiles(from, to, () => bridgeRename(from, to));
     } catch (err) {
       return { ok: false, error: describeError(err) };
     }
@@ -835,27 +915,9 @@ export const useExplorer = create<State & Actions>((set, get) => ({
       next.sort(compareNodes);
       children.set(dstParent, next);
     }
-    // 3) remap cached children keys
-    const remapped = new Map<string, ExplorerNode[]>();
-    for (const [k, v] of children) {
-      if (k === from) remapped.set(to, v);
-      else if (k.startsWith(from + "/")) remapped.set(to + k.slice(from.length), v);
-      else remapped.set(k, v);
-    }
-    // 4) remap expanded set
-    const expanded = new Set<string>();
-    for (const e of get().expanded) {
-      if (e === from) expanded.add(to);
-      else if (e.startsWith(from + "/")) expanded.add(to + e.slice(from.length));
-      else expanded.add(e);
-    }
-    // 5) ensure dest parent is expanded so the moved entry is visible
-    expanded.add(dstParent);
-    // 6) selection moves if it pointed inside the moved subtree
-    const sel = get().selectedPath;
-    const selected = sel === from ? to : (sel && sel.startsWith(from + "/") ? to + sel.slice(from.length) : sel);
-    set({ children: remapped, expanded, selectedPath: selected });
-    retargetOpenDocs(from, to);
+    // 3) everything under it, and its new folder opened to show it
+    const next = remap(get(), children, from, to);
+    set({ ...next, expanded: new Set(next.expanded).add(dstParent) });
     return { ok: true, path: to };
   },
 
@@ -988,12 +1050,7 @@ export const useExplorer = create<State & Actions>((set, get) => ({
   reveal: async (path) => {
     const root = get().root;
     if (!root || path === root || !isUnder(path, root)) return;
-    const chain: string[] = [];
-    for (let cur = dirName(path); cur !== root && isUnder(cur, root); cur = dirName(cur)) {
-      chain.unshift(cur);
-      if (cur === "/") break;
-    }
-    const dirs = [root, ...chain];
+    const dirs = chainTo(root, dirName(path));
     const expanded = get().expanded;
     if (dirs.some((d) => !expanded.has(d))) {
       const next = new Set(expanded);
@@ -1016,10 +1073,16 @@ export const useExplorer = create<State & Actions>((set, get) => ({
   },
 
   beginCreate: (kind, dir) => {
-    const expanded = new Set(get().expanded);
-    expanded.add(dir);
-    set({ edit: { kind: kind === "file" ? "new-file" : "new-folder", dir }, expanded });
-    if (!get().children.has(dir)) void get().loadChildren(dir);
+    const { root, expanded, children, loadChildren } = get();
+    // The row is drawn inside `dir`, so every folder above it has to be
+    // open and nothing may be filtering it out.
+    const open = [...(root ? chainTo(root, dir) : []), dir];
+    set({
+      edit: { kind: kind === "file" ? "new-file" : "new-folder", dir },
+      expanded: new Set([...expanded, ...open]),
+      filter: "",
+    });
+    for (const d of open) if (!children.has(d)) void loadChildren(d);
   },
 
   beginRename: (path) => {

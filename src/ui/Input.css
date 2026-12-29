@@ -25,6 +25,8 @@
   color: inherit;
   font: inherit;
 }
+/* The box around it shows the focus. */
+.input__el:focus-visible { box-shadow: none; }
 .input__el::placeholder { color: var(--text-faint); }
 
 .input__lead, .input__trail { color: var(--text-faint); display: inline-flex; }

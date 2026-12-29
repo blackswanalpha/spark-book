@@ -5,21 +5,28 @@
    an inline link editor, and listeners for the global format,
    word-wrap, and Select All command events.
    ============================================================ */
-import { useEditor, EditorContent, BubbleMenu } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import Link from "@tiptap/extension-link";
+import { EditorContent, BubbleMenu, useEditorState, type BubbleMenuProps } from "@tiptap/react";
+import { posToDOMRect, type Editor } from "@tiptap/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDocs } from "@store/documents";
 import { Icon } from "@ui/Icon";
 import { Button } from "@ui/Button";
 import { Input } from "@ui/Input";
-import { Popover, PopoverContent } from "@ui/Popover";
-import { motion } from "@motion/index";
+import { Popover, PopoverAnchor, PopoverContent } from "@ui/Popover";
 import "../editor.css";
+import "@editor/shared/text/tasks.css";
 import "./RichEditor.css";
+import { selectPage, selectsPage } from "@editor/CodeEditor/selectPage";
 import { restoreElementScroll, trackElementScroll } from "@editor/CodeEditor/viewState";
-import { Extension, type JSONContent } from "@tiptap/core";
-import { loadMarkdown, richFormat, toMarkdown, type RichFormat } from "./markdown";
+import { useFileDrop } from "@editor/shared/text/fileDrop";
+import { followLink } from "@editor/shared/text/followLink";
+import { LINK_TITLE, withKey } from "@editor/shared/text/keys";
+import { onHistoryCommand } from "@editor/shared/text/historyCommand";
+import { isPicture } from "@editor/shared/text/pictures";
+import { findKey, type FindField } from "@editor/shared/text/findPanel";
+import { FindBar } from "./FindBar";
+import { findStep } from "./find";
+import { holdSession, refusePicture, richSession } from "./session";
 
 /* ----------------------------------------------------------------
    Slash menu definition. A flat list of block transforms the
@@ -29,8 +36,8 @@ type SlashItem = {
   id: string;
   label: string;
   icon: string;
-  apply: (e: ReturnType<typeof useEditor>) => void;
-  isActive?: (e: ReturnType<typeof useEditor>) => boolean;
+  apply: (e: Editor) => void;
+  isActive?: (e: Editor) => boolean;
 };
 
 const SLASH_ITEMS: SlashItem[] = [
@@ -58,7 +65,7 @@ const SLASH_ITEMS: SlashItem[] = [
   {
     id: "text",
     label: "Text",
-    icon: "file",
+    icon: "text",
     apply: (e) => e?.chain().focus().setParagraph().run(),
   },
   {
@@ -84,8 +91,8 @@ const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: "code",
-    label: "Code",
-    icon: "code",
+    label: "Code block",
+    icon: "code-block",
     apply: (e) => e?.chain().focus().toggleCodeBlock().run(),
     isActive: (e) => !!e?.isActive("codeBlock"),
   },
@@ -97,78 +104,56 @@ const SLASH_ITEMS: SlashItem[] = [
   },
 ];
 
-/* Ctrl+[ / Ctrl+] promote and demote headings, as the Format menu lists.
-   Routed through the menu's own event so there is one implementation. */
-const HeadingKeys = Extension.create({
-  name: "sparkHeadingKeys",
-  addKeyboardShortcuts() {
-    const send = (kind: string) => () => {
-      window.dispatchEvent(new CustomEvent(`spark:rich:format:${kind}`));
-      return true;
-    };
-    return { "Mod-[": send("headingPromote"), "Mod-]": send("headingDemote") };
+/** Where the bubble menu goes: above the selection, or below it when that
+    would cover the toolbar. */
+const BUBBLE: BubbleMenuProps["tippyOptions"] = {
+  onShow(menu) {
+    // The reference is the page that scrolls.
+    menu.setProps({ popperOptions: { modifiers: [{ name: "flip", options: { boundary: menu.reference as Element } }] } });
   },
-});
+};
 
-/* Module-level, so the markdown parser built from them is built once.
-   HeadingKeys adds no schema, so the markdown schema is unaffected. */
-const EXTENSIONS = [
-  StarterKit.configure({ codeBlock: { HTMLAttributes: { class: "rich-code" } } }),
-  Link.configure({ openOnClick: false, HTMLAttributes: { rel: "noreferrer noopener" } }),
-  HeadingKeys,
-];
-
-interface RichLoad {
-  /** What edits are saved as; null when rich text cannot hold the file. */
-  format: RichFormat | null;
-  content: JSONContent | string;
-  readOnlyReason: string | null;
-  normalises: boolean;
-}
-
-/** Decide, once per document, what the surface shows and writes back. */
-function loadFor(name: string | null, raw: string): RichLoad {
-  const format = richFormat(name, raw);
-  if (format === "markdown") return { format, ...loadMarkdown(raw, EXTENSIONS) };
-  if (format === "html") {
-    return { format, content: tryParseHtml(raw) ?? "", readOnlyReason: null, normalises: false };
-  }
-  return { format: null, content: "", readOnlyReason: null, normalises: false };
-}
+/** Pixels the slash menu may take. */
+const SLASH_HEIGHT = 320;
 
 export function RichEditor({ docId }: { docId: string }) {
   const doc = useDocs((s) => s.docs[docId]);
-  const setRaw = useDocs((s) => s.setRaw);
   const setScroll = useDocs((s) => s.setScroll);
   const setMode = useDocs((s) => s.setMode);
-  // What the file is does not change while it is open in this surface,
-  // and re-deciding on every keystroke would re-parse the whole text.
-  const [load] = useState(() => loadFor(doc?.path ?? doc?.name ?? null, doc?.raw ?? ""));
-  const writable = load.format !== null && load.readOnlyReason === null;
-  const editor = useEditor({
-    extensions: EXTENSIONS,
-    content: load.content,
-    editable: writable,
-    onUpdate: ({ editor }) => {
-      // A read-only view never writes: menu and palette commands can still
-      // change what it shows, and serialising that would drop the content
-      // that made it read-only.
-      if (!writable) return;
-      // Markdown stays markdown. Writing HTML here is what used to turn a
-      // .md file into HTML on the first keystroke.
-      if (load.format === "markdown") setRaw(docId, toMarkdown(editor.state.doc));
-      else setRaw(docId, editor.getHTML());
-    },
-  });
+  const [session] = useState(() => richSession(docId));
+  const { editor, load, writable } = session;
+  // The toolbar and the notice read the editor directly.
+  useEditorState({ editor, selector: ({ transactionNumber }) => transactionNumber });
+  useEffect(() => holdSession(docId, session), [docId, session]);
+  useEffect(() => {
+    if (doc) session.adopt(doc.path ?? doc.name, doc.raw);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, doc?.raw]);
+  useEffect(() => onHistoryCommand(docId, (what) => {
+    if (!session.writable) return false;
+    editor.commands[what]();
+    return true;
+  }), [docId, session, editor]);
 
   // Local UI state
   const [slashOpen, setSlashOpen] = useState(false);
-  const [slashPos, setSlashPos] = useState<{ x: number; y: number } | null>(null);
+  /** The line with the "/". */
+  const [slashPos, setSlashPos] = useState<{ x: number; top: number; bottom: number } | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkHref, setLinkHref] = useState("");
   const [wrapped, setWrapped] = useState(false);
+  const [finding, setFinding] = useState<{ field: FindField } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  useFileDrop(containerRef, (path) => {
+    if (!session.writable || !isPicture(path)) return false;
+    refusePicture();
+    return true;
+  });
+  const selectionRef = useRef({
+    // The field is placed once more while it closes with the document.
+    getBoundingClientRect: () => editor.isDestroyed ? new DOMRect() : posToDOMRect(editor.view, editor.state.selection.from, editor.state.selection.to),
+  });
 
   /* Persisted scroll offset, read through a ref so the effect below is
      keyed on docId alone rather than re-running on every keystroke. */
@@ -179,7 +164,6 @@ export function RichEditor({ docId }: { docId: string }) {
      scrolls — .editor, which EditorContent carries. It only exists once
      the editor has mounted, hence the editor dependency. */
   useEffect(() => {
-    if (!editor) return;
     const el = containerRef.current?.querySelector<HTMLElement>(".editor--rich");
     if (!el) return;
     const cancelRestore = restoreElementScroll(el, scrollRef.current);
@@ -187,26 +171,14 @@ export function RichEditor({ docId }: { docId: string }) {
     return () => {
       cancelRestore();
       stopTracking();
-      // Last read before this surface unmounts — an inactive tab is not
-      // rendered, so there is no later chance.
-      setScroll(docId, Math.round(el.scrollTop));
     };
   }, [editor, docId, setScroll]);
-
-  // Keep editor in sync if the doc is reset externally
-  useEffect(() => {
-    if (!editor || !doc) return;
-    if (doc.raw && doc.raw !== editor.getHTML()) {
-      // do not clobber; only if the doc was just opened
-    }
-  }, [docId]);
 
   /* ----------------------------------------------------------------
      Slash menu: detect a `/` typed at the start of an empty block
      and position the picker near the cursor.
      ---------------------------------------------------------------- */
   useEffect(() => {
-    if (!editor) return;
     const root = editor.view.dom as HTMLElement;
     const onKey = (event: KeyboardEvent): void => {
       // Close on Esc
@@ -215,8 +187,9 @@ export function RichEditor({ docId }: { docId: string }) {
         setSlashOpen(false);
         return;
       }
-      // Enter / arrows only matter when the menu is open
-      if (!slashOpen) return;
+      // Enter / arrows only matter when the menu is open. While text is
+      // being composed they belong to the input method.
+      if (!slashOpen || event.isComposing) return;
 
       if (event.key === "ArrowDown") {
         event.preventDefault();
@@ -234,13 +207,6 @@ export function RichEditor({ docId }: { docId: string }) {
           item.apply(editor);
         }
         setSlashOpen(false);
-      } else if (event.key === "Backspace") {
-        // If the user deletes the `/`, close the menu
-        const { $from } = editor.state.selection;
-        const parentText = $from.parent.textContent;
-        if (!parentText || !parentText.includes("/")) {
-          setSlashOpen(false);
-        }
       }
     };
     const onInput = (): void => {
@@ -254,23 +220,32 @@ export function RichEditor({ docId }: { docId: string }) {
       }
       if (text === "/") {
         const coords = editor.view.coordsAtPos(editor.state.selection.from);
-        setSlashPos({ x: coords.left, y: coords.bottom });
+        setSlashPos({ x: coords.left, top: coords.top, bottom: coords.bottom });
         setActiveIdx(0);
         setSlashOpen(true);
-      } else if (slashOpen && !text.startsWith("/")) {
+      } else {
+        // More was typed: a path, or a comment.
         setSlashOpen(false);
       }
+    };
+    // Enter takes the character before the caret for the "/".
+    const onMove = (): void => {
+      const { $from, empty } = editor.state.selection;
+      if (!empty || $from.parentOffset !== 1 || $from.parent.textContent !== "/") setSlashOpen(false);
     };
     const onBlur = (): void => {
       // Defer so click-on-item still registers
       setTimeout(() => setSlashOpen(false), 120);
     };
 
-    root.addEventListener("keydown", onKey);
+    // Before the editor, which would split the line at Enter first.
+    root.addEventListener("keydown", onKey, true);
     root.addEventListener("input", onInput);
     root.addEventListener("blur", onBlur);
+    editor.on("selectionUpdate", onMove);
     return () => {
-      root.removeEventListener("keydown", onKey);
+      editor.off("selectionUpdate", onMove);
+      root.removeEventListener("keydown", onKey, true);
       root.removeEventListener("input", onInput);
       root.removeEventListener("blur", onBlur);
     };
@@ -296,7 +271,8 @@ export function RichEditor({ docId }: { docId: string }) {
      Global format events — wired by the command palette / shortcuts
      ---------------------------------------------------------------- */
   useEffect(() => {
-    if (!editor) return;
+    // The commands would change the page on the screen and not the file.
+    if (!writable) return;
     const onBold = () => editor.chain().focus().toggleBold().run();
     const onItalic = () => editor.chain().focus().toggleItalic().run();
     const onCode = () => editor.chain().focus().toggleCode().run();
@@ -312,15 +288,15 @@ export function RichEditor({ docId }: { docId: string }) {
       window.removeEventListener("spark:rich:format:link", onLink);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor]);
+  }, [editor, writable]);
 
   /* ----------------------------------------------------------------
-     Block formats + Select All. Promote/demote step the heading level
+     Block formats, then Select All. Promote/demote step the heading level
      the same way the markdown surface does: promote lowers the level
      number (H1 falls back to a paragraph), demote raises it up to H6.
      ---------------------------------------------------------------- */
   useEffect(() => {
-    if (!editor) return;
+    if (!writable) return;
     const shiftHeading = (delta: 1 | -1) => {
       const cur = editor.isActive("heading") ? (editor.getAttributes("heading").level as number) : 0;
       const next = Math.max(0, Math.min(6, cur + delta));
@@ -333,22 +309,32 @@ export function RichEditor({ docId }: { docId: string }) {
     const onBullet = () => editor.chain().focus().toggleBulletList().run();
     const onNumber = () => editor.chain().focus().toggleOrderedList().run();
     const onQuote = () => editor.chain().focus().toggleBlockquote().run();
-    const onSelectAll = () => editor.chain().focus().selectAll().run();
     window.addEventListener("spark:rich:format:headingPromote", onPromote);
     window.addEventListener("spark:rich:format:headingDemote", onDemote);
     window.addEventListener("spark:rich:format:listBullet", onBullet);
     window.addEventListener("spark:rich:format:listNumber", onNumber);
     window.addEventListener("spark:rich:format:quote", onQuote);
-    window.addEventListener("spark:selection:selectAll", onSelectAll);
     return () => {
       window.removeEventListener("spark:rich:format:headingPromote", onPromote);
       window.removeEventListener("spark:rich:format:headingDemote", onDemote);
       window.removeEventListener("spark:rich:format:listBullet", onBullet);
       window.removeEventListener("spark:rich:format:listNumber", onNumber);
       window.removeEventListener("spark:rich:format:quote", onQuote);
-      window.removeEventListener("spark:selection:selectAll", onSelectAll);
     };
-  }, [editor]);
+  }, [editor, writable]);
+  useEffect(() => {
+    const onSelectAll = () => {
+      if (writable) editor.chain().focus().selectAll().run();
+      else selectPage(editor.view.dom);
+    };
+    window.addEventListener("spark:selection:selectAll", onSelectAll);
+    // The editor hears no key while it is read-only.
+    const stop = writable ? undefined : selectsPage(containerRef.current!, editor.view.dom);
+    return () => {
+      window.removeEventListener("spark:selection:selectAll", onSelectAll);
+      stop?.();
+    };
+  }, [editor, writable]);
 
   /* ----------------------------------------------------------------
      Word-wrap toggle (view.toggleWordWrap command)
@@ -363,97 +349,131 @@ export function RichEditor({ docId }: { docId: string }) {
      Link editor
      ---------------------------------------------------------------- */
   const openLinkEditor = useCallback(() => {
-    if (!editor) return;
     const prev = (editor.getAttributes("link").href as string | undefined) ?? "";
     setLinkHref(prev);
     setLinkOpen(true);
   }, [editor]);
 
-  const applyLink = useCallback(() => {
-    if (!editor) return;
-    const href = linkHref.trim();
+  const applyLink = useCallback((typed: string) => {
+    const href = typed.trim();
     if (href === "") {
       editor.chain().focus().extendMarkRange("link").unsetLink().run();
     } else {
       editor.chain().focus().extendMarkRange("link").setLink({ href }).run();
     }
     setLinkOpen(false);
-  }, [editor, linkHref]);
+  }, [editor]);
 
-  const blockCount = editor?.state.doc.childCount ?? 0;
+  /* ----------------------------------------------------------------
+     Find and replace. The keys are heard here and not by the editor,
+     which ignores them all while it is read-only.
+     ---------------------------------------------------------------- */
+  const shown = load.format !== null && !load.tooLarge;
+  const closeFind = () => {
+    if (containerRef.current?.querySelector(".find")?.contains(document.activeElement)) {
+      editor.view.dom.focus({ preventScroll: true });
+    }
+    setFinding(null);
+  };
+  const onFindKey = (e: React.KeyboardEvent) => {
+    const does = e.defaultPrevented || !shown ? null : findKey(e.nativeEvent);
+    if (!does || (does === "close" && !finding)) return;
+    e.preventDefault();
+    if (does === "close") closeFind();
+    else if (does === "find") setFinding({ field: "search" });
+    else if (does === "replace") setFinding({ field: "replace" });
+    else if (!findStep(editor, does)) setFinding({ field: "search" });
+  };
+  useEffect(() => {
+    if (!shown) return;
+    const onFind = () => setFinding({ field: "search" });
+    const onReplace = () => setFinding({ field: "replace" });
+    window.addEventListener("spark:edit:find", onFind);
+    window.addEventListener("spark:edit:replace", onReplace);
+    return () => {
+      window.removeEventListener("spark:edit:find", onFind);
+      window.removeEventListener("spark:edit:replace", onReplace);
+    };
+  }, [shown]);
+
+  const sourceLabel = load.format === null ? "Code" : load.format === "html" ? "HTML" : "Markdown";
+
+  /* While editing, a click on a link only places the caret. */
+  const openLink = (e: React.MouseEvent) => {
+    if (!writable) followLink(e, doc?.path ?? null);
+  };
 
   const slashStyle = useMemo<React.CSSProperties | undefined>(() => {
     if (!slashPos) return undefined;
-    return { left: slashPos.x, top: slashPos.y + 4 };
+    const { x, top, bottom } = slashPos;
+    const below = window.innerHeight - bottom;
+    // Above the line near the bottom of the window, where it would be cut off.
+    const above = below < SLASH_HEIGHT && top > below;
+    return {
+      left: x,
+      transformOrigin: above ? "0 100%" : "0 0",
+      ...(above ? { bottom: window.innerHeight - top + 4 } : { top: bottom + 4 }),
+      maxHeight: Math.min(SLASH_HEIGHT, (above ? top : below) - 8),
+    };
   }, [slashPos]);
 
-  if (!editor) return <div className="editor editor--rich" />;
+  /** Says whether the button's format is on where the caret is. */
+  const stands = (name: string, attributes?: object) => ({ "aria-pressed": editor.isActive(name, attributes) });
 
   return (
     <div
       ref={containerRef}
       className={["rich-editor", wrapped ? "rich-editor--wrap" : ""].filter(Boolean).join(" ")}
+      onKeyDown={onFindKey}
     >
       {/* ---- Top toolbar -------------------------------------- */}
       {writable && (
         <div className="rich-toolbar" role="toolbar" aria-label="Rich text formatting">
-          <Button size="sm" variant="ghost" icon="bold"
-            onClick={() => editor.chain().focus().toggleBold().run()}
-            title="Bold (⌘B)" />
-          <Button size="sm" variant="ghost" icon="italic"
-            onClick={() => editor.chain().focus().toggleItalic().run()}
-            title="Italic (⌘I)" />
-          <Button size="sm" variant="ghost" icon="code"
-            onClick={() => editor.chain().focus().toggleCode().run()}
-            title="Inline code" />
-          <span className="rich-toolbar__divider" />
-          <Button size="sm" variant="ghost" icon="link"
-            onClick={openLinkEditor}
-            title="Link (⌘K)" />
-          <span className="rich-toolbar__divider" />
-          <Button size="sm" variant="ghost" icon="h1"
+          <Button size="sm" variant="ghost" icon="h1" {...stands("heading", { level: 1 })}
             onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
             title="Heading 1" />
-          <Button size="sm" variant="ghost" icon="h2"
+          <Button size="sm" variant="ghost" icon="h2" {...stands("heading", { level: 2 })}
             onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
             title="Heading 2" />
-          <Button size="sm" variant="ghost" icon="h3"
+          <Button size="sm" variant="ghost" icon="h3" {...stands("heading", { level: 3 })}
             onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
             title="Heading 3" />
           <span className="rich-toolbar__divider" />
-          <Button size="sm" variant="ghost" icon="list-ul"
+          <Button size="sm" variant="ghost" icon="bold" {...stands("bold")}
+            onClick={() => editor.chain().focus().toggleBold().run()}
+            title={withKey("Bold", "B")} />
+          <Button size="sm" variant="ghost" icon="italic" {...stands("italic")}
+            onClick={() => editor.chain().focus().toggleItalic().run()}
+            title={withKey("Italic", "I")} />
+          <Button size="sm" variant="ghost" icon="code" {...stands("code")}
+            onClick={() => editor.chain().focus().toggleCode().run()}
+            title={withKey("Inline code", "E")} />
+          <Button size="sm" variant="ghost" icon="link" {...stands("link")}
+            onClick={openLinkEditor}
+            title={LINK_TITLE} />
+          <span className="rich-toolbar__divider" />
+          <Button size="sm" variant="ghost" icon="list-ul" {...stands("bulletList")}
             onClick={() => editor.chain().focus().toggleBulletList().run()}
-            title="Bulleted list" />
-          <Button size="sm" variant="ghost" icon="list-ol"
+            title={withKey("Bulleted list", "Shift+8")} />
+          <Button size="sm" variant="ghost" icon="list-ol" {...stands("orderedList")}
             onClick={() => editor.chain().focus().toggleOrderedList().run()}
-            title="Numbered list" />
-          <Button size="sm" variant="ghost" icon="quote"
+            title={withKey("Numbered list", "Shift+7")} />
+          <Button size="sm" variant="ghost" icon="quote" {...stands("blockquote")}
             onClick={() => editor.chain().focus().toggleBlockquote().run()}
-            title="Blockquote" />
-          <Button size="sm" variant="ghost" icon="code"
+            title={withKey("Quote", "Shift+.")} />
+          <Button size="sm" variant="ghost" icon="code-block" {...stands("codeBlock")}
             onClick={() => editor.chain().focus().toggleCodeBlock().run()}
             title="Code block" />
-          <span className="rich-toolbar__divider" />
           <Button size="sm" variant="ghost" icon="divider"
             onClick={() => editor.chain().focus().setHorizontalRule().run()}
-            title="Horizontal rule" />
-          <span className="rich-toolbar__spacer" />
-          <span className="rich-toolbar__status" aria-live="polite">
-            {blockCount} {blockCount === 1 ? "block" : "blocks"}
-          </span>
+            title="Divider" />
         </div>
       )}
 
       {/* ---- Bubble menu ------------------------------------- */}
       {editor && (
-        <BubbleMenu editor={editor} tippyOptions={{ duration: 100 }}>
-          <motion.div
-            className="rich-bubble"
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.97 }}
-            transition={{ duration: 0.1 }}
-          >
+        <BubbleMenu editor={editor} tippyOptions={BUBBLE}>
+          <div className="rich-bubble">
             <button
               className={`rich-bubble__btn ${editor.isActive("bold") ? "is-active" : ""}`}
               onClick={() => editor.chain().focus().toggleBold().run()}
@@ -501,12 +521,14 @@ export function RichEditor({ docId }: { docId: string }) {
               onClick={openLinkEditor}
               aria-label="Link"
             ><Icon name="link" size={14} /></button>
-          </motion.div>
+          </div>
         </BubbleMenu>
       )}
 
-      {/* ---- Link popover (anchored to the bubble trigger) ---- */}
+      {/* ---- Link popover, under the selection. With no anchor it
+          is placed above the window, where it cannot be clicked. ---- */}
       <Popover open={linkOpen} onOpenChange={setLinkOpen}>
+        <PopoverAnchor virtualRef={selectionRef} />
         <PopoverContent
           className="rich-linkpop"
           side="bottom"
@@ -524,7 +546,7 @@ export function RichEditor({ docId }: { docId: string }) {
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                applyLink();
+                applyLink(linkHref);
               } else if (e.key === "Escape") {
                 e.preventDefault();
                 setLinkOpen(false);
@@ -536,7 +558,7 @@ export function RichEditor({ docId }: { docId: string }) {
             type="button"
             className="rich-linkpop__btn rich-linkpop__btn--danger"
             title="Remove link"
-            onClick={() => { setLinkHref(""); applyLink(); }}
+            onClick={() => applyLink("")}
           >
             <Icon name="close" size={12} />
           </button>
@@ -553,24 +575,37 @@ export function RichEditor({ docId }: { docId: string }) {
           <span className="rich-notice__text">
             {load.format === null
               ? "Rich text edits Markdown and HTML files. Switch to Code to edit this one."
+              : load.tooLarge
+                ? `This file is too large for rich text. Switch to ${sourceLabel} to edit it.`
               : load.readOnlyReason
-                ? `${load.readOnlyReason} Rich text cannot keep that, so this view is read-only. Switch to Markdown to edit.`
-                : "Edits here are saved as Markdown. Some formatting, such as list markers and heading style, is rewritten."}
+                ? `${load.readOnlyReason} Rich text cannot keep that, so this view is read-only. Switch to ${sourceLabel} to edit.`
+                : load.format === "html"
+                  ? "Edits here are saved as plain HTML. Line breaks and indentation between tags are rewritten."
+                  : "Edits here are saved as Markdown. Some formatting, such as list markers and heading style, is rewritten."}
           </span>
           {(load.format === null || load.readOnlyReason) && (
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => setMode(docId, load.format === null ? "code" : "markdown")}
+              onClick={() => setMode(docId, load.format ?? "code")}
             >
-              {load.format === null ? "Switch to Code" : "Switch to Markdown"}
+              Switch to {sourceLabel}
             </Button>
           )}
         </div>
       )}
 
       {/* ---- Surface ----------------------------------------- */}
-      {load.format !== null && <EditorContent editor={editor} className="editor editor--rich" />}
+      {shown && (
+        <EditorContent
+          editor={editor}
+          className="editor editor--rich"
+          onClick={openLink}
+          onAuxClick={openLink}
+        />
+      )}
+
+      {shown && finding && <FindBar editor={editor} writable={writable} asked={finding} onClose={closeFind} />}
 
       {/* ---- Slash menu -------------------------------------- */}
       {slashOpen && slashStyle && (
@@ -590,7 +625,6 @@ export function RichEditor({ docId }: { docId: string }) {
               className={["rich-slash__item", i === activeIdx ? "is-active" : ""].filter(Boolean).join(" ")}
               onMouseEnter={() => setActiveIdx(i)}
               onClick={() => {
-                if (!editor) return;
                 const { from } = editor.state.selection;
                 editor.chain().focus().deleteRange({ from: from - 1, to: from }).run();
                 item.apply(editor);
@@ -605,10 +639,4 @@ export function RichEditor({ docId }: { docId: string }) {
       )}
     </div>
   );
-}
-
-function tryParseHtml(s?: string): string | null {
-  if (!s) return null;
-  if (s.trim().startsWith("<")) return s;
-  return null;
 }

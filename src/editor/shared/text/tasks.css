@@ -1,0 +1,9 @@
+/* The box of a task, in the Markdown preview and in rich text. */
+.task > input, .task > p:first-child > input, .task__box input {
+  width: 1em;
+  height: 1em;
+  margin: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+}
+.task > input:checked, .task > p:first-child > input:checked, .task__box input:checked { border-color: var(--accent); }

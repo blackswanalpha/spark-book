@@ -3,7 +3,13 @@
    KeyboardEvent-shaped input in, tty bytes out. */
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@bridge/commands", () => ({ isTauri: false }));
+const host = vi.hoisted(() => ({ isTauri: false, invoke: vi.fn() }));
+vi.mock("@bridge/commands", () => ({
+  get isTauri() {
+    return host.isTauri;
+  },
+}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: host.invoke }));
 
 import {
   appShortcut,
@@ -13,6 +19,7 @@ import {
   encodeKey,
   encodeMouseButton,
   encodePaste,
+  ptySetVisible,
   type KeyContext,
 } from "./pty";
 
@@ -334,5 +341,15 @@ describe("appShortcut — keys a focused terminal must not swallow", () => {
     expect(appShortcut(k({ key: "e", ctrlKey: true }))).toBeNull();
     expect(appShortcut(k({ key: "PageDown" }))).toBeNull();
     expect(appShortcut(k({ key: "`", code: "Backquote", ctrlKey: true, altKey: true }))).toBeNull();
+  });
+});
+
+describe("ptySetVisible", () => {
+  it("tells the host which terminal is out of sight", async () => {
+    host.isTauri = true;
+    host.invoke.mockResolvedValueOnce(null);
+    await ptySetVisible("pty-3", false);
+    host.isTauri = false;
+    expect(host.invoke).toHaveBeenCalledWith("pty_set_visible", { id: "pty-3", visible: false });
   });
 });

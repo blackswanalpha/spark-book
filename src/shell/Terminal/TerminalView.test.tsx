@@ -7,6 +7,7 @@
    or a handler attached to the wrong element. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
+import { WindowBoundary } from "../WindowBoundary";
 
 /* `vi.mock` is hoisted above every top-level binding, so the spies have
    to live somewhere the factory can reach at call time rather than at
@@ -82,6 +83,7 @@ vi.mock("@bridge/pty", async (importActual) => {
   };
 });
 
+import { ptySpawn, type PtySessionInfo } from "@bridge/pty";
 import { TerminalView, detachOnUnmount, type TerminalStatus } from "./TerminalView";
 
 /** Mount and wait for the session to reach "running". */
@@ -285,6 +287,45 @@ describe("TerminalView — a program that owns the mouse", () => {
   });
 });
 
+describe("TerminalView — while the shell is starting", () => {
+  beforeEach(() => {
+    ptyWrite.mockClear();
+    frameHandlers.length = 0;
+  });
+  afterEach(cleanup);
+
+  it("keeps what is typed and hands it over in order", async () => {
+    let started: (s: PtySessionInfo) => void = () => {};
+    vi.mocked(ptySpawn).mockReturnValueOnce(new Promise((resolve) => { started = resolve; }));
+    render(<TerminalView cwd="/tmp" privilege="user" initialInput={"cd app\r"} />);
+    const surface = screen.getByRole("textbox", { name: "Terminal" });
+    act(() => surface.focus());
+    press(surface, { key: "l" });
+    press(surface, { key: "s" });
+    expect(ptyWrite).not.toHaveBeenCalled();
+    await act(async () => {
+      started({ id: "pty-1", shell: "/bin/bash", cwd: "/tmp", privilege: "user", rows: 24, cols: 80 });
+      // Typed after the host has answered, before the view has settled.
+      await Promise.resolve();
+      press(surface, { key: "Enter" });
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    expect(ptyWrite.mock.calls.map((c) => (c as unknown[])[1]).join("")).toBe("cd app\rls\r");
+  });
+
+  it("does not hand one shell's keys to the next", async () => {
+    vi.mocked(ptySpawn).mockRejectedValueOnce(new Error("no shell"));
+    const { rerender } = render(<TerminalView cwd="/tmp" privilege="user" />);
+    const surface = screen.getByRole("textbox", { name: "Terminal" });
+    act(() => surface.focus());
+    press(surface, { key: "x" });
+    await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+    rerender(<TerminalView cwd="/tmp" privilege="user" restartKey={1} />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+    expect(ptyWrite).not.toHaveBeenCalled();
+  });
+});
+
 describe("TerminalView — focus follows the user", () => {
   beforeEach(() => {
     ptyWrite.mockClear();
@@ -365,4 +406,21 @@ describe("TerminalView — moving a shell between windows", () => {
     second.unmount();
     expect(ptyKill).toHaveBeenCalledWith("pty-1");
   });
+});
+
+/* Last in the file: what it tells the views is meant for a page that is
+   about to be loaded again, and is not taken back. */
+it("leaves the shells running when the whole window fails", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  ptyKill.mockClear();
+  const Rest = ({ broken }: { broken: boolean }) => { if (broken) throw new Error("bad state"); return null; };
+  const view = (broken: boolean) => (
+    <WindowBoundary><TerminalView cwd="/tmp" privilege="user" /><Rest broken={broken} /></WindowBoundary>
+  );
+  const { rerender } = render(view(false));
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  rerender(view(true));
+  expect(screen.getByRole("alert").textContent).toMatch(/sparkBook stopped working/);
+  screen.getByRole("button", { name: "Load again" });
+  expect(ptyKill).not.toHaveBeenCalled();
 });

@@ -1,22 +1,12 @@
 /* ============================================================
    sparkBook · src/App.css
-   Shell layout.
+   Window layout: sidebar | (top bar, tabs, editor, terminal, status).
    ============================================================ */
 .app {
   position: relative;
-  display: grid;
-  grid-template-rows: auto auto 1fr auto;
-  /* The explorer column is `auto` so it takes exactly the inline width the
-     pane carries; the resizer is its own fixed column so hit-testing the
-     drag target never depends on the pane's width. */
-  grid-template-columns: 51px auto 6px 1fr;
-  grid-template-areas:
-    "titlebar titlebar titlebar  titlebar"
-    "menubar  menubar  menubar   menubar"
-    "rail     sidebar  resizer   main"
-    "status   status   status    status";
-  /* Percentages, not 100vh/100vw: under View → Zoom (CSS zoom on
-     <html>) viewport units scale with the zoom and the shell would
+  display: flex;
+  /* Percentages, not 100vh/100vw: in a plain browser View → Zoom is CSS
+     zoom on <html>, which scales viewport units too, and the shell would
      overflow the window. html/body/#root are already 100% tall. */
   height: 100%;
   width: 100%;
@@ -24,115 +14,46 @@
   color: var(--text);
   overflow: hidden;
 }
-.app__rail { grid-area: rail; display: flex; min-height: 0; overflow: hidden; }
-.app__menubar { grid-area: menubar; }
-.app__sidebar {
-  grid-area: sidebar;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-  /* Width comes from the inline style the resize hook drives. */
-  flex-shrink: 0;
-}
+/* The width comes from the inline style the resize hook drives. */
+.app__sidebar { flex: none; min-width: 0; min-height: 0; overflow: hidden; }
+.app__sidebar[hidden], .app__sidebar-resizer[hidden] { display: none; }
 
-/* ---------- Explorer resize handle ----------
-   A 6px column that widens its hit area with a pseudo-element, so the
-   grab target is comfortable without a visible 12px gutter. */
+/* The hairline between sidebar and editor, with a wider grab area. */
 .app__sidebar-resizer {
-  grid-area: resizer;
+  flex: none;
   position: relative;
+  z-index: 7;
+  width: 1px;
+  background: var(--border);
   cursor: col-resize;
   touch-action: none;
-  background: transparent;
-  border: none;
-  padding: 0;
-  outline: none;
-  z-index: 2;
 }
-
-.app__sidebar-resizer::after {
-  /* Extends the pointer target either side of the visible line. */
-  content: "";
-  position: absolute;
-  inset: 0 -4px;
-}
-
-.app__sidebar-resizer-grip {
-  position: absolute;
-  inset: 0 auto 0 2px;
-  width: 2px;
-  background: var(--border);
-  transition: background var(--t-fast, 120ms) ease;
-}
-
-.app__sidebar-resizer:hover .app__sidebar-resizer-grip,
-.app__sidebar-resizer:focus-visible .app__sidebar-resizer-grip,
-.app__sidebar-resizer.is-dragging .app__sidebar-resizer-grip {
-  background: var(--accent);
-}
-
-.app__sidebar-resizer:focus-visible {
-  box-shadow: var(--focus-ring);
-  border-radius: 2px;
-}
-
-/* Collapsed: the handle stays draggable and grows a reveal button so the
-   explorer is recoverable by pointer, not only by Ctrl+B. */
-.app__sidebar-resizer.is-collapsed {
-  cursor: ew-resize;
-}
-
-.app__sidebar-reveal {
-  position: absolute;
-  top: 8px;
-  left: 4px;
-  width: 22px;
-  height: 22px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface-2);
-  color: var(--text-muted);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity var(--t-fast, 120ms) ease;
-}
-
-.app__sidebar-resizer.is-collapsed:hover .app__sidebar-reveal,
-.app__sidebar-resizer.is-collapsed:focus-within .app__sidebar-reveal {
-  opacity: 1;
-}
-
-.app__sidebar-reveal:hover {
-  color: var(--text);
-  border-color: var(--accent);
+.app__sidebar-resizer::after { content: ""; position: absolute; inset: 0 -4px; }
+.app__sidebar-resizer:focus-visible { border-radius: 0; box-shadow: 0 0 0 1px var(--accent); }
+.app__sidebar-resizer.is-dragging { background: var(--accent); }
+@media (hover: hover) and (pointer: fine) {
+  .app__sidebar-resizer:hover { background: var(--accent); }
 }
 
 /* While dragging, stop the pointer from selecting text or landing on the
    iframe/editor underneath. */
-body:has(.app__sidebar-resizer.is-dragging) {
-  cursor: col-resize;
-  user-select: none;
-}
-body:has(.app__sidebar-resizer.is-dragging) iframe {
-  pointer-events: none;
-}
-.app__main    { grid-area: main; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface-1); position: relative; }
-.app__status-wrap { display: contents; }
-.app__editor  { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.app__editor-inner { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+body:has(.app__sidebar-resizer.is-dragging) { cursor: col-resize; user-select: none; }
+body:has(.app__sidebar-resizer.is-dragging) iframe { pointer-events: none; }
 
-/* Code-split surfaces (image, animation, PDF) show this while their
-   chunk loads. Sized like the editor so the pane does not jump. */
+.app__main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface-1); }
+.app__work { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.app__editor, /* Faded only: an editor that measures itself as it opens would measure a
+   place it is still moving away from. */
+.app__surface { flex: 1; min-height: 0; display: flex; flex-direction: column; animation: m-fade var(--t-fast) var(--ease); }
+/* A surface that has the keys as a whole. The shared ring is outside it,
+   where two of its sides are cut off. */
+.app__surface > [data-takes-keys]:focus-visible { box-shadow: none; outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* Code-split surfaces show this while their chunk loads. */
 .app__surface-loading {
   flex: 1;
   display: grid;
   place-items: center;
-  background: var(--surface-1);
   color: var(--text-muted);
   font-size: var(--size-sm);
 }

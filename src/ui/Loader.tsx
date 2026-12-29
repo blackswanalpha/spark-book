@@ -31,20 +31,6 @@ export function Dots({ count = 3 }: { count?: number }) {
   );
 }
 
-export function ProgressBar({ value, max = 100 }: { value: number; max?: number }) {
-  const pct = Math.max(0, Math.min(1, value / max)) * 100;
-  return (
-    <div className="progress" role="progressbar" aria-valuenow={value} aria-valuemin={0} aria-valuemax={max}>
-      <motion.div
-        className="progress__fill"
-        initial={{ width: 0 }}
-        animate={{ width: `${pct}%` }}
-        transition={{ duration: 0.3, ease: [0.2, 0.6, 0.3, 1] }}
-      />
-    </div>
-  );
-}
-
 /**
  * Full-surface waiting overlay for long-running host work on the other
  * side of the IPC bridge (see designlabs/labs/loader.html). Use for

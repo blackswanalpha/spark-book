@@ -1,6 +1,5 @@
 /* sparkBook · ImageViewer.test.tsx
-   The viewer must never write to the file it is showing, and the "Edit"
-   handoff must land on the editor surface with the same bytes. */
+   The viewer must never write to the file it is showing. */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 
@@ -65,15 +64,6 @@ describe("ImageViewer", () => {
     render(<ImageViewer docId={id} />);
     fireEvent.click(screen.getByTitle("Rotate right (R)"));
     expect(screen.getByAltText("photo.png").getAttribute("style")).toContain("rotate(90deg)");
-    expect(useDocs.getState().docs[id].dirty).toBe(false);
-  });
-
-  it("hands the same bytes to the editor", () => {
-    const id = openImage();
-    render(<ImageViewer docId={id} />);
-    fireEvent.click(screen.getByTitle("Open these pixels in the image editor"));
-    expect(useDocs.getState().docs[id].mode).toBe("imageedit");
-    expect(useDocs.getState().docs[id].raw).toBe(PNG_B64);
     expect(useDocs.getState().docs[id].dirty).toBe(false);
   });
 

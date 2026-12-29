@@ -1,0 +1,31 @@
+/* ============================================================
+   sparkBook · src/shell/SurfaceBoundary.css
+   ============================================================ */
+.failed {
+  height: 100%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-5);
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--size-sm);
+  animation: m-fade var(--t-med) var(--ease);
+}
+.failed > .icon, .failed > svg { color: var(--danger); }
+.failed h2 { margin: 0; font-size: var(--size-md); font-weight: 600; color: var(--text); }
+.failed p { margin: 0; }
+.failed code {
+  max-width: min(560px, 100%);
+  max-height: 120px;
+  overflow: auto;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  font-size: var(--size-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.failed__actions { display: flex; gap: var(--sp-2); margin-top: var(--sp-2); }
+/* The whole window, when what failed was not an editor. */
+.failed--window { position: fixed; inset: 0; background: var(--surface-1); }

@@ -1,115 +1,15 @@
 /* ============================================================
    sparkBook · src/shell/projects/model.ts
-
-   The pure half of the Projects window: which projects it lists,
-   in what order, how each one reads, and where opening one lands.
-   No Tauri and no React, so all of it is tested directly.
-
-   The list is the checkpoint's project rows (the table every window
-   writes through) merged with the persisted projects cache, newest
-   copy winning — the same rule boot uses in seedProjects, so this
-   window and the switcher agree on what exists.
+   How a project reads in a list, how a list is searched, and what a
+   new one may be called. No Tauri and no React.
    ============================================================ */
-import type { Checkpoint } from "@store/checkpoint";
-import {
-  LOOSE_ID,
-  EMPTY_WORKSPACE,
-  byPinThenRecency,
-  type Project,
-  type Workspace,
-} from "@store/projects";
+import type { Project } from "@store/projects";
 import { fuzzyMatch } from "@shell/project/fuzzy";
-
-export interface ProjectRow {
-  id: string;
-  rootPath: string;
-  name: string;
-  lastOpened: number;
-  pinned: boolean;
-  workspace: Workspace;
-  /** Label of the live window showing this project, or null. */
-  openIn: string | null;
-}
-
-/** The window the Projects window was opened from. */
-export interface Opener {
-  label: string;
-  /** False once that window has closed. */
-  live: boolean;
-  /** The project it shows, or null for a window with no folder. */
-  projectId: string | null;
-}
-
-export type OpenHow = "auto" | "new" | "here";
-export type OpenTarget = "new" | "here";
-
-export type OpenPlan =
-  /** Already open: bring that window forward instead of opening it twice. */
-  | { kind: "focus"; label: string }
-  /** Hand it to an editor window. `auto` lets that window pass it on to a
-      new window if it turns out to be busy (unsaved files, a project). */
-  | { kind: "here"; label: string; mode: "auto" | "replace" }
-  | { kind: "new" };
-
-/* ---------- Rows ---------- */
-
-export function buildRows(cp: Checkpoint, local: Project[], live: ReadonlySet<string>): ProjectRow[] {
-  const byId = new Map<string, Project>();
-  for (const p of local) byId.set(p.id, p);
-  for (const r of cp.projects) {
-    const l = byId.get(r.id);
-    if (!l || r.lastOpened >= l.lastOpened) {
-      byId.set(r.id, {
-        id: r.id,
-        rootPath: r.rootPath,
-        name: r.name,
-        lastOpened: r.lastOpened,
-        pinned: r.pinned === true,
-        workspace: r.workspace,
-      });
-    }
-  }
-
-  // A row whose window has closed stays in the table as the session to
-  // restore, so only live labels count as "open".
-  const holders = new Map<string, string>();
-  for (const w of cp.windows) {
-    if (w.projectId && live.has(w.label) && !holders.has(w.projectId)) holders.set(w.projectId, w.label);
-  }
-
-  return [...byId.values()]
-    .filter((p): p is Project & { rootPath: string } => p.id !== LOOSE_ID && Boolean(p.rootPath))
-    .sort(byPinThenRecency)
-    .map((p) => ({
-      id: p.id,
-      rootPath: p.rootPath,
-      name: p.name,
-      lastOpened: p.lastOpened,
-      pinned: p.pinned === true,
-      workspace: p.workspace,
-      openIn: holders.get(p.id) ?? null,
-    }));
-}
-
-export function openerOf(cp: Checkpoint, label: string | null, live: ReadonlySet<string>): Opener | null {
-  if (!label) return null;
-  const row = cp.windows.find((w) => w.label === label);
-  return { label, live: live.has(label), projectId: row?.projectId ?? null };
-}
-
-/** A first snapshot for a folder never opened before: the tree rooted there. */
-export function freshWorkspace(rootPath: string): Workspace {
-  return {
-    ...EMPTY_WORKSPACE,
-    tabs: [],
-    explorer: { ...EMPTY_WORKSPACE.explorer, root: rootPath, expanded: [] },
-  };
-}
 
 /* ---------- Filter ---------- */
 
 export interface Match {
-  row: ProjectRow;
+  row: Project;
   /** Positions in `row.name` to highlight. */
   nameHits: number[];
 }
@@ -120,7 +20,7 @@ export interface Match {
  * pinned and recent projects stay where the user expects them.
  */
 export function filterRows(
-  rows: ProjectRow[],
+  rows: Project[],
   query: string,
   branches: ReadonlyMap<string, string | null> = new Map(),
 ): Match[] {
@@ -136,7 +36,7 @@ export function filterRows(
       continue;
     }
     const branch = branches.get(row.id) ?? "";
-    if (row.rootPath.toLowerCase().includes(needle) || branch.toLowerCase().includes(needle)) {
+    if ((row.rootPath ?? "").toLowerCase().includes(needle) || branch.toLowerCase().includes(needle)) {
       byOther.push({ row, nameHits: [] });
     }
   }
@@ -190,9 +90,9 @@ export function parentOf(path: string): string {
 }
 
 /** Where New Project and Clone suggest putting things: beside the latest project. */
-export function suggestedLocation(rows: ProjectRow[], home: string | null): string {
-  const latest = [...rows].sort((a, b) => b.lastOpened - a.lastOpened)[0];
-  return latest ? parentOf(latest.rootPath) : (home ?? "/");
+export function suggestedLocation(rows: Project[], home: string | null): string {
+  const latest = rows.filter((r) => r.rootPath).sort((a, b) => b.lastOpened - a.lastOpened)[0];
+  return latest?.rootPath ? parentOf(latest.rootPath) : (home ?? "/");
 }
 
 /* ---------- Names ---------- */
@@ -214,29 +114,4 @@ export function repoName(url: string): string {
   const last = trimmed.split(/[/:\\]/).pop() ?? "";
   const name = last.replace(/\.git$/, "");
   return folderNameProblem(name) ? "" : name;
-}
-
-/* ---------- Where an open lands ---------- */
-
-/**
- * Decide where opening `row` goes.
- *
- * A project lives in one window at a time, so an open project is always
- * focused, never opened twice. Otherwise `how` decides, with `auto`
- * following the user's preference — except that an editor window with
- * no folder is reused rather than left behind empty.
- */
-export function planOpen(
-  row: Pick<ProjectRow, "openIn">,
-  how: OpenHow,
-  opener: Opener | null,
-  preference: OpenTarget,
-): OpenPlan {
-  if (row.openIn) return { kind: "focus", label: row.openIn };
-  const target: OpenTarget = how === "auto" ? preference : how;
-  if (opener?.live) {
-    if (target === "here") return { kind: "here", label: opener.label, mode: "replace" };
-    if (how === "auto" && opener.projectId === null) return { kind: "here", label: opener.label, mode: "auto" };
-  }
-  return { kind: "new" };
 }

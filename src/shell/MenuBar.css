@@ -1,23 +1,15 @@
 /* ============================================================
-   MenuBar — horizontal row of top-level menus below TitleBar.
-   Visual language mirrors TitleBar: surface-2 background,
-   border-bottom, size-sm typography, radius-sm controls.
+   sparkBook · src/shell/MenuBar.css
    ============================================================ */
 .menubar {
+  flex: none;
+  position: relative;
+  z-index: 25;
   display: flex;
   align-items: center;
-  height: 28px;
-  padding: 0 6px;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--border);
   color: var(--text-muted);
   font-size: var(--size-sm);
   user-select: none;
-  -webkit-user-select: none;
-  position: relative;
-  z-index: 25;
-  overflow: visible;
-  flex-shrink: 0;
 }
 
 .menubar__list {
@@ -40,8 +32,8 @@
 .menubar__top {
   display: inline-flex;
   align-items: center;
-  height: 22px;
-  padding: 4px 10px;
+  height: 28px;
+  padding: 0 9px;
   border: 0;
   background: transparent;
   color: var(--text-muted);
@@ -64,8 +56,8 @@
 }
 
 .menubar__top--active {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--surface-3);
+  color: var(--text);
 }
 
 .menubar__top u {
@@ -74,11 +66,9 @@
   text-decoration-thickness: 1px;
 }
 
-.menubar__spacer { flex: 1 1 auto; }
-
 .menubar__dropdown {
   position: absolute;
-  top: calc(100% - 2px);
+  top: calc(100% + 4px);
   left: 0;
   min-width: 240px;
   background: var(--surface-1);
@@ -87,6 +77,8 @@
   box-shadow: var(--shadow-2);
   padding: 4px;
   z-index: 30;
+  max-height: calc(100vh - 60px);
+  overflow-y: auto;
   list-style: none;
   margin: 0;
 }
@@ -123,7 +115,8 @@
   cursor: not-allowed;
 }
 
-.menubar__item[aria-disabled="true"]:hover {
+.menubar__item[aria-disabled="true"]:hover,
+.menubar__item--highlight[aria-disabled="true"] {
   background: transparent;
 }
 
@@ -153,10 +146,39 @@
   letter-spacing: 0.02em;
 }
 
-.menubar__sep {
-  height: 1px;
-  margin: 4px 0;
-  background: var(--border);
-  border: 0;
-  padding: 0;
+/* The row stands in for the button. */
+.menubar__button[aria-expanded="true"] { display: none; }
+
+/* Next to the rest of a narrow top bar the row does not fit. The menus hang
+   under the button then, with the open one below their names. The box is as
+   wide as the widest menu, and reaches over the sidebar if it has to. */
+:where(.topbar:not([data-from~="961"])) .menubar__button[aria-expanded="true"] {
+  display: grid;
+  background: var(--surface-3);
+  color: var(--text);
 }
+:where(.topbar:not([data-from~="961"])) .menubar {
+  position: absolute;
+  top: calc(100% - 2px);
+  left: min(6px, 100% - 372px);
+  width: 366px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-2);
+}
+:where(.topbar:not([data-from~="961"])) .menubar__list { flex-wrap: wrap; padding: 4px; }
+:where(.topbar:not([data-from~="961"])) .menubar__cell { display: contents; }
+:where(.topbar:not([data-from~="961"])) .menubar__dropdown {
+  position: static;
+  order: 1;
+  flex: 1 0 100%;
+  margin-top: 2px;
+  padding: 4px 0 0;
+  border-width: 1px 0 0;
+  border-radius: 0;
+  box-shadow: none;
+  max-height: calc(100vh - 124px);
+}
+/* Over the edge that resizes the sidebar. */
+.topbar:has(.menubar) { z-index: 8; }

@@ -128,3 +128,21 @@ describe("explorer — watch retargeting", () => {
     expect(watches.map((w) => w.path)).toEqual(["/root-only", "/b"]);
   });
 });
+
+describe("the filter's index", () => {
+  it("does not walk into links, which can lead back to where they are", async () => {
+    reads.clear();
+    useExplorer.setState({ root: "/p", children: new Map(), loading: new Set(), errors: new Map(), indexing: false });
+    useExplorer.getState().setFilter("a");
+    const answer = async (path: string, entries: unknown[]) => {
+      await flush();
+      for (const r of reads.get(path) ?? []) r.resolve(entries);
+      await flush();
+    };
+    const dir = (name: string, isSymlink = false) => ({ name, isDir: true, isFile: false, isSymlink });
+    await answer("/p", [dir("src"), dir("loop", true)]);
+    await answer("/p/src", []);
+    expect(reads.has("/p/src")).toBe(true);
+    expect(reads.has("/p/loop")).toBe(false);
+  });
+});

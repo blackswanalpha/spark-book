@@ -16,26 +16,45 @@
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
   flex: 0 0 auto;
+  flex-wrap: wrap;
 }
+.rich-toolbar .btn { flex: none; }
 .rich-toolbar__divider {
   width: 1px;
   height: 18px;
   background: var(--border);
   margin: 0 4px;
 }
-.rich-toolbar__spacer { flex: 1; }
-.rich-toolbar__status {
-  font-size: var(--size-sm);
-  color: var(--text-muted);
-  padding: 0 8px;
-  font-family: var(--font-ui);
-  user-select: none;
-}
 
 /* ----------------------------------------------------------------
    Word-wrap toggle (toggled by the view.toggleWordWrap command).
    ---------------------------------------------------------------- */
 .rich-editor { white-space: pre; }
+
+/* The page reaches the bottom of the pane, so a click below the last
+   line lands in it. A ring around the whole page says nothing the caret
+   does not. */
+.editor--rich > .ProseMirror { min-height: 100%; box-sizing: border-box; }
+.editor--rich > .ProseMirror:focus-visible { box-shadow: none; }
+
+/* The box of inline code is not for the text of a code block, which has
+   its own around it. */
+.rich-editor .ProseMirror pre code { padding: 0; border: 0; background: none; font-size: inherit; }
+
+/* The box of a task stands where its bullet would, at the height of the
+   first line. A numbered one keeps its number and has the box after it. */
+.rich-editor .ProseMirror .task { position: relative; }
+.rich-editor .ProseMirror ul > .task { list-style: none; }
+.rich-editor .ProseMirror .task__box {
+  position: absolute;
+  top: calc((var(--lh-base) - 1) * 0.5em);
+  left: -1.4em;
+  line-height: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.rich-editor .ProseMirror ol > .task > .task__box { left: 0; }
+.rich-editor .ProseMirror ol > .task > div { padding-left: 1.4em; }
 
 /* Why a file is read-only here, or what an edit will rewrite. */
 .rich-notice {
@@ -63,7 +82,6 @@
   position: fixed;
   z-index: var(--z-menu);
   min-width: 220px;
-  max-height: 320px;
   overflow: auto;
   background: var(--surface-1);
   border: 1px solid var(--border);

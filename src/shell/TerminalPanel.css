@@ -1,172 +1,130 @@
 /* ============================================================
    sparkBook · src/shell/TerminalPanel.css
-   Floating terminal panel chrome. The grid itself is styled by
-   Terminal/TerminalView.css.
-
-   Colours come from theme tokens rather than the hard-coded dark
-   hexes this file used to carry, so the panel follows the app's
-   theme instead of staying dark in the light and amber themes.
-
-   Mobile view is CSS-only: .term--mobile overrides the panel's
-   inline width/height and sizes the *surface* from
-   --term-mobile-w / --term-mobile-h. Leaving mobile drops the
-   override and the panel is back at whatever the user dragged it
-   to, with nothing to remember in JS.
+   The terminal drawer and the pop-out window. The grid itself is
+   styled by Terminal/TerminalView.css.
    ============================================================ */
 
-.term--floating {
-  position: fixed;
+.term--drawer {
+  position: relative;
+  flex: none;
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  max-height: calc(100% - var(--editor-min));
   background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: var(--shadow-3);
-  overflow: hidden;
-  z-index: var(--z-modal);
-  animation: termIn 180ms var(--ease, ease-out);
+  border-top: 1px solid var(--border);
+  contain: layout;
+  /* It takes its place at once and slides into it: a height that grew
+     would resize the shell at every step. */
+  animation: m-rise var(--t-med) var(--ease-out);
 }
-
-/* A root session is visually unmistakable — the whole point of the
-   toggle is that you always know which one you are typing into. */
-.term--root {
-  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
-  box-shadow:
-    var(--shadow-3),
-    0 0 0 1px color-mix(in srgb, var(--danger) 35%, transparent);
+/* Over the tabs and the editor, under the top bar. */
+.term--tall {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  height: auto !important;
+  max-height: none;
+  border-top: 0;
 }
+/* A root shell is unmistakable: you always know which one you type into. */
+.term--root .term__tabs { border-bottom-color: var(--danger); }
 
-@keyframes termIn {
-  from { opacity: 0; transform: scale(0.98); }
-  to   { opacity: 1; transform: scale(1); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .term--floating { animation: none; }
-}
-
-.term__header {
-  height: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 10px 0 14px;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--border);
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-
-.term__header--draggable {
-  cursor: grab;
+.term__resize {
+  position: absolute;
+  inset: -4px 0 auto;
+  z-index: 2;
+  height: 8px;
+  cursor: row-resize;
   touch-action: none;
-  user-select: none;
 }
-.term__header--draggable:active { cursor: grabbing; }
-
-.term__title {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--text);
-  min-width: 0;
+.term__resize::after {
+  content: "";
+  position: absolute;
+  inset: 3px 0 auto;
+  height: 1px;
 }
-
-.term__cwd {
-  font-family: var(--font-code);
-  font-weight: 400;
-  font-size: 11px;
-  color: var(--text-faint);
-  max-width: 28vw;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.term__resize:active::after,
+.term__resize:focus-visible::after { background: var(--accent); }
+.term__resize:focus-visible { box-shadow: none; }
+@media (hover: hover) and (pointer: fine) {
+  .term__resize:hover::after { background: var(--accent); }
 }
-
-.term__badge {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--accent);
-  background: var(--accent-soft);
-  border: 1px solid var(--border);
-  padding: 2px 6px;
-  border-radius: 999px;
-}
-
-.term__badge--root {
-  color: var(--on-accent);
-  background: var(--danger);
-  border-color: var(--danger);
-}
-
-.term__actions { display: inline-flex; align-items: center; gap: 6px; }
-
-.term__btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--surface-3);
-  color: var(--text);
-  font-size: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.term__btn:hover:not(:disabled) { background: var(--surface-4); }
-.term__btn:disabled { opacity: 0.5; cursor: not-allowed; }
-
-.term__btn.is-on {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: var(--on-accent);
-}
-
-.term__btn--sm { height: 22px; font-size: 11px; padding: 0 8px; }
 
 .term__icon-btn {
-  width: 28px;
-  height: 28px;
+  flex: none;
+  width: 26px;
+  height: 26px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
 }
 .term__icon-btn:hover { background: var(--surface-3); color: var(--text); }
-.term__icon-btn.is-on {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
+.term__icon-btn:active { transform: scale(0.96); }
+.term__icon-btn[aria-pressed="true"],
+.term__icon-btn.is-on { background: var(--surface-3); color: var(--text); }
 .term__icon-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
+/* The pop-out's one labelled button. */
+.term__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--size-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.term__btn:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
+.term__btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.term__rootMark {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--danger);
+  color: var(--surface-1);
+  font-size: var(--size-xs);
+  font-weight: 600;
+}
+.term__ended {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: var(--size-sm);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.term__ended:hover { background: var(--surface-3); color: var(--text); }
 /* ---------- Tab strip (one tab per shell) ---------- */
 
 .term__tabs {
-  height: 32px;
+  height: 36px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 6px;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--border);
+  gap: 2px;
+  padding: 0 8px;
+  border-bottom: 1px solid transparent;
   flex-shrink: 0;
   min-width: 0;
 }
 
-/* The tab list scrolls; the actions after the gap do not, so Root and
-   Restart stay reachable no matter how many shells are open. */
+/* The tab list scrolls; the actions after the gap do not, so they stay
+   reachable no matter how many shells are open. */
 .term__tabList {
   display: flex;
   align-items: center;
@@ -185,9 +143,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
+  height: 26px;
   padding: 0 4px 0 9px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   font-size: 12px;
@@ -201,21 +159,7 @@
 .term__tab:hover { background: var(--surface-3); color: var(--text); }
 .term__tab:focus-visible { box-shadow: var(--focus-ring); outline: none; }
 
-.term__tab.is-active {
-  background: var(--surface-1);
-  color: var(--text);
-}
-/* Underline the active tab against the panel body it opens onto. */
-.term__tab.is-active::after {
-  content: "";
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: -4px;
-  height: 2px;
-  border-radius: 999px;
-  background: var(--accent);
-}
+.term__tab.is-active { background: var(--surface-3); color: var(--text); }
 
 .term__tabName {
   overflow: hidden;
@@ -276,27 +220,17 @@
   color: var(--text-muted);
   cursor: pointer;
 }
-.term__tabAdd:hover { background: var(--surface-3); color: var(--accent); }
+.term__tabAdd:hover,
+.term__tabAdd[data-state="open"] { background: var(--surface-3); color: var(--text); }
+.term__tabAdd--menu { width: 18px; margin-left: 0; }
 .term__tabAdd:focus-visible { box-shadow: var(--focus-ring); outline: none; }
-
-.term__count,
-.term__dims {
-  font-family: var(--font-code);
-  font-size: 10px;
-  letter-spacing: 0.02em;
-  padding: 1px 6px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  color: var(--text-muted);
-  white-space: nowrap;
-}
 
 .term__holder {
   flex: 1;
   min-height: 0;
   display: flex;
   background: var(--term-bg);
-  padding: 4px;
+  padding: 4px 4px 4px 8px;
   overflow: hidden;
 }
 /* [hidden] loses to display:flex on its own, and a still-flexing hidden
@@ -304,52 +238,6 @@
 .term[hidden],
 .term__holder[hidden],
 .term-standalone__body[hidden] { display: none; }
-
-.term__footer {
-  height: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 8px 0 12px;
-  background: var(--surface-2);
-  border-top: 1px solid var(--border);
-  color: var(--text-faint);
-  font-size: 11px;
-  flex-shrink: 0;
-}
-.term__hint {
-  opacity: 0.9;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-family: var(--font-code);
-}
-.term__footer-right { display: inline-flex; align-items: center; gap: 8px; }
-
-.term__resizeHandle {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 16px;
-  height: 16px;
-  cursor: nwse-resize;
-  background: linear-gradient(
-    135deg,
-    transparent 50%,
-    var(--border-strong) 50%,
-    var(--border-strong) 55%,
-    transparent 55%,
-    transparent 65%,
-    var(--border-strong) 65%,
-    var(--border-strong) 70%,
-    transparent 70%
-  );
-  border-radius: 0 0 12px 0;
-  opacity: 0.8;
-  touch-action: none;
-}
-.term__resizeHandle:hover { opacity: 1; }
 
 /* ---------- Pop-out window (index.html?terminal=1) ---------- */
 
@@ -392,66 +280,24 @@
   padding: 4px;
 }
 
-/* ---------- Mobile view ----------
-
-   Dimensions only: the surface becomes a phone viewport, with no
-   device frame, bezel or notch. The panel's inline width/height are
-   overridden rather than rewritten from JS, so leaving mobile needs
-   no saved-size bookkeeping.
-
-   The max-* clamps matter on small displays: a 450x844 preset on a
-   short window would otherwise push the footer off-screen and take
-   the close button with it. */
-
-/* The panel's width is stated, not shrink-wrapped.
-   `width: auto` on a fixed-position box is shrink-to-fit, which takes the
-   width of its WIDEST child — so the header and the tab strip decided the
-   panel's size and a few open tabs stretched it back to desktop width
-   with the phone-sized grid stranded at the left edge. Stating the width
-   makes the surface the thing that sets it, and the chrome rows shrink or
-   scroll inside it. */
-.term--mobile.term--floating {
-  width: calc(var(--term-mobile-w, 450px) + 10px) !important;
-  height: auto !important;
-  max-width: calc(100vw - 16px);
+/* ---------- Phone width ----------
+   Dimensions only, no device frame. In the drawer the surface takes the
+   phone's width and sits in the middle; the pop-out takes its height too. */
+.term--drawer.term--mobile { background: var(--bg); }
+.term--drawer.term--mobile .term__holder {
+  width: calc(var(--term-mobile-w, 450px) + 12px);
+  max-width: 100%;
+  margin: 0 auto;
 }
-
-.term--mobile .term__holder,
-.term--mobile .term-standalone__body {
+.term-standalone.term--mobile .term-standalone__body {
   flex: none;
   width: calc(var(--term-mobile-w, 450px) + 8px);
   height: calc(var(--term-mobile-h, 844px) + 8px);
   max-width: 100%;
+  max-height: calc(100vh - 72px);
 }
-
-/* Chrome to leave room for, so the surface never pushes the footer (and
-   the close button with it) off the bottom of the display. The docked
-   panel carries header + tabs + footer; the pop-out only bar + tabs. */
-.term--mobile .term__holder { max-height: calc(100vh - 116px); }
-.term--mobile .term-standalone__body { max-height: calc(100vh - 72px); }
-
-/* At phone width the strip cannot carry labelled buttons beside the
-   tabs, and a tab has to give up some of its name. The cwd goes
-   entirely — it is already the tab's tooltip, and at 450px it would eat
-   the shell's name. */
-.term--mobile .term__btn span { display: none; }
-.term--mobile .term__btn { padding: 0 7px; }
-.term--mobile .term__cwd { display: none; }
-.term--mobile .term__header { padding-left: 10px; }
-.term--mobile .term__tab { max-width: 116px; }
-.term--mobile .term__count { display: none; }
-.term--mobile .term__resizeHandle { display: none; }
-
-/* Nothing in the chrome may widen the panel past the stated width. */
-.term--mobile .term__header,
-.term--mobile .term__footer,
-.term--mobile .term__tabs { min-width: 0; }
-.term--mobile .term__title { min-width: 0; overflow: hidden; }
-.term--mobile .term__title > span:first-of-type {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.term-standalone.term--mobile .term__btn span { display: none; }
+.term-standalone.term--mobile .term__tab { max-width: 116px; }
 
 /* The pop-out paints its whole window in the terminal colour, so a
    centred phone-sized grid was invisible as one: the surface and the

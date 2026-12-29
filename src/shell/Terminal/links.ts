@@ -7,7 +7,7 @@
    separate strings and only the part under the pointer is found.
    ============================================================ */
 import type { PtyRow } from "@bridge/pty";
-import { rowText } from "./selection";
+import { rowCells } from "./selection";
 
 export interface Link {
   url: string;
@@ -46,16 +46,14 @@ function trimTail(url: string): string {
 
 /** Every link on a row. */
 export function linksIn(row: PtyRow | null | undefined, cols: number): Link[] {
-  const text = rowText(row, cols);
-  // rowText is one code point per cell, so string offsets are columns
-  // once the string is walked by code point.
-  const chars = [...text];
-  const flat = chars.join("");
+  const cells = rowCells(row, cols);
+  // A cell can hold no text (the second half of a wide glyph) or several
+  // code units (an emoji), so a match's offsets are looked up, not used.
+  const colAt = cells.flatMap((text, col) => new Array<number>(text.length).fill(col));
   const out: Link[] = [];
-  for (const m of flat.matchAll(URL_RE)) {
+  for (const m of cells.join("").matchAll(URL_RE)) {
     const url = trimTail(m[0]);
-    const start = [...flat.slice(0, m.index)].length;
-    out.push({ url, start, end: start + [...url].length });
+    out.push({ url, start: colAt[m.index], end: colAt[m.index + url.length] ?? cols });
   }
   return out;
 }

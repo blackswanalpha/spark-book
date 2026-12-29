@@ -19,7 +19,6 @@ import { invoke as tInvoke } from "@tauri-apps/api/core";
 import {
   openSession,
   claimRestore as claimRestoreOf,
-  allocateLabel,
   saveWindow as saveWindowOf,
   saveProject as saveProjectOf,
   removeProject as removeProjectOf,
@@ -188,31 +187,6 @@ export function checkpointRemoveProject(id: string): Promise<void> {
       commit(removeProjectOf(getSession(), id));
     }),
   );
-}
-
-/**
- * Open another editor window bound to `projectId`. The host allocates
- * the label under its lock and seeds the window's row before the
- * webview exists, so the new window finds its own project the moment
- * it boots. Resolves to the new label.
- */
-export function checkpointOpenWindow(
-  projectId: string | null,
-  geometry: Geometry | null = null,
-): Promise<string> {
-  return queue(async () => {
-    // Not through `host`: a window the host refused (the window cap, a
-    // webview that would not build) must reach the caller. The fallback
-    // would hand back a label for a window that does not exist.
-    if (isTauriHost) return tInvoke<string>("checkpoint_open_window", { projectId, geometry });
-    // No second OS window outside Tauri; still allocate the label and
-    // record the row so the fallback models the same table.
-    const { session: allocated, label } = allocateLabel(getSession());
-    // rev 0, so the window's own first registration is a newer write.
-    const res = saveWindowOf(allocated, { label, projectId, geometry, rev: 0 });
-    commit(res.session);
-    return label;
-  });
 }
 
 /** Readable text for a rejected host call: `{ kind, data: { message | path } }`. */

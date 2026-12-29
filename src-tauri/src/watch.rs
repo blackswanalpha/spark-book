@@ -24,11 +24,12 @@
    register an inotify watch for each one. Instead the host walks
    the tree itself: it skips build and dependency directories, never
    descends through a symlink, stops at a fixed budget, and adds one
-   non-recursive watch per surviving directory. New directories are
-   picked up from their own create events.
+   non-recursive watch per surviving directory. A directory that
+   appears later is walked the same way, and one that goes gives its
+   part of the budget back.
    ============================================================ */
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -38,11 +39,16 @@ use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watche
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::HostError;
+use crate::{save, HostError};
 
 /// How long to gather events before emitting. Long enough to collapse a
 /// bulk operation, short enough that a single save still feels immediate.
 const COALESCE: Duration = Duration::from_millis(120);
+
+/// How often to check that the watched root is still there, and to look
+/// for one that went away. Moving a folder further up takes the root with
+/// it and reports nothing.
+const ROOT_CHECK: Duration = Duration::from_secs(1);
 
 /// Ceiling on directories watched per subscription. A project big enough
 /// to pass this is one where the explorer's own lazy directory reads are
@@ -112,7 +118,9 @@ fn is_skipped(name: &std::ffi::OsStr) -> bool {
     SKIP_DIRS.contains(&name)
 }
 
-/// Directories to watch under `root`, breadth-first.
+/// Visit `top` and the directories under it, breadth-first. `enter` is
+/// called before a directory is read and ends the walk by returning
+/// false; `found` gets every entry that was in it.
 ///
 /// `DirEntry::file_type` does not resolve symlinks, so a symlinked
 /// directory reports as a symlink and is never descended into. That is
@@ -120,39 +128,46 @@ fn is_skipped(name: &std::ffi::OsStr) -> bool {
 /// whole pub cache into the watch set — and it also makes a symlink
 /// cycle impossible to walk into.
 ///
-/// The walk also stays on the root's filesystem. Browsing up to `/` used
-/// to spend most of the budget inside `/proc` and `/sys` (thousands of
-/// per-process directories that never report a change) and could stall on
-/// a FUSE or network mount under `/run/user` or `/mnt`.
-fn watchable_dirs(root: &Path) -> (Vec<PathBuf>, bool) {
+/// The walk also stays on the filesystem of `root`, the folder that was
+/// opened. Browsing up to `/` used to spend most of the budget inside
+/// `/proc` and `/sys` (thousands of per-process directories that never
+/// report a change) and could stall on a FUSE or network mount under
+/// `/run/user` or `/mnt`.
+fn walk(
+    root: &Path,
+    top: &Path,
+    mut enter: impl FnMut(&Path) -> bool,
+    mut found: impl FnMut(&Path),
+) {
     #[cfg(unix)]
     let root_dev = {
         use std::os::unix::fs::MetadataExt;
         std::fs::metadata(root).ok().map(|m| m.dev())
     };
-    let mut out = vec![root.to_path_buf()];
-    let mut frontier = vec![root.to_path_buf()];
-    let mut depth = 0usize;
-    let mut truncated = false;
+    let mut depth = top
+        .strip_prefix(root)
+        .map_or(0, |below| below.components().count());
+    let mut frontier = vec![top.to_path_buf()];
 
-    while !frontier.is_empty() && depth < MAX_DEPTH {
+    while !frontier.is_empty() && depth <= MAX_DEPTH {
         let mut next = Vec::new();
         for dir in frontier.drain(..) {
+            if !enter(&dir) {
+                return;
+            }
+            if depth == MAX_DEPTH {
+                continue;
+            }
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 // An unreadable directory is not an error worth failing the
                 // whole subscription over; it just cannot be watched.
                 continue;
             };
             for entry in entries.flatten() {
-                if out.len() >= WATCH_BUDGET {
-                    return (out, true);
-                }
+                let path = entry.path();
+                found(&path);
                 let Ok(ft) = entry.file_type() else { continue };
-                if !ft.is_dir() {
-                    continue;
-                }
-                let name = entry.file_name();
-                if is_skipped(&name) {
+                if !ft.is_dir() || is_skipped(&entry.file_name()) {
                     continue;
                 }
                 // DirEntry::metadata does not follow symlinks, and a mount
@@ -164,26 +179,20 @@ fn watchable_dirs(root: &Path) -> (Vec<PathBuf>, bool) {
                         continue;
                     }
                 }
-                let path = entry.path();
-                out.push(path.clone());
                 next.push(path);
             }
         }
         frontier = next;
         depth += 1;
-        if depth == MAX_DEPTH && !frontier.is_empty() {
-            truncated = true;
-        }
     }
-
-    (out, truncated)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileChange {
     /// "created" | "removed" | "modified" | "renamed", or "bulk" (empty
-    /// path) when a flush held more changes than are sent one by one.
+    /// path) when a flush held more changes than are sent one by one, or
+    /// when changes were lost and only the disk knows what they were.
     pub kind: String,
     pub path: String,
     /// Previous path, for a rename the OS reported as a pair.
@@ -192,10 +201,8 @@ pub struct FileChange {
 }
 
 struct Watch {
-    /// Dropping the watcher stops the OS-level subscription. It is shared
-    /// with the event thread, which adds watches for directories created
-    /// after the initial walk.
-    _watcher: Arc<Mutex<RecommendedWatcher>>,
+    /// Ends the thread that owns the watcher, and with it the OS-level
+    /// subscription.
     stop: Arc<AtomicBool>,
     /// The window that asked for it. A watcher outlives its window only
     /// if nobody claims it, and with several editor windows open that is
@@ -232,13 +239,26 @@ fn kind_name(kind: &EventKind) -> Option<&'static str> {
 /// one change per (kind, path) is all that can matter.
 fn coalesce(events: Vec<Event>) -> Vec<FileChange> {
     let mut seen: Vec<FileChange> = Vec::new();
+    // A save writes a temp file and renames it over the real one. All that
+    // changed is the real one, so that is all that is reported.
+    let saved: HashSet<PathBuf> = events
+        .iter()
+        .filter(|e| e.paths.len() == 2 && save::is_temp(&e.paths[0]))
+        .map(|e| e.paths[1].clone())
+        .collect();
     for event in events {
-        let Some(kind) = kind_name(&event.kind) else {
+        let Some(mut kind) = kind_name(&event.kind) else {
             continue;
         };
         // notify reports a rename as one event carrying both paths.
         let (path, from) = match (event.paths.first(), event.paths.get(1)) {
+            (Some(a), Some(b)) if save::is_temp(a) => {
+                kind = "modified";
+                (b.clone(), None)
+            }
             (Some(a), Some(b)) => (b.clone(), Some(a.to_string_lossy().to_string())),
+            (Some(a), None) if save::is_temp(a) => continue,
+            (Some(a), None) if kind == "renamed" && saved.contains(a) => continue,
             (Some(a), None) => (a.clone(), None),
             _ => continue,
         };
@@ -276,153 +296,279 @@ pub async fn watch_path(
 
 fn start_watch(app: AppHandle, owner: String, path: String) -> Result<String, HostError> {
     let manager = app.state::<WatchManager>();
-    let target = std::path::PathBuf::from(&path);
-    if !target.exists() {
-        return Err(HostError::NotFound { path });
-    }
-
-    let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
-    let mut watcher = RecommendedWatcher::new(tx, Config::default()).map_err(|e| {
-        HostError::Internal {
-            message: format!("watcher: {e}"),
-        }
-    })?;
-
-    let (dirs, truncated) = watchable_dirs(&target);
-
-    // The root must be watchable; the rest is best effort, because a
-    // directory can disappear between the walk and the registration and
-    // that is not a reason to leave the project unwatched.
-    for (i, dir) in dirs.iter().enumerate() {
-        match watcher.watch(dir, RecursiveMode::NonRecursive) {
-            Ok(()) => {}
-            Err(e) if i == 0 => {
-                return Err(match e.kind {
-                    notify::ErrorKind::PathNotFound => HostError::NotFound { path: path.clone() },
-                    notify::ErrorKind::MaxFilesWatch => HostError::Internal {
-                        message:
-                            "the system watch limit was reached (raise fs.inotify.max_user_watches)"
-                                .into(),
-                    },
-                    _ => HostError::Internal {
-                        message: format!("watch {path}: {e}"),
-                    },
-                });
-            }
-            Err(_) => {}
-        }
-    }
-
-    if truncated {
-        log::info!(
-            "watch {path}: tree exceeded the watch budget; watching {} directories",
-            dirs.len()
-        );
-    }
-
-    let watcher = Arc::new(Mutex::new(watcher));
+    let tree = Tree::open(&path)?;
     let id = format!("watch-{}", manager.next_id.fetch_add(1, Ordering::SeqCst) + 1);
     let stop = Arc::new(AtomicBool::new(false));
-
     {
         let stop = stop.clone();
-        let watcher = watcher.clone();
         let owner = owner.clone();
         let app = app.clone();
-        let mut watched = dirs.len();
         std::thread::spawn(move || {
-            let mut batch: Vec<Event> = Vec::new();
-            let mut window_opened: Option<Instant> = None;
-
-            loop {
-                if stop.load(Ordering::SeqCst) {
-                    break;
-                }
-                // Wake regularly so a batch still flushes once the source
-                // goes quiet, and so `stop` is noticed promptly.
-                match rx.recv_timeout(Duration::from_millis(60)) {
-                    Ok(Ok(event)) => {
-                        batch.push(event);
-                        window_opened.get_or_insert_with(Instant::now);
-                    }
-                    Ok(Err(_)) => {} // a dropped event is not worth tearing down for
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                }
-
-                let due = window_opened.is_some_and(|t| t.elapsed() >= COALESCE);
-                if due && !batch.is_empty() {
-                    let changes = coalesce(std::mem::take(&mut batch));
-
-                    // A directory created after the initial walk gets its
-                    // own watch, or changes inside it would be invisible.
-                    for change in &changes {
-                        if change.kind != "created" && change.kind != "renamed" {
-                            continue;
-                        }
-                        if watched >= WATCH_BUDGET {
-                            break;
-                        }
-                        let p = std::path::Path::new(&change.path);
-                        if !p.is_dir() || p.file_name().is_some_and(is_skipped) {
-                            continue;
-                        }
-                        // A symlinked directory is skipped for the same
-                        // reason the walk skips one.
-                        if std::fs::symlink_metadata(p)
-                            .map(|m| m.file_type().is_symlink())
-                            .unwrap_or(true)
-                        {
-                            continue;
-                        }
-                        if let Ok(mut w) = watcher.lock() {
-                            if w.watch(p, RecursiveMode::NonRecursive).is_ok() {
-                                watched += 1;
-                            }
-                        }
-                    }
-
-                    // Past the cap the explorer would re-read the same
-                    // directories anyway, so send a bounded prefix and one
-                    // marker instead of thousands of messages.
-                    // Addressed to the window that asked. Broadcasting
-                    // would make every other window re-read directories
-                    // for a project it does not have open.
-                    if changes.len() > MAX_CHANGES_PER_FLUSH {
-                        for change in changes.into_iter().take(MAX_CHANGES_PER_FLUSH) {
-                            let _ = app.emit_to(owner.as_str(), "file:changed", change);
-                        }
-                        let _ = app.emit_to(
-                            owner.as_str(),
-                            "file:changed",
-                            FileChange {
-                                kind: "bulk".to_string(),
-                                path: String::new(),
-                                from: None,
-                            },
-                        );
-                    } else {
-                        for change in changes {
-                            let _ = app.emit_to(owner.as_str(), "file:changed", change);
-                        }
-                    }
-                    window_opened = None;
-                } else if due {
-                    window_opened = None;
-                }
-            }
+            // Addressed to the window that asked. Broadcasting would make
+            // every other window re-read directories for a project it does
+            // not have open.
+            tree.run(&stop, |change| {
+                let _ = app.emit_to(owner.as_str(), "file:changed", change);
+            });
         });
     }
 
-    manager.watches.lock().map_err(poisoned)?.insert(
-        id.clone(),
-        Watch {
-            _watcher: watcher,
-            stop,
-            owner,
-        },
-    );
+    manager
+        .watches
+        .lock()
+        .map_err(poisoned)?
+        .insert(id.clone(), Watch { stop, owner });
     Ok(id)
+}
+
+/// One subscription: a folder, and a watch on every directory in it that
+/// is worth one.
+struct Tree {
+    root: PathBuf,
+    watcher: RecommendedWatcher,
+    /// Kept so that a replacement watcher reports into the same queue.
+    report: mpsc::Sender<notify::Result<Event>>,
+    events: mpsc::Receiver<notify::Result<Event>>,
+    watched: HashSet<PathBuf>,
+    /// The root is not there, so nothing is watched until it is.
+    lost: bool,
+}
+
+fn new_watcher(report: &mpsc::Sender<notify::Result<Event>>) -> notify::Result<RecommendedWatcher> {
+    RecommendedWatcher::new(report.clone(), Config::default())
+}
+
+impl Tree {
+    fn open(path: &str) -> Result<Self, HostError> {
+        let root = PathBuf::from(path);
+        if !root.exists() {
+            return Err(HostError::NotFound { path: path.into() });
+        }
+        let (report, events) = mpsc::channel();
+        let mut watcher = new_watcher(&report).map_err(|e| HostError::Internal {
+            message: format!("watcher: {e}"),
+        })?;
+        // The root must be watchable; the rest is best effort, because a
+        // directory can disappear between the walk and the registration and
+        // that is not a reason to leave the project unwatched.
+        watcher
+            .watch(&root, RecursiveMode::NonRecursive)
+            .map_err(|e| match e.kind {
+                notify::ErrorKind::PathNotFound => HostError::NotFound { path: path.into() },
+                notify::ErrorKind::MaxFilesWatch => HostError::Internal {
+                    message: "the system watch limit was reached (raise fs.inotify.max_user_watches)"
+                        .into(),
+                },
+                _ => HostError::Internal {
+                    message: format!("watch {path}: {e}"),
+                },
+            })?;
+        let mut tree = Self {
+            root: root.clone(),
+            watcher,
+            report,
+            events,
+            watched: HashSet::new(),
+            lost: false,
+        };
+        tree.grow(&root, |_| {});
+        if tree.watched.len() >= WATCH_BUDGET {
+            log::info!(
+                "watch {path}: tree exceeded the watch budget; watching {} directories",
+                tree.watched.len()
+            );
+        }
+        Ok(tree)
+    }
+
+    fn run(mut self, stop: &AtomicBool, emit: impl Fn(FileChange)) {
+        let mut batch: Vec<Event> = Vec::new();
+        let mut window_opened: Option<Instant> = None;
+        let mut checked = Instant::now();
+        while !stop.load(Ordering::SeqCst) {
+            match self.events.recv_timeout(Duration::from_millis(60)) {
+                Ok(Ok(event)) => {
+                    batch.push(event);
+                    window_opened.get_or_insert_with(Instant::now);
+                }
+                Ok(Err(_)) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            if window_opened.is_some_and(|t| t.elapsed() >= COALESCE) {
+                window_opened = None;
+                self.flush(std::mem::take(&mut batch), &emit);
+            }
+            if checked.elapsed() >= ROOT_CHECK {
+                checked = Instant::now();
+                self.check_root(&emit);
+            }
+        }
+    }
+
+    fn check_root(&mut self, emit: &impl Fn(FileChange)) {
+        if self.root.exists() == self.lost {
+            self.rewatch();
+            emit(if self.lost {
+                FileChange {
+                    kind: "removed".to_string(),
+                    path: self.root.to_string_lossy().into_owned(),
+                    from: None,
+                }
+            } else {
+                bulk()
+            });
+        }
+    }
+
+    fn flush(&mut self, batch: Vec<Event>, emit: &impl Fn(FileChange)) {
+        // The kernel's queue overflowed, so folders may have come and gone
+        // without a word.
+        let missed = batch.iter().any(Event::need_rescan);
+        let mut changes = coalesce(batch);
+        let root = self.root.to_string_lossy();
+        let uprooted = changes.iter().any(|c| {
+            matches!(c.kind.as_str(), "removed" | "renamed")
+                && (c.path == root || c.from.as_deref() == Some(&*root))
+        });
+        let mut again = false;
+        if missed || uprooted {
+            self.rewatch();
+            again = !self.lost;
+        } else {
+            self.follow(&mut changes);
+        }
+
+        again |= changes.len() > MAX_CHANGES_PER_FLUSH;
+        for change in changes.into_iter().take(MAX_CHANGES_PER_FLUSH) {
+            emit(change);
+        }
+        if again {
+            emit(bulk());
+        }
+    }
+
+    /// Move the watches along with the folders these changes are about, and
+    /// add what turned up in new folders before they had one.
+    fn follow(&mut self, changes: &mut Vec<FileChange>) {
+        for change in changes.iter() {
+            let gone = match change.kind.as_str() {
+                "removed" => &change.path,
+                // Half of a pair names either end. The end that is still
+                // there is watched again below.
+                "renamed" => change.from.as_ref().unwrap_or(&change.path),
+                _ => continue,
+            };
+            self.drop_below(Path::new(gone));
+        }
+
+        let mut grown: Vec<PathBuf> = Vec::new();
+        let mut arrived: Vec<String> = Vec::new();
+        for change in changes.iter() {
+            if change.kind != "created" && change.kind != "renamed" {
+                continue;
+            }
+            let top = PathBuf::from(&change.path);
+            // Checked without following links: a symlinked directory
+            // leads out of the project and is never watched.
+            let is_dir = std::fs::symlink_metadata(&top).is_ok_and(|m| m.is_dir());
+            if !is_dir
+                || top.file_name().is_some_and(is_skipped)
+                || grown.iter().any(|done| top.starts_with(done))
+            {
+                continue;
+            }
+            let new = change.kind == "created";
+            self.grow(&top, |entry| {
+                if new && arrived.len() <= MAX_CHANGES_PER_FLUSH && !save::is_temp(entry) {
+                    arrived.push(entry.to_string_lossy().into_owned());
+                }
+            });
+            grown.push(top);
+        }
+        for path in arrived {
+            if !changes.iter().any(|c| c.kind == "created" && c.path == path) {
+                changes.push(FileChange {
+                    kind: "created".into(),
+                    path,
+                    from: None,
+                });
+            }
+        }
+    }
+
+    /// Watch `top` and the directories under it. Each is watched before it
+    /// is read, so an entry made in between shows up in one or the other.
+    fn grow(&mut self, top: &Path, found: impl FnMut(&Path)) {
+        let Self { root, watcher, watched, .. } = self;
+        walk(
+            root,
+            top,
+            |dir| {
+                if watched.len() >= WATCH_BUDGET && !watched.contains(dir) {
+                    return false;
+                }
+                if watcher.watch(dir, RecursiveMode::NonRecursive).is_ok() {
+                    watched.insert(dir.to_path_buf());
+                }
+                true
+            },
+            found,
+        );
+    }
+
+    fn drop_below(&mut self, top: &Path) {
+        let Self { watcher, watched, .. } = self;
+        // Most paths that go are files, and nothing is watched without the
+        // folder it is in.
+        if !watched.contains(top) {
+            return;
+        }
+        watched.retain(|dir| {
+            let gone = dir.starts_with(top);
+            if gone {
+                // Usually dropped by the OS already.
+                let _ = watcher.unwatch(dir);
+            }
+            !gone
+        });
+    }
+
+    /// Start over from what is on disk. A new watcher, because the old one
+    /// may still be attached to a root that was moved elsewhere and would
+    /// report changes there under the paths it had here.
+    fn rewatch(&mut self) {
+        match new_watcher(&self.report) {
+            Ok(watcher) => {
+                self.watcher = watcher;
+                self.watched.clear();
+                self.lost = !self.root.exists();
+                if !self.lost {
+                    let root = self.root.clone();
+                    self.grow(&root, |_| {});
+                }
+            }
+            Err(e) => {
+                // Tried again at the next check.
+                self.lost = true;
+                log::warn!("{}: could not watch again: {e}", self.root.display());
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn count(&self) -> usize {
+        self.watched.len()
+    }
+}
+
+/// Tells the renderer to read again rather than what changed.
+fn bulk() -> FileChange {
+    FileChange {
+        kind: "bulk".to_string(),
+        path: String::new(),
+        from: None,
+    }
 }
 
 #[tauri::command]
@@ -466,6 +612,20 @@ mod tests {
     use super::*;
     use notify::event::{CreateKind, ModifyKind, RenameMode};
     use std::path::PathBuf;
+
+    fn watchable_dirs(root: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        walk(
+            root,
+            root,
+            |dir| {
+                out.push(dir.to_path_buf());
+                out.len() < WATCH_BUDGET
+            },
+            |_| {},
+        );
+        out
+    }
 
     fn ev(kind: EventKind, paths: &[&str]) -> Event {
         Event {
@@ -554,8 +714,7 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, root.join("linked")).expect("symlink");
 
-        let (dirs, truncated) = watchable_dirs(&root);
-        assert!(!truncated);
+        let dirs = watchable_dirs(&root);
 
         let has = |suffix: &str| dirs.iter().any(|d| d.ends_with(suffix));
         assert!(has("lib"), "the project's own directories are watched");
@@ -625,7 +784,230 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_walk_stays_on_the_root_filesystem() {
-        let (dirs, _) = watchable_dirs(std::path::Path::new("/"));
+        let dirs = watchable_dirs(std::path::Path::new("/"));
         assert!(!dirs.iter().any(|d| d.starts_with("/proc") || d.starts_with("/sys")));
+    }
+}
+
+/// The watcher over real folders, with its changes collected.
+#[cfg(all(test, target_os = "linux"))]
+mod tree_tests {
+    use super::*;
+    use std::fs;
+
+    struct Run {
+        root: PathBuf,
+        stop: Arc<AtomicBool>,
+        changes: mpsc::Receiver<FileChange>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("spark-tree-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("mkdir");
+        root
+    }
+
+    fn watch(root: &Path) -> Run {
+        let tree = Tree::open(root.to_str().unwrap()).expect("watch");
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, changes) = mpsc::channel();
+        let flag = stop.clone();
+        let thread = std::thread::spawn(move || {
+            tree.run(&flag, move |c| {
+                let _ = tx.send(c);
+            });
+        });
+        Run {
+            root: root.to_path_buf(),
+            stop,
+            changes,
+            thread: Some(thread),
+        }
+    }
+
+    impl Run {
+        fn sees(&self, limit: Duration, mut want: impl FnMut(&FileChange) -> bool) -> bool {
+            let deadline = Instant::now() + limit;
+            while let Ok(c) = self.changes.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                if want(&c) {
+                    return true;
+                }
+            }
+            false
+        }
+
+        /// Wait out the reaction to what was just done, so that the next
+        /// write is seen by a watch and not by the walk that adds it.
+        fn settle(&self) {
+            while self.changes.recv_timeout(Duration::from_millis(700)).is_ok() {}
+        }
+
+        /// Whether a file written at `rel` now is reported.
+        fn reports(&self, rel: &str) -> bool {
+            self.settle();
+            let path = self.root.join(rel);
+            fs::write(&path, "x").expect("write");
+            let path = path.to_string_lossy().into_owned();
+            self.sees(Duration::from_secs(3), |c| c.path == path)
+        }
+    }
+
+    impl Drop for Run {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
+            }
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn folders_created_together_are_all_watched() {
+        let run = watch(&scratch("nested"));
+        fs::create_dir_all(run.root.join("a/b/c")).unwrap();
+        assert!(run.reports("a/b/c/f.txt"));
+    }
+
+    /// Written before the watch on its folder could exist.
+    #[test]
+    fn files_that_arrive_with_a_new_folder_are_reported() {
+        let run = watch(&scratch("arrive"));
+        fs::create_dir_all(run.root.join("a/b")).unwrap();
+        fs::write(run.root.join("a/b/f.txt"), "x").unwrap();
+        assert!(run.sees(Duration::from_secs(3), |c| c.path.ends_with("a/b/f.txt")));
+    }
+
+    #[test]
+    fn a_renamed_folder_keeps_its_subfolders_watched() {
+        let root = scratch("rename");
+        fs::create_dir_all(root.join("old/sub/deep")).unwrap();
+        let run = watch(&root);
+        fs::rename(root.join("old"), root.join("new")).unwrap();
+        assert!(run.reports("new/sub/deep/f.txt"));
+    }
+
+    #[test]
+    fn a_folder_that_was_deleted_and_made_again_is_watched() {
+        let root = scratch("again");
+        fs::create_dir_all(root.join("a/b")).unwrap();
+        let run = watch(&root);
+        fs::remove_dir_all(root.join("a")).unwrap();
+        fs::create_dir_all(root.join("a/b")).unwrap();
+        assert!(run.reports("a/b/f.txt"));
+    }
+
+    #[test]
+    fn a_root_that_comes_back_is_watched_again() {
+        let root = scratch("root");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        let run = watch(&root);
+        fs::remove_dir_all(&root).unwrap();
+        run.settle();
+        fs::create_dir_all(root.join("sub")).unwrap();
+        assert!(
+            run.sees(Duration::from_secs(5), |c| c.kind == "bulk"),
+            "its return is announced"
+        );
+        assert!(run.reports("sub/f.txt"));
+    }
+
+    /// The root itself hears nothing of this.
+    #[test]
+    fn a_root_whose_parent_was_moved_is_found_again() {
+        let outer = scratch("outer");
+        let away = outer.with_extension("away");
+        let _ = fs::remove_dir_all(&away);
+        let root = outer.join("project");
+        fs::create_dir_all(&root).unwrap();
+        let run = watch(&root);
+        fs::rename(&outer, &away).unwrap();
+        let path = root.to_string_lossy().into_owned();
+        let gone = run.sees(Duration::from_secs(4), |c| c.kind == "removed" && c.path == path);
+        fs::rename(&away, &outer).unwrap();
+        let back = run.sees(Duration::from_secs(4), |c| c.kind == "bulk");
+        let heard = run.reports("f.txt");
+        let _ = fs::remove_dir_all(&outer);
+        assert!((gone, back, heard) == (true, true, true), "{:?}", (gone, back, heard));
+    }
+
+    #[test]
+    fn a_root_moved_away_no_longer_speaks_for_the_path() {
+        let root = scratch("moved");
+        let away = root.with_extension("away");
+        let _ = fs::remove_dir_all(&away);
+        let run = watch(&root);
+        fs::rename(&root, &away).unwrap();
+        fs::create_dir_all(&root).unwrap();
+        let fresh = run.reports("f.txt");
+        run.settle();
+        fs::write(away.join("elsewhere.txt"), "x").unwrap();
+        let stale = run.sees(Duration::from_millis(800), |c| c.path.ends_with("elsewhere.txt"));
+        let _ = fs::remove_dir_all(&away);
+        assert!(fresh, "the new folder at the path is watched");
+        assert!(!stale, "the folder that left is not");
+    }
+
+    #[test]
+    fn folders_that_are_gone_give_their_budget_back() {
+        let root = scratch("budget");
+        let mut tree = Tree::open(root.to_str().unwrap()).unwrap();
+        let before = tree.count();
+        for i in 0..5 {
+            let dir = root.join(format!("d{i}/sub"));
+            fs::create_dir_all(&dir).unwrap();
+            std::thread::sleep(Duration::from_millis(60));
+            let made: Vec<Event> = tree.events.try_iter().flatten().collect();
+            tree.flush(made, &|_| {});
+            fs::remove_dir_all(root.join(format!("d{i}"))).unwrap();
+            std::thread::sleep(Duration::from_millis(60));
+            let gone: Vec<Event> = tree.events.try_iter().flatten().collect();
+            tree.flush(gone, &|_| {});
+        }
+        assert_eq!(tree.count(), before);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The kernel dropped events, so nothing known about the tree holds.
+    #[test]
+    fn a_rescan_becomes_a_bulk_change_and_finds_what_was_missed() {
+        let root = scratch("rescan");
+        let mut tree = Tree::open(root.to_str().unwrap()).unwrap();
+        fs::create_dir_all(root.join("missed/deep")).unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+        while tree.events.try_recv().is_ok() {}
+
+        let seen = std::cell::RefCell::new(Vec::new());
+        let rescan = Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        tree.flush(vec![rescan], &|c| seen.borrow_mut().push(c.kind));
+        assert_eq!(*seen.borrow(), ["bulk"]);
+
+        fs::write(root.join("missed/deep/f.txt"), "x").unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        let heard = tree
+            .events
+            .try_iter()
+            .flatten()
+            .any(|e| e.paths.iter().any(|p| p.ends_with("missed/deep/f.txt")));
+        let _ = fs::remove_dir_all(&root);
+        assert!(heard, "folders made while events were lost are watched now");
+    }
+
+    #[test]
+    fn a_save_shows_as_one_change_to_the_saved_file() {
+        let root = scratch("save");
+        let file = root.join("note.md");
+        fs::write(&file, "old").unwrap();
+        let run = watch(&root);
+        crate::save::write(&file, b"new").unwrap();
+        let mut seen = Vec::new();
+        run.sees(Duration::from_millis(900), |c| {
+            seen.push((c.kind.clone(), c.path.clone(), c.from.clone()));
+            false
+        });
+        let file = file.to_string_lossy().into_owned();
+        assert_eq!(seen, [("modified".to_string(), file, None)]);
     }
 }

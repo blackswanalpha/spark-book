@@ -1,0 +1,62 @@
+/* ============================================================
+   sparkBook · src/shell/TopBar.css
+   ============================================================ */
+.topbar {
+  flex: none;
+  position: relative;
+  z-index: 6; /* above the terminal when it fills the window */
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0 6px;
+  color: var(--text-muted);
+  font-size: var(--size-sm);
+  user-select: none;
+}
+.app--mac .app__sidebar[hidden] ~ .app__main .topbar { padding-left: 78px; }
+
+.topbar__btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.topbar__btn:active { transform: scale(0.96); }
+.topbar__btn[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
+.topbar__window { flex: none; display: flex; margin-left: 6px; }
+
+.topbar__where {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  padding-left: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.topbar__project {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  cursor: pointer;
+}
+.topbar__sep { margin: 0 5px 0 1px; color: var(--text-faint); }
+.topbar__folder { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-faint); }
+.topbar__file { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 500; }
+.topbar__dirty { flex: none; width: 7px; height: 7px; margin-left: 8px; border-radius: 50%; background: var(--text-muted); animation: m-tick var(--t-med) var(--ease-out); }
+
+@media (hover: hover) and (pointer: fine) {
+  .topbar__btn:hover, .topbar__project:hover { background: var(--surface-3); color: var(--text); }
+  .topbar__btn--close:hover { background: var(--danger); color: var(--surface-1); }
+}

@@ -19,25 +19,10 @@
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
-.html-preview__url {
-  flex: 1;
-  min-width: 120px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  font-size: var(--size-xs, 12px);
-  overflow: hidden;
-}
-.html-preview__url span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.html-preview__toolbar .btn { flex: none; }
+.html-preview__zoom { min-width: 50px; font-variant-numeric: tabular-nums; }
+/* The icons say it where there is no room for the words. */
+:where(.html-preview:not([data-from~="520"])) [aria-pressed] .btn__label { display: none; }
 .html-preview__warnings {
   display: flex;
   align-items: center;
@@ -51,6 +36,7 @@
   border-bottom: 1px solid var(--border);
   font-size: var(--size-xs, 12px);
   overflow-x: auto;
+  animation: m-drop var(--t-med) var(--ease-out);
 }
 .html-preview__warnings ul { margin: 0; padding-left: 16px; }
 .html-preview__split {
@@ -70,7 +56,9 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  animation: m-left var(--t-med) var(--ease-out);
 }
+.html-preview__code[hidden] { display: none; }
 .html-preview__frame-wrap {
   min-width: 0;
   background: white;
@@ -93,15 +81,4 @@
   border-right: 1px solid var(--border);
   box-shadow: var(--shadow-2);
 }
-.html-preview__dev-hint {
-  position: absolute;
-  left: 8px; bottom: 8px;
-  padding: 2px 6px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  font-size: 10px;
-  color: var(--text-muted);
-}
-.html-preview__spacer { flex: 1; }
 .html-preview__divider { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }

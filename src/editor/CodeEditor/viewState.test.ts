@@ -1,8 +1,8 @@
 /* Position maths for restoring a persisted caret. Pure — jsdom does no
    layout, so the pixel half of restoreViewState is covered by hand. */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
-import { posFromCursor, safeScrollTop } from "./viewState";
+import { posFromCursor, safeScrollTop, trackElementScroll } from "./viewState";
 
 const doc = EditorState.create({ doc: "alpha\nbravo\ncharlie" });
 
@@ -48,5 +48,19 @@ describe("safeScrollTop", () => {
     for (const v of [0, -5, NaN, Infinity, null, undefined, "tall", {}]) {
       expect(safeScrollTop(v)).toBe(0);
     }
+  });
+});
+
+describe("trackElementScroll", () => {
+  it("still reports the last offset once the element has left the page", () => {
+    const el = document.createElement("div");
+    const told = vi.fn();
+    const stop = trackElementScroll(el, told);
+    el.scrollTop = 640;
+    el.dispatchEvent(new Event("scroll"));
+    // What a scroller says when it is not in a page.
+    el.scrollTop = 0;
+    stop();
+    expect(told.mock.calls).toEqual([[640]]);
   });
 });

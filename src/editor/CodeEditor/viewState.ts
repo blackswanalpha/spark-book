@@ -6,9 +6,10 @@
    position maths is unit-testable — jsdom does no layout, so the
    pixel half can only be checked by hand.
    ============================================================ */
-import type { EditorState } from "@codemirror/state";
+import type { EditorState, StateEffect } from "@codemirror/state";
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { keep, recall } from "@editor/shared/kept";
 
 export interface ViewCursor {
   line: number;
@@ -37,8 +38,16 @@ export function safeScrollTop(value: unknown): number {
   return Math.round(n);
 }
 
+/** Where a view was scrolled to: the offset, and what puts the same line in
+    the same place. */
+interface Place { top: number; back: StateEffect<unknown> }
+
 /**
  * Put the caret back and, on the next frame, the scroll offset.
+ *
+ * The offset alone lands some lines off: a new view guesses the height of
+ * the lines it has not shown. So with `docId` the line that `trackScroll`
+ * kept is used, unless another surface has moved the document since.
  *
  * The rAF is required, not defensive: CodeMirror measures on the frame
  * after construction, and a scrollTop written before that measurement is
@@ -49,6 +58,7 @@ export function restoreViewState(
   view: EditorView,
   cursor: ViewCursor | undefined,
   scrollTop: unknown,
+  docId?: string,
 ): () => void {
   const pos = posFromCursor(view.state, cursor);
   if (pos > 0) {
@@ -56,6 +66,11 @@ export function restoreViewState(
   }
   const top = safeScrollTop(scrollTop);
   if (top === 0) return () => {};
+  const place = docId === undefined ? undefined : recall<Place>(docId, "place");
+  if (place?.top === top) {
+    view.dispatch({ effects: place.back });
+    return () => {};
+  }
   const frame = requestAnimationFrame(() => {
     view.scrollDOM.scrollTop = top;
   });
@@ -76,6 +91,14 @@ export function revealCursor(view: EditorView, cursor: ViewCursor): void {
 }
 
 /**
+ * Keeps the caret when the page is given the focus. The browser puts it at
+ * the start then, and CodeMirror puts that right only when it hears of it
+ * within 200 ms. A large file takes longer to come back, and the next key
+ * went to its first line.
+ */
+export const caretStays = EditorView.domEventObservers({ focus: (_, view) => view.focus() });
+
+/**
  * Listen for `spark:editor:reveal` aimed at `docId`. Returns a teardown.
  */
 export function onRevealRequest(docId: string, view: () => EditorView | null): () => void {
@@ -89,29 +112,12 @@ export function onRevealRequest(docId: string, view: () => EditorView | null): (
   return () => window.removeEventListener("spark:editor:reveal", handler);
 }
 
-/**
- * Report scroll changes to the store, coalesced to one write per frame
- * and gated on an integer change — a flick otherwise produces a store
- * write per scroll event. Returns a teardown.
- */
-export function trackScroll(view: EditorView, onScroll: (top: number) => void): () => void {
-  let frame = 0;
-  let last = -1;
-  const handler = () => {
-    if (frame) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      const top = Math.round(view.scrollDOM.scrollTop);
-      if (top === last) return;
-      last = top;
-      onScroll(top);
-    });
-  };
-  view.scrollDOM.addEventListener("scroll", handler, { passive: true });
-  return () => {
-    if (frame) cancelAnimationFrame(frame);
-    view.scrollDOM.removeEventListener("scroll", handler);
-  };
+/** Report scroll changes of the view on `docId`, as `trackElementScroll` does. */
+export function trackScroll(view: EditorView, docId: string, onScroll: (top: number) => void): () => void {
+  return trackElementScroll(view.scrollDOM, (top) => {
+    if (view.scrollDOM.isConnected) keep(docId, "place", { top, back: view.scrollSnapshot() } satisfies Place);
+    onScroll(top);
+  });
 }
 
 /* ---------- Plain scrollers ----------
@@ -129,23 +135,32 @@ export function restoreElementScroll(el: HTMLElement, scrollTop: unknown): () =>
   return () => cancelAnimationFrame(frame);
 }
 
-/** Report an element's scroll offset, one write per frame at most. */
+/**
+ * Report an element's scroll offset, coalesced to one write per frame and
+ * gated on an integer change — a flick otherwise produces a store write
+ * per scroll event. Returns a teardown, which reports what is still
+ * waiting. It cannot ask the element: that has left the page by then, and
+ * says 0.
+ */
 export function trackElementScroll(el: HTMLElement, onScroll: (top: number) => void): () => void {
   let frame = 0;
   let last = -1;
+  let top = 0;
+  const report = () => {
+    frame = 0;
+    if (top === last) return;
+    last = top;
+    onScroll(top);
+  };
   const handler = () => {
-    if (frame) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      const top = Math.round(el.scrollTop);
-      if (top === last) return;
-      last = top;
-      onScroll(top);
-    });
+    top = Math.round(el.scrollTop);
+    frame ||= requestAnimationFrame(report);
   };
   el.addEventListener("scroll", handler, { passive: true });
   return () => {
-    if (frame) cancelAnimationFrame(frame);
     el.removeEventListener("scroll", handler);
+    if (!frame) return;
+    cancelAnimationFrame(frame);
+    report();
   };
 }

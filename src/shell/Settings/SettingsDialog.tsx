@@ -8,7 +8,9 @@
    persists and broadcasts. There is no Save button and no draft
    copy: a preference you can see the effect of is easier to judge
    than one you have to commit to first, and the pop-out terminal
-   window picks the change up over the same broadcast.
+   window picks the change up over the same broadcast. The two
+   typed sizes are the exception, saved when you leave the field:
+   half a number is not a size.
 
    Position and size live here rather than in CSS. Centring a fixed
    box with `transform: translate(-50%, -50%)` cannot survive this
@@ -18,11 +20,12 @@
    sheet in JS gives the drag somewhere to start from and leaves
    `transform` entirely to the animation.
    ============================================================ */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import * as RD from "@radix-ui/react-dialog";
 import { motion, AnimatePresence } from "@motion/index";
-import { overlayBackdropVariants, modalVariants } from "@motion/index";
+import { chosenMark, overlayBackdropVariants, modalVariants } from "@motion/index";
 import { Icon } from "@ui/Icon";
+import { useFocusReturn } from "@ui/useFocusReturn";
 import { useTheme, type ThemeId } from "@theme/ThemeProvider";
 import {
   useSettings,
@@ -90,17 +93,21 @@ export function SettingsDialog({
   onOpenChange: (o: boolean) => void;
 }) {
   const [section, setSection] = useState<SectionId>("appearance");
+  const returnFocus = useFocusReturn(open);
 
   /* Survives close/reopen: a dialog you moved should be where you left
-     it next time, not back in the middle. */
+     it next time, not back in the middle. One that was not moved belongs
+     in the middle of the window as it is now. */
   const [rect, setRect] = useState<Rect>(centred);
+  const moved = useRef(false);
   const dragRef = useRef<{ dx: number; dy: number } | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
-    const onResize = () => setRect((r) => clampToViewport(r));
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const fit = () => setRect((r) => (moved.current ? clampToViewport(r) : centred()));
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
   }, [open]);
 
   const onHeaderPointerDown = useCallback(
@@ -121,6 +128,7 @@ export function SettingsDialog({
   const onHeaderPointerMove = useCallback((e: React.PointerEvent) => {
     const drag = dragRef.current;
     if (!drag) return;
+    moved.current = true;
     setRect((r) => clampToViewport({ ...r, x: e.clientX - drag.dx, y: e.clientY - drag.dy }));
   }, []);
 
@@ -147,7 +155,12 @@ export function SettingsDialog({
                 exit="exit"
               />
             </RD.Overlay>
-            <RD.Content asChild>
+            <RD.Content
+              asChild
+              onCloseAutoFocus={returnFocus}
+              // Not the close button, which is what comes first.
+              onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).focus(); }}
+            >
               <motion.div
                 className="settings"
                 variants={modalVariants}
@@ -223,6 +236,7 @@ function AppearancePane() {
     <Pane title="Appearance" onReset={() => reset("appearance")}>
       <Row label="Theme" hint="Navy, amber and red never follow the system setting.">
         <Segmented
+          label="Theme"
           value={theme}
           options={THEMES.map((t) => ({ value: t.id, label: t.label }))}
           onChange={(v) => setTheme(v as ThemeId)}
@@ -232,6 +246,7 @@ function AppearancePane() {
 
       <Row label="Density" hint="Compact tightens the chrome, not the text you are editing.">
         <Segmented
+          label="Density"
           value={a.density}
           options={[
             { value: "comfortable", label: "Comfortable" },
@@ -243,6 +258,7 @@ function AppearancePane() {
 
       <Row label="Interface text" hint={`${Math.round(a.uiFontScale * 100)}% of the base scale`}>
         <Slider
+          label="Interface text"
           value={a.uiFontScale}
           min={LIMITS.uiFontScale[0]}
           max={LIMITS.uiFontScale[1]}
@@ -263,6 +279,7 @@ function EditorPane() {
     <Pane title="Editor" onReset={() => reset("editor")}>
       <Row label="Font size" hint={`${e.fontSize}px`}>
         <Slider
+          label="Font size"
           value={e.fontSize}
           min={LIMITS.editorFontSize[0]}
           max={LIMITS.editorFontSize[1]}
@@ -273,6 +290,7 @@ function EditorPane() {
 
       <Row label="Tab size">
         <Segmented
+          label="Tab size"
           value={String(e.tabSize)}
           options={[
             { value: "2", label: "2" },
@@ -311,6 +329,7 @@ function TerminalPane() {
     <Pane title="Terminal" onReset={() => reset("terminal")}>
       <Row label="Font size" hint={`${t.fontSize}px — changes the column count`}>
         <Slider
+          label="Font size"
           value={t.fontSize}
           min={LIMITS.terminalFontSize[0]}
           max={LIMITS.terminalFontSize[1]}
@@ -321,6 +340,7 @@ function TerminalPane() {
 
       <Row label="Line height" hint={`${t.lineHeight.toFixed(2)}×`}>
         <Slider
+          label="Line height"
           value={t.lineHeight}
           min={LIMITS.terminalLineHeight[0]}
           max={LIMITS.terminalLineHeight[1]}
@@ -331,6 +351,7 @@ function TerminalPane() {
 
       <Row label="Cursor">
         <Segmented
+          label="Cursor"
           value={t.cursorStyle}
           options={[
             { value: "block", label: "Block" },
@@ -351,6 +372,7 @@ function TerminalPane() {
 
       <Row label="Scroll step" hint={`${t.scrollRows} rows per wheel notch`}>
         <Slider
+          label="Scroll step"
           value={t.scrollRows}
           min={LIMITS.scrollRows[0]}
           max={LIMITS.scrollRows[1]}
@@ -364,6 +386,7 @@ function TerminalPane() {
         hint="Root sessions respawn through pkexec or sudo; your OS asks for the password."
       >
         <Segmented
+          label="Open as"
           value={t.defaultPrivilege}
           options={[
             { value: "user", label: "User" },
@@ -379,6 +402,7 @@ function TerminalPane() {
       >
         <div className="settings__stack">
           <Segmented
+            label="Mobile view"
             value={activePreset?.id ?? "custom"}
             options={[
               ...MOBILE_PRESETS.map((p) => ({ value: p.id, label: p.label })),
@@ -461,18 +485,20 @@ function Row({
 }
 
 function Segmented({
+  label,
   value,
   options,
   onChange,
   wrap,
 }: {
+  label: string;
   value: string;
   options: { value: string; label: string }[];
   onChange: (v: string) => void;
   wrap?: boolean;
 }) {
   return (
-    <div className={`seg ${wrap ? "seg--wrap" : ""}`} role="group">
+    <div className={`seg ${wrap ? "seg--wrap" : ""}`} role="group" aria-label={label}>
       {options.map((o) => (
         <button
           key={o.value}
@@ -481,6 +507,7 @@ function Segmented({
           aria-pressed={value === o.value}
           onClick={() => onChange(o.value)}
         >
+          {value === o.value && <motion.i className="seg__mark" {...chosenMark(`seg-${label}`)} />}
           {o.label}
         </button>
       ))}
@@ -512,12 +539,14 @@ function Toggle({
 }
 
 function Slider({
+  label,
   value,
   min,
   max,
   step,
   onChange,
 }: {
+  label: string;
   value: number;
   min: number;
   max: number;
@@ -528,6 +557,7 @@ function Slider({
     <input
       type="range"
       className="settings__slider"
+      aria-label={label}
       value={value}
       min={min}
       max={max}
@@ -550,20 +580,29 @@ function NumberField({
   max: number;
   onChange: (v: number) => void;
 }) {
+  /** What has been typed and not saved yet; null shows the saved value. */
+  const [draft, setDraft] = useState<string | null>(null);
+
+  const save = () => {
+    setDraft(null);
+    // The store holds the number to its limits. An empty field is no
+    // number at all: without this it would read as 0 and save the minimum.
+    if (draft) onChange(Number(draft));
+  };
+
   return (
     <label className="settings__num">
       <span className="settings__numLabel">{label}</span>
       <input
         type="number"
-        value={value}
+        value={draft ?? value}
         min={min}
         max={max}
         step={1}
-        onChange={(e) => {
-          const n = Number(e.target.value);
-          // The store clamps too; guarding here stops an empty field from
-          // being read as 0 and snapping the control to the minimum.
-          if (Number.isFinite(n) && e.target.value !== "") onChange(n);
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") save();
         }}
       />
     </label>

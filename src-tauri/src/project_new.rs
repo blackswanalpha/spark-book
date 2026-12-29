@@ -512,82 +512,6 @@ pub fn shutdown_all(manager: &CloneManager) {
     }
 }
 
-/* ---------- Windows ----------
-   Window lookups for the Projects window. Answered here rather than
-   by the JS window API so that "is it open, open it, focus it" is one
-   host call instead of three round trips that can interleave with a
-   second click. */
-
-pub const PROJECTS_LABEL: &str = "projects";
-pub const OPENER_EVENT: &str = "spark:projects:opener";
-
-/// Tauri labels are `a-zA-Z0-9-/:_`; anything else is not a window.
-fn valid_label(label: &str) -> bool {
-    !label.is_empty()
-        && label.len() <= 64
-        && label
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '/' | ':' | '_'))
-}
-
-fn raise(w: &tauri::WebviewWindow) {
-    let _ = w.unminimize();
-    let _ = w.show();
-    let _ = w.set_focus();
-}
-
-/// Open the Projects window, or bring it forward and tell it which
-/// editor window is now "this window". Async, as Tauri asks of any
-/// command that builds a window.
-#[tauri::command]
-pub async fn projects_window_open(app: tauri::AppHandle, opener: String) -> Result<(), HostError> {
-    if !valid_label(&opener) {
-        return Err(HostError::InvalidPath {
-            path: opener,
-            reason: "not a window label".into(),
-        });
-    }
-    if let Some(w) = app.get_webview_window(PROJECTS_LABEL) {
-        let _ = app.emit_to(PROJECTS_LABEL, OPENER_EVENT, serde_json::json!({ "label": opener }));
-        raise(&w);
-        return Ok(());
-    }
-    let url = format!("index.html?projects=1&opener={opener}");
-    tauri::WebviewWindowBuilder::new(&app, PROJECTS_LABEL, tauri::WebviewUrl::App(url.into()))
-        .title("Projects — sparkBook")
-        .inner_size(960.0, 640.0)
-        .min_inner_size(640.0, 440.0)
-        .center()
-        .resizable(true)
-        // Native chrome, like the terminal pop-out: this window has no
-        // rendered titlebar to drag it by.
-        .decorations(true)
-        .focused(true)
-        .build()
-        .map(|_| ())
-        .map_err(|e| HostError::Internal {
-            message: e.to_string(),
-        })
-}
-
-/// Labels of the windows that exist right now.
-#[tauri::command]
-pub fn window_labels(app: tauri::AppHandle) -> Vec<String> {
-    app.webview_windows().keys().cloned().collect()
-}
-
-/// Bring window `label` forward. False when it no longer exists.
-#[tauri::command]
-pub fn window_focus(app: tauri::AppHandle, label: String) -> bool {
-    match app.get_webview_window(&label) {
-        Some(w) => {
-            raise(&w);
-            true
-        }
-        None => false,
-    }
-}
-
 /* ---------- Tests ---------- */
 
 #[cfg(test)]
@@ -701,15 +625,6 @@ mod tests {
             "processes left in the group: {}",
             String::from_utf8_lossy(&left.stdout)
         );
-    }
-
-    #[test]
-    fn only_tauri_labels_pass() {
-        assert!(valid_label("main"));
-        assert!(valid_label("editor-3"));
-        assert!(!valid_label(""));
-        assert!(!valid_label("main&x=1"));
-        assert!(!valid_label("a b"));
     }
 
     #[test]

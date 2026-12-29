@@ -1,12 +1,11 @@
 /* Markdown through the rich surface: what goes in comes back out. */
 import { describe, it, expect } from "vitest";
-import StarterKit from "@tiptap/starter-kit";
-import Link from "@tiptap/extension-link";
 import { getSchema } from "@tiptap/core";
 import { Node as PMNode } from "@tiptap/pm/model";
-import { loadMarkdown, richFormat, toMarkdown } from "./markdown";
+import { loadMarkdown, richFormat } from "./markdown";
+import { EXTENSIONS } from "./session";
+import { toMarkdown } from "./toMarkdown";
 
-const EXTENSIONS = [StarterKit, Link];
 const schema = getSchema(EXTENSIONS);
 
 function roundTrip(md: string): string {
@@ -45,6 +44,11 @@ describe("loadMarkdown / toMarkdown", () => {
       "",
       "> quoted",
       "",
+      "- [ ] to do",
+      "- [x] done",
+      "  1. [ ] nested",
+      "- neither",
+      "",
       "```ts",
       "const x = 1;",
       "```",
@@ -74,7 +78,6 @@ describe("loadMarkdown / toMarkdown", () => {
       ["| a | b |\n|---|---|\n| 1 | 2 |\n", "tables"],
       ["<div>hi</div>\n", "HTML"],
       ["---\ntitle: x\n---\n\nbody\n", "front matter"],
-      ["- [ ] todo\n", "task lists"],
       ["See[^1].\n\n[^1]: note\n", "footnotes"],
     ];
     for (const [md, what] of cases) {
@@ -88,4 +91,10 @@ describe("loadMarkdown / toMarkdown", () => {
     expect(typeof load.content).toBe("string");
     expect(load.content).toContain("Intro");
   });
+});
+
+it("keeps the bars of a table it can only show, since the page has no cells for them", () => {
+  const { content, readOnlyReason } = loadMarkdown("| Cut | Length |\n| --- | --- |\n| a | 12 |\n", EXTENSIONS);
+  expect(readOnlyReason).toBe("This file has tables.");
+  expect(content).toBe("<p>| Cut | Length | | --- | --- | | a | 12 |</p>");
 });

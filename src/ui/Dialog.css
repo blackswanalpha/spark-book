@@ -1,7 +1,6 @@
 .dialog__backdrop {
   position: fixed; inset: 0;
   background: var(--overlay);
-  backdrop-filter: blur(2px);
   z-index: var(--z-modal);
 }
 .dialog {
@@ -28,24 +27,23 @@
 
 .dialog__head {
   position: relative;
-  padding: 14px 16px 10px;
-  border-bottom: 1px solid var(--border);
+  padding: 16px 44px 0 20px;
 }
 .dialog__title { font-size: var(--size-lg); font-weight: 600; color: var(--text); }
 .dialog__desc  { margin-top: 4px; color: var(--text-muted); font-size: var(--size-sm); }
 .dialog__close {
-  position: absolute; top: 8px; right: 8px;
-  width: 26px; height: 26px;
+  position: absolute; top: 12px; right: 12px;
+  width: 28px; height: 28px;
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: var(--radius-sm);
   color: var(--text-muted);
   cursor: pointer;
 }
 .dialog__close:hover { background: var(--surface-3); color: var(--text); }
-.dialog__body { padding: 14px 16px; overflow: auto; }
+.dialog__body { padding: 16px 20px 20px; overflow: auto; }
 .dialog__foot {
-  display: flex; justify-content: flex-end; gap: 8px;
-  padding: 10px 14px;
-  border-top: 1px solid var(--border);
-  background: var(--surface-2);
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
 }

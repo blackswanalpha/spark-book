@@ -33,7 +33,8 @@
     background var(--t-fast) var(--ease),
     color      var(--t-fast) var(--ease),
     border     var(--t-fast) var(--ease),
-    box-shadow var(--t-fast) var(--ease);
+    box-shadow var(--t-fast) var(--ease),
+    scale      var(--t-fast) var(--ease-out);
 }
 
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }

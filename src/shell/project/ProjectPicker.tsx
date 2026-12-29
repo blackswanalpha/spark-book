@@ -11,22 +11,22 @@
                 project declares, run in a terminal tab of their own.
 
    Opened by `spark:project:picker` with `{ mode }`, like every other
-   shell dialog. Styled with the command palette's classes so the two
-   read as one family.
+   shell dialog. It wears the search box's classes, so the two
+   read as one.
    ============================================================ */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import * as RD from "@radix-ui/react-dialog";
-import { motion, AnimatePresence, overlayBackdropVariants, modalVariants } from "@motion/index";
-import { Input } from "@ui/Input";
 import { Icon } from "@ui/Icon";
+import { useFocusReturn } from "@ui/useFocusReturn";
 import { listProjectFiles, searchProject, type SearchHit } from "@bridge/commands";
-import { useDocs } from "@store/documents";
-import { useExplorer } from "@store/explorer";
+import { basename, useDocs } from "@store/documents";
+import { describeError, useExplorer } from "@store/explorer";
 import { useProjects } from "@store/projects";
 import { openPathAt } from "@shell/openDocument";
 import { fuzzyMatch, highlightRuns, parseQuickOpen, rankFiles } from "./fuzzy";
 import { detectTasks, lastTaskFor, runTask, type ProjectTask } from "./tasks";
-import "../CommandPalette.css";
+import "@shell/omnibox/Omnibox.css";
 import "./ProjectPicker.css";
 
 export type PickerMode = "files" | "search" | "tasks";
@@ -45,13 +45,28 @@ export function projectRoot(): string | null {
   return useProjects.getState().active()?.rootPath ?? useExplorer.getState().root ?? null;
 }
 
+/** `path` as shown in the list: relative to the project, or whole when it
+    is a tab from outside of it. {@link abs} undoes both. */
 function rel(root: string, path: string): string {
   const prefix = root.endsWith("/") ? root : `${root}/`;
   return path.startsWith(prefix) ? path.slice(prefix.length) : path;
 }
 
-function abs(root: string, relPath: string): string {
-  return root.endsWith("/") ? `${root}${relPath}` : `${root}/${relPath}`;
+function abs(root: string, shown: string): string {
+  if (/^([A-Za-z]:)?[\\/]/.test(shown)) return shown;
+  return root.endsWith("/") ? `${root}${shown}` : `${root}/${shown}`;
+}
+
+/** Open a chosen file. The picker has closed by then, so a failure (the
+    file is gone, or not readable) is reported as a toast. */
+function openFile(path: string, line?: number, col?: number) {
+  openPathAt(path, line, col).catch((err) => {
+    window.dispatchEvent(
+      new CustomEvent("spark:toast:error", {
+        detail: { title: `Could not open ${basename(path)}`, body: describeError(err) },
+      }),
+    );
+  });
 }
 
 interface Row {
@@ -97,6 +112,7 @@ export default function ProjectPicker() {
 
   const listRef = useRef<HTMLDivElement>(null);
   const searchSeq = useRef(0);
+  const returnFocus = useFocusReturn(open);
 
   /* ---------- Opening ---------- */
 
@@ -180,7 +196,7 @@ export default function ProjectPicker() {
           icon: "file",
           title: highlightRuns(name, positions.filter((p) => p > slash).map((p) => p - slash - 1)),
           detail: dir ? highlightRuns(dir, positions.filter((p) => p < slash)) : undefined,
-          run: () => void openPathAt(abs(root, path), line, col),
+          run: () => openFile(abs(root, path), line, col),
         };
       });
     }
@@ -191,7 +207,7 @@ export default function ProjectPicker() {
         icon: "search",
         title: markLiteral(h.text, query, caseSensitive),
         detail: [{ text: `${rel(root, h.path)}:${h.line}`, hit: false }],
-        run: () => void openPathAt(h.path, h.line, h.col),
+        run: () => openFile(h.path, h.line, h.col),
       }));
     }
     // tasks
@@ -233,7 +249,9 @@ export default function ProjectPicker() {
   const choose = useCallback(
     (row: Row | undefined) => {
       if (!row) return;
-      close();
+      // Closed first, not batched with the row's action: an open dialog
+      // pulls the keyboard back out of the terminal a task starts in.
+      flushSync(close);
       row.run();
     },
     [close],
@@ -279,79 +297,63 @@ export default function ProjectPicker() {
 
   return (
     <RD.Root open={open} onOpenChange={setOpen}>
-      <AnimatePresence>
-        {open && (
-          <RD.Portal forceMount>
-            <RD.Overlay asChild>
-              <motion.div className="cp__backdrop" variants={overlayBackdropVariants} initial="initial" animate="animate" exit="exit" />
-            </RD.Overlay>
-            <RD.Content asChild aria-describedby={undefined}>
-              <motion.div
-                className="cp pp"
-                variants={modalVariants}
-                initial="initial"
-                animate="animate"
-                exit="exit"
+      <RD.Portal>
+        <RD.Overlay className="omni__backdrop" />
+        <RD.Content className="omni pp" aria-describedby={undefined} onCloseAutoFocus={returnFocus}>
+          <RD.Title className="visually-hidden">
+            {mode === "files" ? "Go to file" : mode === "search" ? "Find in files" : "Run task"}
+          </RD.Title>
+          <div className="omni__field">
+            <Icon name={mode === "tasks" ? "terminal" : "search"} size={16} />
+            <input
+              autoFocus
+              spellCheck={false}
+              placeholder={PLACEHOLDER[mode]}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={onKeyDown}
+              aria-label={PLACEHOLDER[mode]}
+              aria-controls="pp-list"
+              aria-activedescendant={rows[active] ? `pp-item-${active}` : undefined}
+            />
+            {mode === "search" && (
+              <button
+                type="button"
+                className={`pp__toggle ${caseSensitive ? "is-on" : ""}`}
+                aria-pressed={caseSensitive}
+                title="Match case (Alt+C)"
+                onClick={() => setCaseSensitive((v) => !v)}
               >
-                <RD.Title className="visually-hidden">
-                  {mode === "files" ? "Go to file" : mode === "search" ? "Find in files" : "Run task"}
-                </RD.Title>
-                <div className="cp__search pp__search">
-                  <Input
-                    autoFocus
-                    leadingIcon={mode === "tasks" ? "terminal" : "search"}
-                    placeholder={PLACEHOLDER[mode]}
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    onKeyDown={onKeyDown}
-                    aria-label={PLACEHOLDER[mode]}
-                    aria-controls="pp-list"
-                    aria-activedescendant={rows[active] ? `pp-item-${active}` : undefined}
-                  />
-                  {mode === "search" && (
-                    <button
-                      type="button"
-                      className={`pp__toggle ${caseSensitive ? "is-on" : ""}`}
-                      aria-pressed={caseSensitive}
-                      title="Match case (Alt+C)"
-                      onClick={() => setCaseSensitive((v) => !v)}
-                    >
-                      Aa
-                    </button>
-                  )}
-                </div>
-                <div className="cp__list" ref={listRef} role="listbox" id="pp-list">
-                  <ul>
-                    {empty && <li className="cp__empty">{empty}</li>}
-                    {rows.map((r, i) => (
-                      <li
-                        key={r.key}
-                        id={`pp-item-${i}`}
-                        data-index={i}
-                        role="option"
-                        aria-selected={i === active}
-                        className={`cp__item pp__item ${i === active ? "is-active" : ""}`}
-                        onMouseMove={() => setActive(i)}
-                        onClick={() => choose(r)}
-                      >
-                        <Icon name={r.icon} size={14} className="cp__icon" />
-                        <span className="cp__title pp__title"><Runs runs={r.title} /></span>
-                        {r.detail && <span className="pp__detail"><Runs runs={r.detail} /></span>}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <footer className="cp__foot">
-                  <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
-                  <span><kbd>↵</kbd> {mode === "tasks" ? "run" : "open"}</span>
-                  <span><kbd>Esc</kbd> close</span>
-                  {status && <span className="pp__status">{status}</span>}
-                </footer>
-              </motion.div>
-            </RD.Content>
-          </RD.Portal>
-        )}
-      </AnimatePresence>
+                Aa
+              </button>
+            )}
+          </div>
+          <div className="omni__list" ref={listRef} role="listbox" id="pp-list" aria-label="Results">
+            {empty && <p className="omni__empty">{empty}</p>}
+            {rows.map((r, i) => (
+              <div
+                key={r.key}
+                id={`pp-item-${i}`}
+                data-index={i}
+                role="option"
+                aria-selected={i === active}
+                className="omni__row"
+                onMouseMove={() => setActive(i)}
+                onClick={() => choose(r)}
+              >
+                <span className="omni__icon" aria-hidden><Icon name={r.icon} size={15} /></span>
+                <span className="omni__title pp__title"><Runs runs={r.title} /></span>
+                {r.detail && <span className="omni__detail"><bdi><Runs runs={r.detail} /></bdi></span>}
+              </div>
+            ))}
+          </div>
+          <footer className="omni__foot">
+            <span><kbd>↑</kbd> <kbd>↓</kbd> move</span>
+            <span><kbd>Enter</kbd> {mode === "tasks" ? "run" : "open"}</span>
+            {status && <span className="pp__status">{status}</span>}
+          </footer>
+        </RD.Content>
+      </RD.Portal>
     </RD.Root>
   );
 }

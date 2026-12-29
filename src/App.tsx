@@ -1,1016 +1,499 @@
 /* ============================================================
    sparkBook · src/App.tsx
-   Top-level shell.  Wires together:
-     • ThemeProvider  (3 themes + system)
-     • ToastProvider
-     • Splash overlay
-     • Custom TitleBar (replaces OS default)
-     • Tabs | Sidebar | Editor | StatusBar
-     • CommandPalette
-   The default OS title bar is suppressed via src-tauri config
-   (decorations: false, titleBarStyle: "Overlay" on macOS) so
-   the rendered titlebar IS the chrome.
+   The window: sidebar with the open projects, top bar, tabs, the
+   editor for the active file, terminal drawer and status bar.
+   Which project is in front is shell/projectSession's business.
    ============================================================ */
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import { motion, AnimatePresence } from "@motion/index";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { TitleBar } from "@shell/TitleBar";
-import { MenuBar } from "@shell/MenuBar";
+import { TopBar } from "@shell/TopBar";
+import { ViewSwitch } from "@shell/ViewSwitch";
 import { SideBar } from "@shell/SideBar";
-import { PluginRail } from "@shell/PluginRail";
+import { TerminalDrawer } from "@shell/TerminalPanel";
+import { SettingsDialog } from "@shell/Settings/SettingsDialog";
 import { Tabs } from "@ui/Tabs";
+import { Icon } from "@ui/Icon";
 import { StatusBar } from "@ui/StatusBar";
-import { CommandPalette } from "@shell/CommandPalette";
+import { Omnibox } from "@shell/omnibox/Omnibox";
+import { ConflictBanner } from "@shell/ConflictBanner";
 import { CodeEditor } from "@editor/CodeEditor";
 import { MarkdownEditor } from "@editor/MarkdownEditor";
 import { RichEditor } from "@editor/RichEditor";
 import { HtmlPreview } from "@editor/HtmlPreview";
 import { SvgEditor } from "@editor/SvgEditor";
-/* The binary + timeline surfaces are code-split: pdf.js alone is larger
-   than the rest of the renderer, and a markdown session should never pay
-   for it. `lazy` needs module scope — see the note by TerminalStandalone. */
+import { SplashScreen } from "@shell/SplashScreen";
+import { Home } from "@shell/home/Home";
+import { openPath } from "@shell/openDocument";
+import { activateProject, bootProjects, closeProject, flushProjects, removeProject } from "@shell/projectSession";
+import { saveAs } from "@shell/save";
+import { SurfaceBoundary } from "@shell/SurfaceBoundary";
+import { shortcutFor, YIELDS, isMac } from "@shell/shortcuts";
+import { useUnsavedGuard } from "@shell/useUnsavedGuard";
+import { ThemeProvider } from "@theme/ThemeProvider";
+import { ToastProvider, useToast } from "@ui/Toast";
+import { basename, docsOnlyIn, flushSurfaces, useDocs, type DocMode } from "@store/documents";
+import { useTerminal } from "@store/terminal";
+import { tabsOfLive } from "@shell/Terminal/sessions";
+import { ptyList } from "@bridge/pty";
+import { dirName, isUnder, useExplorer } from "@store/explorer";
+import { loadRecents, useRecents } from "@store/recents";
+import { hydrateSettings } from "@store/settings";
+import { useProjects, projectId, LOOSE_ID } from "@store/projects";
+import { dropDrafts } from "@shell/drafts";
+import { registerLayoutBridge, isRestoring } from "@shell/workspace";
+import { isTauri, openUrl } from "@bridge/commands";
+import { hostErrorMessage } from "@bridge/checkpoint";
+import { onFileChanged } from "@bridge/events";
+import { written } from "@bridge/inFlight";
+import { checkForUpdates, checkForUpdatesOnBoot, getRuntimeVersion, restartToUpdate } from "@bridge/updater";
+import { APP_VERSION } from "@version";
+import { restoreZoom, zoomIn, zoomOut, zoomReset } from "@shell/zoom";
+import { useSidebarLayout, SIDEBAR_MAX } from "@shell/useSidebarLayout";
+import { buildCommands, type CommandSpec } from "@commands/registry";
+import OpenDialog from "@ui/OpenDialog";
+import ProjectSwitcher from "@shell/ProjectSwitcher";
+import { ProjectDialogs } from "@shell/ProjectDialogs";
+import ProjectPicker from "@shell/project/ProjectPicker";
+import "./App.css";
+
+/* The heavier surfaces are code-split: pdf.js alone is larger than the
+   rest of the renderer, and a markdown session should never pay for it.
+   `lazy` needs module scope, see the note by TerminalStandaloneInner. */
 const ImageViewer = lazy(() => import("@editor/ImageViewer").then((m) => ({ default: m.ImageViewer })));
 const ImageEditor = lazy(() => import("@editor/ImageEditor").then((m) => ({ default: m.ImageEditor })));
 const AnimationBuilder = lazy(() => import("@editor/AnimationBuilder").then((m) => ({ default: m.AnimationBuilder })));
 const PdfReader = lazy(() => import("@editor/PdfReader").then((m) => ({ default: m.PdfReader })));
 const MediaPlayer = lazy(() => import("@editor/MediaPlayer").then((m) => ({ default: m.MediaPlayer })));
-import { SplashScreen } from "@shell/SplashScreen";
-import { WelcomeWizard } from "@shell/WelcomeWizard";
-import { OnboardingScreen } from "@shell/Onboarding";
-import { shouldShowWelcome } from "@shell/firstRun";
-import { openPath } from "@shell/openDocument";
-import { ThemeProvider, useTheme } from "@theme/ThemeProvider";
-import { ToastProvider, useToast } from "@ui/Toast";
-import { useDocs, switchableModes } from "@store/documents";
-import { useExplorer } from "@store/explorer";
-import { hydrateSettings } from "@store/settings";
-import { useProjects, hydrateProjects, projectId } from "@store/projects";
-import { useTerminal } from "@store/terminal";
-import {
-  restoreWorkspace,
-  startWorkspaceAutosave,
-  flushWorkspace,
-  registerLayoutBridge,
-  markHydrated,
-  isRestoring,
-} from "@shell/workspace";
-import {
-  bootCheckpoint,
-  seedProjects,
-  startCheckpointMirror,
-  flushCheckpoint,
-} from "@shell/checkpointManager";
-import { readFile, recentsAdd, recentsGet, isTauri, openWithOS, stat } from "@bridge/commands";
-import { checkForUpdates, checkForUpdatesOnBoot, getRuntimeVersion } from "@bridge/updater";
-import { APP_VERSION } from "@version";
-import { restoreZoom, zoomIn, zoomOut, zoomReset } from "@shell/zoom";
-import { useSidebarLayout, SIDEBAR_MAX } from "@shell/useSidebarLayout";
-import { buildCommands, bindPalette, type CommandSpec, setCurrentRoot } from "@commands/registry";
-import { Icon } from "@ui/Icon";
-import OpenDialog from "@ui/OpenDialog";
-import SaveAsModal from "@shell/SaveAsModal";
-import UnsavedChangesModal, { type UnsavedChoice } from "@shell/UnsavedChangesModal";
-import ProjectSwitcher from "@shell/ProjectSwitcher";
-import ProjectPicker from "@shell/project/ProjectPicker";
-import { isProjectsWindow } from "@shell/projects/windowBridge";
-import { listenForProjectsWindow } from "@shell/projects/receiver";
-import "./App.css";
+const SocialComposer = lazy(() => import("@editor/SocialComposer").then((m) => ({ default: m.SocialComposer })));
+const Storyboard = lazy(() => import("@editor/Storyboard").then((m) => ({ default: m.Storyboard })));
 
-/** Tab icon per document mode. */
-const MODE_ICON: Record<string, string> = {
-  markdown: "mode-markdown",
-  rich: "mode-rich",
-  html: "mode-html",
-  svg: "mode-svg",
-  code: "mode-code",
-  image: "mode-image",
-  imageedit: "mode-imageedit",
-  animation: "mode-animation",
-  pdf: "mode-pdf",
-  video: "mode-video",
-  audio: "mode-audio",
+/** What brings a file to the front when it is clicked: a tab, a view, a file
+    or project in the sidebar. */
+const OPENERS = "[data-opens-file]";
+
+const SURFACES: Record<DocMode, ComponentType<{ docId: string }>> = {
+  markdown: MarkdownEditor,
+  rich: RichEditor,
+  code: CodeEditor,
+  html: HtmlPreview,
+  svg: SvgEditor,
+  image: ImageViewer,
+  imageedit: ImageEditor,
+  animation: AnimationBuilder,
+  pdf: PdfReader,
+  video: MediaPlayer,
+  audio: MediaPlayer,
+  social: SocialComposer,
+  storyboard: Storyboard,
 };
 
-/* Boot latches. Module scope rather than a ref because StrictMode
-   remounts the component, which would reset a ref and re-run the
-   restore. */
-let bootStarted = false;
-let teardownAutosave: (() => void) | null = null;
-let teardownCheckpoint: (() => void) | null = null;
+/* Module scope rather than a ref: StrictMode remounts the component,
+   which would reset a ref and restore every tab twice. */
+let booted: Promise<void> | null = null;
 
 /* Help menu links point at the public repository. */
 const REPO_URL = "https://github.com/blackswanalpha/spark-book";
 
+type Handler = (detail: any) => void;
+
+/** Listen to a set of window events for as long as the component lives.
+    The latest handlers are used without subscribing again. */
+function useWindowEvents(handlers: Record<string, Handler>) {
+  const latest = useRef(handlers);
+  latest.current = handlers;
+  useEffect(() => {
+    const names = Object.keys(latest.current);
+    const on = (e: Event) => latest.current[e.type]?.((e as CustomEvent).detail);
+    names.forEach((n) => window.addEventListener(n, on));
+    return () => names.forEach((n) => window.removeEventListener(n, on));
+  }, []);
+}
+
+/** Files in the front project that have a copy on disk. */
+const frontFiles = () => {
+  const { order, docs } = useDocs.getState();
+  return order.filter((id) => docs[id]?.path);
+};
+
 function Shell() {
-  const { resolved } = useTheme();
   const toast = useToast();
   const docs = useDocs((s) => s.docs);
   const order = useDocs((s) => s.order);
   const active = useDocs((s) => s.active);
-  const setActive = useDocs((s) => s.setActive);
-  const open = useDocs((s) => s.open);
   const sidebar = useSidebarLayout();
   const [showStatus, setShowStatus] = useState(true);
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [recents, setRecents] = useState<{ path: string; name: string }[]>([]);
-
-  /* SaveAs modal state */
-  const [saveAsOpen, setSaveAsOpen] = useState(false);
-  const [saveAsDocId, setSaveAsDocId] = useState<string | null>(null);
-  const [saveAsBusy, setSaveAsBusy] = useState(false);
-  const [saveAsError, setSaveAsError] = useState<string | null>(null);
-
-  /* Unsaved-changes modal state */
-  const [unsavedOpen, setUnsavedOpen] = useState(false);
-  const [unsavedDocId, setUnsavedDocId] = useState<string | null>(null);
-  const [unsavedContext, setUnsavedContext] = useState<string>("");
-  const [unsavedBusy, setUnsavedBusy] = useState(false);
-  const [unsavedError, setUnsavedError] = useState<string | null>(null);
-
-  /* Boot + first-run wizard state */
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [bootReady, setBootReady] = useState(false);
-  const [welcomeOpen, setWelcomeOpen] = useState(false);
+  const { mayDrop, modal: unsavedModal } = useUnsavedGuard();
+  const commands = useMemo<CommandSpec[]>(() => buildCommands(), []);
 
-  const pendingCloseRef = useRef<(() => void) | null>(null);
-
-  /* Leaving a project closes every tab in the window. With unsaved
-     changes, ask first: save them all, drop them, or stay. Switching
-     used to close them without a word. */
-  const [leave, setLeave] = useState<{ names: string[]; context: string } | null>(null);
-  const [leaveBusy, setLeaveBusy] = useState(false);
-  const [leaveError, setLeaveError] = useState<string | null>(null);
-  const leaveResolveRef = useRef<((go: boolean) => void) | null>(null);
-
-  /** Resolves true when the window's tabs may be closed. */
-  const confirmLeave = useCallback((context: string): Promise<boolean> => {
-    const dirty = Object.values(useDocs.getState().docs).filter((d) => d.dirty);
-    if (dirty.length === 0) return Promise.resolve(true);
-    // A second request while one is waiting answers the first "stay".
-    leaveResolveRef.current?.(false);
-    return new Promise<boolean>((resolve) => {
-      leaveResolveRef.current = resolve;
-      setLeaveError(null);
-      setLeave({ names: dirty.map((d) => d.name), context });
-    });
-  }, []);
-
-  const settleLeave = useCallback((go: boolean) => {
-    const resolve = leaveResolveRef.current;
-    leaveResolveRef.current = null;
-    setLeave(null);
-    resolve?.(go);
-  }, []);
-
-  /* The command table closes over store getters, not over React state, so
-     it only needs rebuilding when the set of commands could change. Holding
-     it in state (rather than assigning a ref during render) keeps the menu
-     and palette re-rendering when it does. */
-  const [commands, setCommands] = useState<CommandSpec[]>(() => buildCommands());
-  const commandsRef = useRef<CommandSpec[]>(commands);
-  commandsRef.current = commands;
+  const projectList = useProjects((s) => s.projects);
+  const activeProjectId = useProjects((s) => s.activeId);
+  const activeProject = projectList.find((p) => p.id === activeProjectId) ?? null;
+  const activeDoc = active ? docs[active] ?? null : null;
 
   const runCommand = useCallback((id: string) => {
-    commandsRef.current.find((c) => c.id === id)?.run();
-  }, []);
+    commands.find((c) => c.id === id)?.run();
+  }, [commands]);
 
-  useEffect(() => {
-    const rebuild = () => setCommands(buildCommands());
-    window.addEventListener("spark:commands:invalidate", rebuild);
-    return () => window.removeEventListener("spark:commands:invalidate", rebuild);
-  }, []);
-
-  useEffect(() => { bindPalette({ open: () => setPaletteOpen(true), close: () => setPaletteOpen(false) }); }, []);
-
-  /* Settings: read the persisted file and subscribe to changes made in
-     the pop-out terminal window. */
   useEffect(() => hydrateSettings(), []);
 
-  /* Layout bridge: sidebar geometry lives in a React hook and the status
-     bar toggle is local state, so neither is reachable from the plain
-     workspace module. Hand it accessors instead of lifting the state. */
-  const showStatusRef = useRef(showStatus);
-  showStatusRef.current = showStatus;
-  const sidebarRef = useRef(sidebar);
-  sidebarRef.current = sidebar;
+  /* Layout bridge: sidebar geometry lives in a hook and the status bar
+     toggle in local state, out of reach of the workspace module that
+     saves them. */
+  const layout = useRef({ sidebar, showStatus });
+  layout.current = { sidebar, showStatus };
   useEffect(() => {
     registerLayoutBridge({
-      getWidth: () => sidebarRef.current.width,
-      getCollapsed: () => sidebarRef.current.collapsed,
-      getShowStatus: () => showStatusRef.current,
-      setWidth: (px) => sidebarRef.current.setWidth(px),
-      setCollapsed: (v) => sidebarRef.current.setCollapsed(v),
+      getWidth: () => layout.current.sidebar.width,
+      getCollapsed: () => layout.current.sidebar.collapsed,
+      getShowStatus: () => layout.current.showStatus,
+      setWidth: (px) => layout.current.sidebar.setWidth(px),
+      setCollapsed: (v) => layout.current.sidebar.setCollapsed(v),
       setShowStatus: (v) => setShowStatus(v),
     });
     return () => registerLayoutBridge(null);
   }, []);
 
-  /* Toast bridge: registry runs outside React and dispatches events
-     that we forward to the in-tree toast API. */
+  /* ---------- Boot ---------- */
   useEffect(() => {
-    const onSuccess = (e: Event) => {
-      const d = (e as CustomEvent<{ title: string; body?: string }>).detail;
-      if (d?.title) toast.success(d.title, d.body);
-    };
-    const onError = (e: Event) => {
-      const d = (e as CustomEvent<{ title: string; body?: string }>).detail;
-      if (d?.title) toast.error(d.title, d.body);
-    };
-    const onInfo = (e: Event) => {
-      const d = (e as CustomEvent<{ title: string; body?: string }>).detail;
-      if (d?.title) toast.info(d.title, d.body);
-    };
-    window.addEventListener("spark:toast:success", onSuccess);
-    window.addEventListener("spark:toast:error", onError);
-    window.addEventListener("spark:toast:info", onInfo);
-    return () => {
-      window.removeEventListener("spark:toast:success", onSuccess);
-      window.removeEventListener("spark:toast:error", onError);
-      window.removeEventListener("spark:toast:info", onInfo);
-    };
-  }, [toast]);
-
-  /* Listen for "open Save As" requests (dispatched by file.save when
-     the active doc has no path). */
-  useEffect(() => {
-    const onOpen = (e: Event) => {
-      const detail = (e as CustomEvent<{ docId: string }>).detail;
-      setSaveAsDocId(detail?.docId ?? active ?? null);
-      setSaveAsError(null);
-      setSaveAsOpen(true);
-    };
-    window.addEventListener("spark:saveas:open", onOpen);
-    return () => window.removeEventListener("spark:saveas:open", onOpen);
-  }, [active]);
-
-  /* Tab close request: route through the unsaved-changes guard. */
-  useEffect(() => {
-    const onClose = (e: Event) => {
-      const detail = (e as CustomEvent<{ id: string }>).detail;
-      const id = detail?.id;
-      if (!id) return;
-      const doc = useDocs.getState().docs[id];
-      if (!doc) return;
-      if (!doc.dirty) {
-        useDocs.getState().close(id);
-        toast.info("Tab closed");
-        return;
-      }
-      pendingCloseRef.current = () => {
-        useDocs.getState().close(id);
-        toast.info("Tab closed");
-      };
-      setUnsavedDocId(id);
-      setUnsavedContext("");
-      setUnsavedError(null);
-      setUnsavedOpen(true);
-    };
-    window.addEventListener("spark:tab:close:request", onClose);
-    return () => window.removeEventListener("spark:tab:close:request", onClose);
-  }, [toast]);
-
-  /* Window close request: guard the active doc, then close the Tauri
-     window. */
-  useEffect(() => {
-    // The last thing this window does: land both snapshots, then stop
-    // the mirror so a tick already queued cannot write on the way out.
-    const closeWindow = async () => {
-      flushWorkspace();
-      await flushCheckpoint();
-      teardownCheckpoint?.();
-      teardownCheckpoint = null;
-      try { await getCurrentWindow().close(); } catch {}
-    };
-    const onClose = async () => {
-      // Snapshot before anything tears down. This now runs on every quit
-      // path: the titlebar X routes through this event too.
-      flushWorkspace();
-      const id = active;
-      const doc = id ? useDocs.getState().docs[id] : null;
-      if (!doc?.dirty) {
-        await closeWindow();
-        return;
-      }
-      pendingCloseRef.current = closeWindow;
-      setUnsavedDocId(id);
-      setUnsavedContext("Quitting will discard your unsaved changes.");
-      setUnsavedError(null);
-      setUnsavedOpen(true);
-    };
-    window.addEventListener("spark:window:close:request", onClose);
-    return () => window.removeEventListener("spark:window:close:request", onClose);
-  }, [active]);
-
-  // Boot: read the projects cache, restore the last project's workspace,
-  // then fall through to recents / welcome only when nothing came back.
-  // StrictMode double-invokes this effect, and a second pass would open
-  // every restored tab twice, so the run is latched at module scope.
-  useEffect(() => {
-    if (bootStarted) return;
-    bootStarted = true;
-    // Deliberately no `cancelled` flag. StrictMode mounts, cleans up, and
-    // mounts again; a per-effect cancel would abort this run while the
-    // module latch blocks the second one, and boot would never finish.
-    // The latch already guarantees a single run, and React 18 tolerates
-    // a setState from an effect whose component has gone.
-    (async () => {
-      await hydrateProjects();
-      markHydrated();
-
-      // The checkpoint is the cross-window authority: it holds the
-      // project rows every window writes through and the window list the
-      // last quit left behind. Claiming it here is also what reopens the
-      // other windows — this window keeps the first row of the plan and
-      // the host opens one window per row after it.
-      const boot = await bootCheckpoint().catch(() => null);
-      if (boot) {
-        seedProjects(boot.projects, boot.projectId);
-        // Started before the restore, not after: the mirror only reacts
-        // to the projects store and skips writing while a restore is
-        // replaying, so there is no window where a change is missed.
-        teardownCheckpoint = startCheckpointMirror(boot.label);
-      }
-
-      let restored = 0;
-      const project = useProjects.getState().active();
-      if (project) {
-        try {
-          const result = await restoreWorkspace(project.workspace);
-          restored = result.opened;
-          if (result.missing.length > 0) {
-            toast.info(
-              `${result.missing.length} file${result.missing.length === 1 ? "" : "s"} from your last session ${result.missing.length === 1 ? "is" : "are"} no longer available`,
-              result.missing.length === 1 ? result.missing[0] : undefined,
-            );
-          }
-          setCurrentRoot(project.rootPath);
-        } catch {
-          /* a broken snapshot must never block the editor from opening */
-        }
-      }
-
-      let recentsCount = 0;
-      try {
-        const r = await recentsGet();
-        recentsCount = r.length;
-        setRecents(r.map((path) => ({ path, name: path.split("/").pop() || path })));
-      } catch {}
-
-      if (restored === 0) {
-        // Read the store, not the `order` captured by this []-deps effect:
-        // that closure holds the first render's value and is always 0.
-        const docsOpen = useDocs.getState().order.length;
-        const projectsCount = useProjects.getState().projects.length;
-        if (shouldShowWelcome({ recentsCount, docsOpen, projectsCount })) {
-          setWelcomeOpen(true);
-          setBootReady(true);
-          teardownAutosave = startWorkspaceAutosave();
-          return;
-        }
-        // Projects exist but none is in front (the last one was closed or
-        // removed): offer the picker rather than guessing.
-        if (projectsCount > 0 && !project) {
-          setBootReady(true);
-          window.dispatchEvent(new CustomEvent("spark:projects:open"));
-          teardownAutosave = startWorkspaceAutosave();
-          return;
-        }
-        try {
-          if (docsOpen === 0) {
-            const text = await readFile("/welcome.md");
-            open({ name: "welcome.md", path: "/welcome.md", mode: "markdown", raw: text });
-            await recentsAdd("/welcome.md").catch(() => {});
-          }
-        } catch (e: any) {
-          toast.error("Could not open welcome document", e?.kind || "Unknown error");
-        }
-      }
-
-      setBootReady(true);
-      // Started only now: subscribing before restore finishes would let
-      // the restore's own store writes overwrite the snapshot it is
-      // still reading from.
-      teardownAutosave = startWorkspaceAutosave();
-      flushWorkspace();
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Global keybindings
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const isMod = isMac() ? e.metaKey : e.ctrlKey;
-      if (isMod && e.shiftKey && (e.key === "P" || e.key === "p")) { e.preventDefault(); setPaletteOpen(true); }
-      // Ctrl+P: Quick Open. Before Ctrl+S etc. only for readability — no
-      // other branch takes an unshifted P.
-      else if (isMod && !e.shiftKey && !e.altKey && (e.key === "p" || e.key === "P")) { e.preventDefault(); runCommand("project.quickOpen"); }
-      else if (isMod && e.shiftKey && (e.key === "f" || e.key === "F")) { e.preventDefault(); runCommand("project.findInFiles"); }
-      else if (isMod && e.shiftKey && (e.key === "b" || e.key === "B")) { e.preventDefault(); runCommand("project.runTask"); }
-      // Shift first: the unshifted branch below also matches "S".
-      else if (isMod && e.shiftKey && (e.key === "s" || e.key === "S")) { e.preventDefault(); runCommand("file.saveAs"); }
-      else if (isMod && (e.key === "s" || e.key === "S")) { e.preventDefault(); runCommand("file.save"); }
-      // Before the new-document branch: with Shift held the browser
-      // reports "N", which that branch would otherwise swallow.
-      else if (isMod && e.shiftKey && (e.key === "n" || e.key === "N")) { e.preventDefault(); runCommand("window.new"); }
-      else if (isMod && !e.shiftKey && (e.key === "n" || e.key === "N")) { e.preventDefault(); runCommand("file.new"); }
-      // Shifted variants first, for the same reason as Shift+N above.
-      else if (isMod && e.shiftKey && (e.key === "w" || e.key === "W")) { e.preventDefault(); runCommand("window.close"); }
-      else if (isMod && (e.key === "w" || e.key === "W")) { e.preventDefault(); runCommand("tab.close"); }
-      else if (isMod && e.shiftKey && (e.key === "o" || e.key === "O")) { e.preventDefault(); runCommand("file.openFolder"); }
-      else if (isMod && (e.key === "o" || e.key === "O")) { e.preventDefault(); runCommand("file.open"); }
-      else if (isMod && e.shiftKey && (e.key === "e" || e.key === "E")) { e.preventDefault(); runCommand("project.switch"); }
-      else if (isMod && e.key === ",") { e.preventDefault(); runCommand("view.settings"); }
-      // "+" is what Shift+= reports; accept both so either press zooms in.
-      else if (isMod && (e.key === "=" || e.key === "+")) { e.preventDefault(); runCommand("view.zoomIn"); }
-      else if (isMod && e.key === "-") { e.preventDefault(); runCommand("view.zoomOut"); }
-      else if (isMod && e.key === "0") { e.preventDefault(); runCommand("view.zoomReset"); }
-      // Ctrl+B is also bold in the markdown and rich editors, which handle
-      // it first and cancel the event; toggling the sidebar as well made
-      // every bold hide or show the file tree.
-      else if (isMod && (e.key === "b" || e.key === "B") && !e.shiftKey && !e.defaultPrevented) { e.preventDefault(); sidebar.toggle(); }
-      // By physical key: with Shift held the browser reports "~", not "`".
-      else if (isMod && e.shiftKey && e.code === "Backquote") { e.preventDefault(); runCommand("view.terminalNew"); }
-      else if (isMod && (e.key === "`" || e.code === "Backquote")) { e.preventDefault(); runCommand("view.toggleTerminal"); }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [runCommand, sidebar]);
-
-  // Listen to "spark:command" events from menus
-  useEffect(() => {
-    const onCmd = (e: Event) => {
-      const id = (e as CustomEvent<{ id: string }>).detail?.id;
-      if (!id) return;
-      const c = commandsRef.current.find((x) => x.id === id);
-      c?.run();
-    };
-    window.addEventListener("spark:command", onCmd);
-    return () => window.removeEventListener("spark:command", onCmd);
-  }, []);
-
-  // Sidebar/Status bar toggles
-  useEffect(() => {
-    const sb = () => sidebar.toggle();
-    const st = () => setShowStatus((v) => !v);
-    window.addEventListener("spark:toggleSidebar", sb);
-    window.addEventListener("spark:toggleStatusBar", st);
-    return () => {
-      window.removeEventListener("spark:toggleSidebar", sb);
-      window.removeEventListener("spark:toggleStatusBar", st);
-    };
-  }, [sidebar]);
-
-  // Subscribe the explorer to host file:changed events once.
-  useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    let cancelled = false;
-    useExplorer.getState().subscribeToFileChanges().then((fn) => {
-      if (cancelled) { fn(); } else { unlisten = fn; }
+    if (booted) { void booted.then(() => setBootReady(true)); return; }
+    booted = Promise.all([bootProjects(), loadRecents()]).then(() => {}, (e) => {
+      // Whatever could not be read, the editor itself must open.
+      toast.error("Your last session could not be restored", hostErrorMessage(e));
     });
-    return () => { cancelled = true; unlisten?.(); };
-  }, []);
-
-  // OTA: silent check on boot + manual check via Help → Check for Updates
-  useEffect(() => {
-    const cancelBoot = isTauri ? checkForUpdatesOnBoot(toast) : null;
-    const onCheck = () => {
-      void checkForUpdates({
-        silent: false,
-        onInfo: toast.info,
-        onSuccess: toast.success,
-        onError: toast.error,
-      });
-    };
-    window.addEventListener("spark:help:checkForUpdates", onCheck);
-    return () => {
-      cancelBoot?.();
-      window.removeEventListener("spark:help:checkForUpdates", onCheck);
-    };
+    void booted.then(() => setBootReady(true));
   }, [toast]);
 
-  // Help → Show Welcome Screen (re-opens the first-run wizard)
-  useEffect(() => {
-    const onWelcome = () => setWelcomeOpen(true);
-    window.addEventListener("spark:help:welcome", onWelcome);
-    return () => window.removeEventListener("spark:help:welcome", onWelcome);
-  }, []);
+  /* ---------- Closing things that may hold unsaved work ---------- */
 
-  // Help → About / Documentation / Release Notes / Report Issue. Links
-  // leave the app: the host hands them to the OS opener, a browser tab
-  // opens them in a new tab.
-  useEffect(() => {
-    const openUrl = (url: string) => {
-      if (!isTauri) { window.open(url, "_blank", "noopener"); return; }
-      openWithOS(url).catch(() => toast.error("Could not open link", url));
-    };
-    const onAbout = () => {
-      void getRuntimeVersion().then((v) => toast.info(`sparkBook v${v ?? APP_VERSION}`));
-    };
-    const onDocs = () => openUrl(REPO_URL);
-    const onNotes = () => openUrl(`${REPO_URL}/releases`);
-    const onIssue = () => openUrl(`${REPO_URL}/issues/new`);
-    window.addEventListener("spark:help:about", onAbout);
-    window.addEventListener("spark:help:docs", onDocs);
-    window.addEventListener("spark:help:releaseNotes", onNotes);
-    window.addEventListener("spark:help:reportIssue", onIssue);
-    return () => {
-      window.removeEventListener("spark:help:about", onAbout);
-      window.removeEventListener("spark:help:docs", onDocs);
-      window.removeEventListener("spark:help:releaseNotes", onNotes);
-      window.removeEventListener("spark:help:reportIssue", onIssue);
-    };
-  }, [toast]);
+  const leaving = useRef(false);
+  /** Everything saved or let go, and the session written down. */
+  const mayQuit = async (context?: string) => {
+    // First what is typed but not handed over. It can land in a tab that
+    // was saved until now, so the question comes after.
+    flushSurfaces();
+    await written();
+    if (!(await mayDrop(() => Object.values(useDocs.getState().docs), context))) return false;
+    // What is still unsaved was let go.
+    await dropDrafts();
+    await flushProjects();
+    return true;
+  };
+  const quit = async () => {
+    if (leaving.current) return;
+    leaving.current = true;
+    try {
+      if ((await mayQuit("They are lost if you quit without saving.")) && isTauri) await getCurrentWindow().destroy();
+    } catch (e) {
+      toast.error("Could not close the window", hostErrorMessage(e));
+    } finally {
+      leaving.current = false;
+    }
+  };
 
-  // Window → Minimize / Maximize. Same calls as the title bar buttons;
-  // a browser tab has no window to drive, so both are no-ops there.
+  /* Alt+F4, the taskbar and the session ending go through the window
+     manager, not through our own button. */
+  const quitRef = useRef(quit);
+  quitRef.current = quit;
   useEffect(() => {
     if (!isTauri) return;
-    const onMin = () => {
-      try { getCurrentWindow().minimize().catch(() => {}); } catch { /* window metadata missing */ }
-    };
-    const onMax = async () => {
-      try {
-        const w = getCurrentWindow();
-        if (await w.isMaximized()) await w.unmaximize();
-        else await w.maximize();
-      } catch { /* window metadata missing */ }
-    };
-    window.addEventListener("spark:window:minimize", onMin);
-    window.addEventListener("spark:window:maximize", onMax);
-    return () => {
-      window.removeEventListener("spark:window:minimize", onMin);
-      window.removeEventListener("spark:window:maximize", onMax);
-    };
+    const off = getCurrentWindow().onCloseRequested((e) => {
+      e.preventDefault();
+      void quitRef.current();
+    });
+    return () => void off.then((un) => un());
   }, []);
 
-  // View → Zoom. The saved level is applied once on mount.
-  useEffect(() => {
-    restoreZoom();
-    window.addEventListener("spark:view:zoom:in", zoomIn);
-    window.addEventListener("spark:view:zoom:out", zoomOut);
-    window.addEventListener("spark:view:zoom:reset", zoomReset);
-    return () => {
-      window.removeEventListener("spark:view:zoom:in", zoomIn);
-      window.removeEventListener("spark:view:zoom:out", zoomOut);
-      window.removeEventListener("spark:view:zoom:reset", zoomReset);
-    };
-  }, []);
+  useWindowEvents({
+    "spark:command": (d) => d?.id && runCommand(d.id),
+    "spark:toast:success": (d) => d?.title && toast.success(d.title, d.body),
+    "spark:toast:error": (d) => d?.title && toast.error(d.title, d.body),
+    "spark:toast:info": (d) => d?.title && toast.info(d.title, d.body),
+    "spark:settings:open": () => setSettingsOpen(true),
+    "spark:toggleSidebar": () => sidebar.toggle(),
+    "spark:toggleStatusBar": () => setShowStatus((v) => !v),
+    "spark:view:zoom:in": zoomIn,
+    "spark:view:zoom:out": zoomOut,
+    "spark:view:zoom:reset": zoomReset,
 
-  // Folder open: this is also the project-switch path, so the outgoing
-  // project's workspace is flushed before anything is torn down, and the
-  // incoming one is restored from its own snapshot.
-  useEffect(() => {
-    const onFolderOpen = (e: Event) => {
-      const path = (e as CustomEvent<{ path: string | null }>).detail?.path ?? null;
-      const detail = (e as CustomEvent<{ projectId?: string }>).detail;
-      if (!path && !detail?.projectId) return;
+    "spark:saveas:open": (d) => {
+      const id = d?.docId ?? useDocs.getState().active;
+      if (id) void saveAs(id, d?.suggestedName);
+    },
+    "spark:tab:close:request": async ({ id }: { id: string }) => {
+      const doc = () => [useDocs.getState().docs[id]].filter(Boolean);
+      if (doc().length && (await mayDrop(doc))) useDocs.getState().close(id);
+    },
+    "spark:folder:open": async (d: { path?: string | null; projectId?: string }) => {
+      const path = d?.path ?? null;
+      if (!path && !d?.projectId) return;
+      const here = projectId(path) === useProjects.getState().activeId;
+      if (await activateProject(path) && here && path) void useExplorer.getState().setRoot(path);
+    },
+    "spark:project:close": async (d?: { id?: string; forget?: boolean }) => {
+      const id = d?.id ?? useProjects.getState().activeId;
+      if (!id) return;
+      const name = useProjects.getState().get(id)?.name ?? "The project";
+      if (!(await mayDrop(() => docsOnlyIn(useDocs.getState(), id), `Closing ${name} closes its tabs.`))) return;
+      await (d?.forget ? removeProject(id) : closeProject(id));
+    },
+    // Through the window's own close event, where the host also notes its size.
+    "spark:window:close:request": () => { if (isTauri) void getCurrentWindow().close(); else void quit(); },
+    "spark:update:restart": async () => {
+      if (!(await mayQuit("sparkBook restarts to finish the update."))) return;
+      await restartToUpdate().catch((e) => toast.error("Could not restart", hostErrorMessage(e)));
+    },
+    "spark:window:minimize": () => { if (isTauri) void getCurrentWindow().minimize(); },
+    "spark:window:maximize": () => { if (isTauri) void getCurrentWindow().toggleMaximize(); },
 
-      const targetId = detail?.projectId ?? projectId(path);
-      if (targetId === useProjects.getState().activeId) {
-        // Re-opening the folder already in front: just re-root the tree.
-        if (path) void useExplorer.getState().setRoot(path);
-        return;
-      }
-
-      void (async () => {
-        // A remembered folder that was deleted or unmounted since: say
-        // so and stay put. Switching anyway tore down the open project
-        // and left the tree spinning on a directory that is not there.
-        if (path) {
-          const ok = await stat(path).then((st) => st.isDir, () => false);
-          if (!ok) {
-            toast.error("Folder not found", `${path} no longer exists. Remove it from the project list if it is gone for good.`);
-            return;
-          }
-        }
-        const target = useProjects.getState().get(targetId)?.name ?? (path ? path.split("/").filter(Boolean).pop() : null) ?? "the project";
-        if (!(await confirmLeave(`Opening ${target} closes this window's tabs.`))) return;
-        flushWorkspace();
-        await flushCheckpoint();
-        teardownAutosave?.();
-        teardownAutosave = null;
-
-        // Close every tab before switching; the outgoing snapshot is
-        // already saved, and leaving them open would leak one project's
-        // files into the next.
-        const docs = useDocs.getState();
-        for (const id of [...docs.order]) docs.close(id);
-        // Same for the shells: a terminal rooted in the old project is the
-        // same leak, and autosave would write it into the new snapshot.
-        useTerminal.getState().reset();
-
-        const project = useProjects.getState().openProject(path);
-        setCurrentRoot(project.rootPath);
-
-        const ws = project.workspace;
-        // A project opened for the first time has an empty snapshot, so
-        // fall back to simply rooting the tree at the chosen folder.
-        if (ws.tabs.length === 0 && !ws.explorer.root && path) {
-          await useExplorer.getState().setRoot(path);
-        } else {
-          const result = await restoreWorkspace(ws);
-          if (result.missing.length > 0) {
-            toast.info(
-              `${result.missing.length} file${result.missing.length === 1 ? "" : "s"} could not be reopened`,
-            );
-          }
-        }
-        teardownAutosave = startWorkspaceAutosave();
-        // Autosave only fires on a *subsequent* store change, so without
-        // this the newly-rooted project would sit in the cache with a
-        // null root until the user happened to touch something.
-        flushWorkspace();
-      })();
-    };
-    window.addEventListener("spark:folder:open", onFolderOpen);
-    return () => window.removeEventListener("spark:folder:open", onFolderOpen);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [confirmLeave]);
-
-  // The Projects window asks this window to open a project, and tells
-  // every window about renames, pins and removals made over there.
-  useEffect(() => listenForProjectsWindow(), []);
-
-  // Close the active project: keep its snapshot, drop it from the front.
-  useEffect(() => {
-    const onCloseProject = async () => {
-      if (!(await confirmLeave("Closing the project closes its tabs."))) return;
-      flushWorkspace();
-      void flushCheckpoint();
-      teardownAutosave?.();
-      teardownAutosave = null;
-      const docs = useDocs.getState();
-      for (const id of [...docs.order]) docs.close(id);
-      useTerminal.getState().reset();
-      void useExplorer.getState().setRoot("/");
-      useExplorer.setState({ root: null, explicitRoot: false, expanded: new Set<string>() });
-      useProjects.getState().clearActive();
-      setCurrentRoot(null);
-      teardownAutosave = startWorkspaceAutosave();
-    };
-    window.addEventListener("spark:project:close", onCloseProject);
-    return () => window.removeEventListener("spark:project:close", onCloseProject);
-  }, [confirmLeave]);
-
-  const activeDoc = active ? docs[active] : null;
-
-  const projectList = useProjects((s) => s.projects);
-  const activeProjectId = useProjects((s) => s.activeId);
-  const activeProject = projectList.find((p) => p.id === activeProjectId) ?? null;
-
-  const explorerRoot = useExplorer((s) => s.root);
-  const explicitRoot = useExplorer((s) => s.explicitRoot);
-  useEffect(() => {
-    // Restore owns the root while it runs. setRoot already sets
-    // explicitRoot, so this is belt-and-braces against a future reorder
-    // of the restore steps.
-    if (isRestoring()) return;
-    if (explicitRoot) return;
-    if (explorerRoot) return;
-    const path = activeDoc?.path;
-    if (!path) return;
-    const parent = path.split(/[\\/]/).slice(0, -1).join("/") || "/";
-    void useExplorer.getState().setRoot(parent);
-  }, [explicitRoot, explorerRoot, activeDoc?.path]);
-
-  const tabList = order.map((id) => {
-    const d = docs[id];
-    return {
-      id,
-      label: d.name + (d.dirty ? "" : ""),
-      icon: MODE_ICON[d.mode] ?? "mode-code",
-      dirty: d.dirty,
-      closable: true,
-    };
+    "spark:help:checkForUpdates": () => void checkForUpdates({
+      silent: false, onInfo: toast.info, onSuccess: toast.success, onError: toast.error,
+    }),
+    "spark:help:about": () => void getRuntimeVersion().then((v) => toast.info(`sparkBook v${v ?? APP_VERSION}`)),
+    "spark:help:docs": () => visit(REPO_URL),
+    "spark:help:releaseNotes": () => visit(`${REPO_URL}/releases`),
+    "spark:help:reportIssue": () => visit(`${REPO_URL}/issues/new`),
   });
+  const visit = (url: string) => {
+    if (!isTauri) window.open(url, "_blank", "noopener");
+    else openUrl(url).catch((e) => toast.error("Could not open the link", hostErrorMessage(e)));
+  };
+
+  useEffect(() => { restoreZoom(); }, []);
+  useEffect(() => (isTauri ? checkForUpdatesOnBoot(toast) : undefined), [toast]);
+
+  /* ---------- Keys ---------- */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent, capturing: boolean) => {
+      const id = shortcutFor(e);
+      if (!id || e.defaultPrevented) return;
+      // A shell sees every key first; what it leaves comes back up here.
+      const inShell = (e.target as Element | null)?.closest?.(".tv");
+      if (capturing === (Boolean(inShell) || YIELDS.has(id))) return;
+      e.preventDefault();
+      if (capturing) e.stopPropagation();
+      // A dialog waits for its own answer. Closing another tab behind it
+      // would ask a second question in place of the first.
+      if (!id.startsWith("view.zoom") && document.querySelector(".dialog[data-state='open']")) return;
+      if (!id.startsWith("project:")) return runCommand(id);
+      const { openIds, get } = useProjects.getState();
+      const project = get(openIds[Number(id.slice(8)) - 1] ?? "");
+      if (project) void activateProject(project.rootPath);
+    };
+    const down = (e: KeyboardEvent) => onKey(e, true);
+    const up = (e: KeyboardEvent) => onKey(e, false);
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keydown", up);
+    return () => {
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keydown", up);
+    };
+  }, [runCommand]);
+
+  /* ---------- Files changed by other programs ---------- */
+  useEffect(() => {
+    let off: (() => void)[] = [];
+    let gone = false;
+    const keep = (un: () => void) => { if (gone) un(); else off.push(un); };
+    void useExplorer.getState().subscribeToFileChanges().then(keep);
+    void onFileChanged((ev) => {
+      if (ev.kind === "removed") return;
+      const { docs } = useDocs.getState();
+      void useDocs.getState().checkDisk(frontFiles().filter((id) => {
+        const path = docs[id].path as string;
+        return ev.kind === "bulk" ? isUnder(path, ev.path) : path === ev.path;
+      }));
+    }).then(keep);
+    // Only the front project's folder is watched, and a watcher can miss
+    // things while the window is away.
+    const check = () => void useDocs.getState().checkDisk(frontFiles());
+    window.addEventListener("focus", check);
+    keep(() => window.removeEventListener("focus", check));
+    return () => { gone = true; off.forEach((un) => un()); off = []; };
+  }, []);
+  useEffect(() => { void useDocs.getState().checkDisk(frontFiles()); }, [activeProjectId]);
+
+  /* Files opened without a folder still get a tree: their own. */
+  const explorerRoot = useExplorer((s) => s.root);
+  const looseFile = !activeProject?.rootPath && !explorerRoot ? activeDoc?.path : null;
+  useEffect(() => {
+    if (looseFile && !isRestoring(LOOSE_ID)) void useExplorer.getState().setRoot(dirName(looseFile));
+  }, [looseFile]);
+
+  /* A file that comes to the front, or is shown another way, takes the
+     keyboard, unless something else has it: the shell being typed in, a
+     dialog, the file tree. A click on what brings a file to the front
+     leaves the keyboard there, where the next key would switch or close a
+     tab, so that does not count. Going along the tabs by key does. */
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const shown = activeDoc && `${activeDoc.id} ${activeDoc.mode}`;
+  const shellOpen = useTerminal((s) => s.isOpen);
+  // Counted, because the file in front can be clicked again: nothing changes
+  // then but the keyboard.
+  const [clicks, setClicks] = useState(0);
+  const byMouse = useRef(false);
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (!e.detail || !(e.target instanceof Element) || !e.target.closest(OPENERS)) return;
+      byMouse.current = true;
+      setClicks((n) => n + 1);
+    };
+    const onKey = () => { byMouse.current = false; };
+    document.addEventListener("click", onClick, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("click", onClick, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, []);
+  const front = useRef({ shown, shellOpen, clicks });
+  useEffect(() => {
+    const was = front.current;
+    front.current = { shown, shellOpen, clicks };
+    // Hiding the shell gives the keyboard back too. Showing it does not.
+    if (!shown || (shown === was.shown && clicks === was.clicks && !(was.shellOpen && !shellOpen))) return;
+    // Surfaces are split into chunks, so the first of a kind mounts late.
+    let tries = 30;
+    let timer: ReturnType<typeof setTimeout>;
+    const take = () => {
+      const has = document.activeElement;
+      const clicked = byMouse.current && has?.closest(OPENERS);
+      if (has && has !== document.body && !clicked && (shellOpen || !has.closest(".term"))) return;
+      const surface = surfaceRef.current;
+      const field = surface?.querySelector<HTMLElement>("[data-takes-keys]")
+        ?? surface?.querySelector<HTMLElement>(".cm-content, .ProseMirror, textarea");
+      if (field) field.focus({ preventScroll: true });
+      else if (--tries > 0) timer = setTimeout(take, 50);
+    };
+    timer = setTimeout(take);
+    return () => clearTimeout(timer);
+  }, [shown, shellOpen, clicks]);
+
+  /* ---------- View ---------- */
+
+  const tabList = useMemo(() => {
+    const names = order.map((id) => docs[id].name);
+    return order.map((id, i) => {
+      const d = docs[id];
+      const twin = names.indexOf(d.name) !== i || names.lastIndexOf(d.name) !== i;
+      return {
+        id,
+        label: d.name,
+        title: d.path ?? "Not saved yet",
+        hint: twin && d.path ? basename(dirName(d.path)) : undefined,
+        dirty: d.dirty,
+        closable: true,
+      };
+    });
+  }, [order, docs]);
+
+  const root = activeProject?.rootPath ?? null;
+  const folder = activeDoc?.path && root && isUnder(activeDoc.path, root)
+    ? dirName(activeDoc.path).slice(root.replace(/\/$/, "").length + 1)
+    : null;
+  const openFile = (path: string) => void openPath(path).catch((e) => toast.error("Could not open the file", hostErrorMessage(e)));
+  const Surface = activeDoc ? SURFACES[activeDoc.mode] : null;
 
   return (
-    <div className="app" data-theme-resolved={resolved}>
-      <TitleBar
-        title={activeDoc?.name || "Untitled"}
-        dirty={activeDoc?.dirty}
-        platform={isTauri ? (navigator.userAgent.includes("Mac") ? "macos" : "windows") : "windows"}
-      />
-
-      <MenuBar commands={commands} hasActiveDoc={!!activeDoc} />
-
-      <div className="app__rail">
-        <PluginRail />
-      </div>
-
-      <AnimatePresence initial={false}>
-        {!sidebar.collapsed && (
-          <motion.aside
-            key="sidebar"
-            ref={sidebar.paneRef as React.Ref<HTMLElement>}
-            className="app__sidebar"
-            style={{ width: sidebar.width }}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            // Width is driven by the drag, so animating it here would fight
-            // the pointer. Only opacity animates.
-            transition={{ duration: sidebar.dragging ? 0 : 0.18, ease: [0.2, 0.6, 0.3, 1] }}
-          >
-            <SideBar
-              recents={recents}
-              onOpen={async (path) => {
-                try {
-                  await openPath(path);
-                } catch (e: any) {
-                  toast.error("Open failed", e?.kind || "Unknown error");
-                }
-              }}
-              activePath={activeDoc?.path || undefined}
-              onRequestOpenFolder={() => {
-                window.dispatchEvent(new CustomEvent("spark:command", { detail: { id: "file.openFolder" } }));
-              }}
-              onInfo={(msg) => toast.info(msg)}
-              onError={(title, detail) => toast.error(title, detail)}
-              onCollapse={() => sidebar.setCollapsed(true)}
-            />
-          </motion.aside>
-        )}
-      </AnimatePresence>
-
+    <div className={`app ${isMac && isTauri ? "app--mac" : ""}`}>
+      <aside
+        ref={sidebar.paneRef as React.Ref<HTMLElement>}
+        className="app__sidebar"
+        style={{ width: sidebar.width }}
+        hidden={sidebar.collapsed}
+        aria-label="Sidebar"
+      >
+        <SideBar
+          onOpen={openFile}
+          activePath={activeDoc?.path ?? undefined}
+          onRequestOpenFolder={() => runCommand("file.openFolder")}
+          onInfo={(msg) => toast.info(msg)}
+          onError={(title, detail) => toast.error(title, detail)}
+          onCollapse={() => sidebar.setCollapsed(true)}
+        />
+      </aside>
       <div
-        className={`app__sidebar-resizer ${sidebar.dragging ? "is-dragging" : ""} ${
-          sidebar.collapsed ? "is-collapsed" : ""
-        }`}
+        className={`app__sidebar-resizer ${sidebar.dragging ? "is-dragging" : ""}`}
+        hidden={sidebar.collapsed}
         role="separator"
         aria-orientation="vertical"
-        aria-label="Resize explorer"
-        aria-valuenow={sidebar.collapsed ? 0 : sidebar.width}
+        aria-label="Resize sidebar"
+        aria-valuenow={sidebar.width}
         aria-valuemin={0}
         aria-valuemax={SIDEBAR_MAX}
         tabIndex={0}
         onPointerDown={sidebar.startResize}
         onKeyDown={sidebar.onHandleKeyDown}
         onDoubleClick={sidebar.reset}
-        title={
-          sidebar.collapsed
-            ? "Drag or press Enter to show the explorer"
-            : "Drag to resize · double-click to reset · Enter to hide"
-        }
-      >
-        <span className="app__sidebar-resizer-grip" aria-hidden />
-        {sidebar.collapsed && (
-          <button
-            type="button"
-            className="app__sidebar-reveal"
-            aria-label="Show explorer"
-            title="Show explorer (Ctrl+B)"
-            /* The button sits inside the resize handle, whose
-               pointerdown starts a drag and captures the pointer — which
-               retargets everything that follows away from the button, so
-               its click never arrived and "show explorer" did nothing.
-               Keep the press to the button. */
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => sidebar.setCollapsed(false)}
-          >
-            <Icon name="sidebar-toggle" size={14} />
-          </button>
-        )}
-      </div>
-
-      <SplashScreen ready={bootReady} />
+      />
 
       <main className="app__main">
-        {order.length > 0 ? (
-          <>
+        <TopBar
+          project={activeProject?.name ?? null}
+          folder={folder}
+          file={activeDoc?.name ?? null}
+          dirty={activeDoc?.dirty ?? false}
+          sidebarHidden={sidebar.collapsed}
+          onShowSidebar={() => sidebar.setCollapsed(false)}
+          commands={commands}
+          >
+            {activeDoc && <ViewSwitch doc={activeDoc} />}
+          </TopBar>
+        {/* The terminal can fill this area, so it needs a box of its own. */}
+        <div className="app__work">
+          {order.length > 0 && (
             <Tabs
               tabs={tabList}
-              activeId={active || ""}
-              onSelect={setActive}
-              onClose={(id) => { window.dispatchEvent(new CustomEvent("spark:tab:close:request", { detail: { id } })); }}
+              activeId={active ?? ""}
+              onSelect={useDocs.getState().setActive}
+              onClose={(id) => window.dispatchEvent(new CustomEvent("spark:tab:close:request", { detail: { id } }))}
+              onMove={useDocs.getState().moveTab}
+              before={(
+                <button
+                  type="button"
+                  className="tabs__home"
+                  aria-label="Project home"
+                  aria-pressed={active === null}
+                  title="Project home (Alt+Home)"
+                  onClick={useDocs.getState().showHome}
+                >
+                  <Icon name="home" size={15} />
+                </button>
+              )}
             />
-            <div className="app__editor">
-              <AnimatePresence mode="wait">
-                {activeDoc && (
-                  <motion.div
-                    key={activeDoc.id + activeDoc.mode}
-                    className="app__editor-inner"
-                    initial={{ opacity: 0, y: 4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -2 }}
-                    transition={{ duration: 0.14 }}
-                  >
-                    {activeDoc.mode === "markdown" && <MarkdownEditor docId={activeDoc.id} />}
-                    {activeDoc.mode === "rich"     && <RichEditor     docId={activeDoc.id} />}
-                    {activeDoc.mode === "html"     && <HtmlPreview    docId={activeDoc.id} />}
-                    {activeDoc.mode === "svg"      && <SvgEditor      docId={activeDoc.id} />}
-                    {activeDoc.mode === "code"     && <CodeEditor     docId={activeDoc.id} />}
-                    {(activeDoc.mode === "image" || activeDoc.mode === "imageedit"
-                      || activeDoc.mode === "animation" || activeDoc.mode === "pdf"
-                      || activeDoc.mode === "video" || activeDoc.mode === "audio") && (
-                      <Suspense fallback={<div className="app__surface-loading">Loading surface…</div>}>
-                        {activeDoc.mode === "image"     && <ImageViewer      docId={activeDoc.id} />}
-                        {activeDoc.mode === "imageedit" && <ImageEditor      docId={activeDoc.id} />}
-                        {activeDoc.mode === "animation" && <AnimationBuilder docId={activeDoc.id} />}
-                        {activeDoc.mode === "pdf"       && <PdfReader        docId={activeDoc.id} />}
-                        {(activeDoc.mode === "video" || activeDoc.mode === "audio") && <MediaPlayer docId={activeDoc.id} />}
-                      </Suspense>
-                    )}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-          </>
-        ) : (
-          <OnboardingScreen
-            recents={recents}
-            projects={projectList.map((p) => ({
-              id: p.id,
-              name: p.name,
-              rootPath: p.rootPath,
-              tabCount: p.workspace.tabs.length,
-            }))}
-            projectName={activeProject?.name}
-            onOpenProject={(id) => {
-              const p = useProjects.getState().get(id);
-              if (!p) return;
-              window.dispatchEvent(
-                new CustomEvent("spark:folder:open", { detail: { path: p.rootPath, projectId: p.id } }),
-              );
-            }}
-            onSwitchProject={() => runCommand("project.switch")}
-            onOpenFolder={() => runCommand("file.openFolder")}
-            onOpenFile={() => runCommand("file.open")}
-            onOpenRecent={async (path) => {
-              try {
-                await openPath(path);
-              } catch (e: any) {
-                toast.error("Open failed", e?.kind || "Unknown error");
-              }
-            }}
-            onPalette={() => runCommand("view.commandPalette")}
-          />
-        )}
+          )}
+          <div className="app__editor">
+            {activeDoc && Surface ? (
+              <>
+                {activeDoc.conflict && <ConflictBanner doc={activeDoc} />}
+                <div key={activeDoc.id + activeDoc.mode} className="app__surface" ref={surfaceRef}>
+                  <SurfaceBoundary doc={activeDoc}>
+                    <Suspense fallback={<div className="app__surface-loading">Opening {activeDoc.name}…</div>}>
+                      <Surface docId={activeDoc.id} />
+                    </Suspense>
+                  </SurfaceBoundary>
+                </div>
+              </>
+            ) : (
+              bootReady && <Home project={activeProject} />
+            )}
+          </div>
+          {/* Never inside a condition: unmounting it ends every shell. */}
+          <TerminalDrawer />
+        </div>
+        {showStatus && activeDoc && <StatusBar doc={activeDoc} />}
       </main>
 
-      <AnimatePresence>
-        {showStatus && activeDoc && (
-          <motion.div
-            key="status"
-            className="app__status-wrap"
-            initial={{ y: 24, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: 24, opacity: 0 }}
-            transition={{ duration: 0.18, ease: [0.2, 0.6, 0.3, 1] }}
-          >
-            <StatusBar
-              mode={activeDoc.mode}
-              language={activeDoc.language}
-              line={activeDoc.cursor.line}
-              col={activeDoc.cursor.col}
-              dirty={activeDoc.dirty}
-              modes={switchableModes(activeDoc)}
-              onModeSelect={(m) => useDocs.getState().setMode(activeDoc.id, m)}
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <CommandPalette
-        open={paletteOpen}
-        onOpenChange={setPaletteOpen}
-        commands={commands}
-      />
-      <WelcomeWizard open={welcomeOpen} onOpenChange={setWelcomeOpen} />
+      <SplashScreen ready={bootReady} />
+      <Omnibox commands={commands} />
+      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
       <OpenDialog />
       <ProjectSwitcher />
+      <ProjectDialogs />
       <ProjectPicker />
-      <SaveAsModal
-        open={saveAsOpen}
-        onOpenChange={(o) => {
-          setSaveAsOpen(o);
-          if (!o) { setSaveAsError(null); setSaveAsDocId(null); }
-        }}
-        currentName={saveAsDocId ? (docs[saveAsDocId]?.name ?? "Untitled") : "Untitled"}
-        currentPath={saveAsDocId ? (docs[saveAsDocId]?.path ?? null) : null}
-        busy={saveAsBusy}
-        errorMessage={saveAsError}
-        onConfirm={async (path) => {
-          if (!saveAsDocId) return;
-          setSaveAsBusy(true);
-          setSaveAsError(null);
-          const result = await useDocs.getState().saveDocumentAs(saveAsDocId, { defaultPath: path });
-          setSaveAsBusy(false);
-          if (result.ok) {
-            toast.success("File saved");
-            setSaveAsOpen(false);
-            if (pendingCloseRef.current) {
-              const fn = pendingCloseRef.current;
-              pendingCloseRef.current = null;
-              fn();
-            }
-          } else if (result.reason === "cancelled") {
-            // user closed native dialog with cancel; leave modal open
-          } else {
-            setSaveAsError(result.error instanceof Error ? result.error.message : String(result.error ?? "Unknown error"));
-          }
-        }}
-      />
-      <UnsavedChangesModal
-        open={leave !== null}
-        onOpenChange={() => { /* closing is a choice; onChoose settles it */ }}
-        documentName={leave?.names[0] ?? ""}
-        description={leave && leave.names.length > 1
-          ? `You have unsaved changes in ${leave.names.length} files: ${leave.names.slice(0, 3).join(", ")}${leave.names.length > 3 ? ", …" : ""}.`
-          : undefined}
-        saveLabel={leave && leave.names.length > 1 ? "Save All" : "Save"}
-        context={leave?.context}
-        busy={leaveBusy}
-        errorMessage={leaveError}
-        onChoose={async (choice: UnsavedChoice) => {
-          if (choice === "cancel") return settleLeave(false);
-          if (choice === "discard") return settleLeave(true);
-          setLeaveBusy(true);
-          setLeaveError(null);
-          const res = await useDocs.getState().saveAllDirty();
-          setLeaveBusy(false);
-          if (res.errors.length > 0) {
-            const first = res.errors[0].error;
-            setLeaveError(`Could not save ${res.errors.length === 1 ? "a file" : `${res.errors.length} files`}: ${first instanceof Error ? first.message : String((first as { kind?: string })?.kind ?? first)}`);
-            return;
-          }
-          if (res.cancelled) {
-            setLeaveError("Saving was cancelled, so nothing was closed.");
-            return;
-          }
-          toast.success(res.saved.length === 1 ? "File saved" : `${res.saved.length} files saved`);
-          settleLeave(true);
-        }}
-      />
-      <UnsavedChangesModal
-        open={unsavedOpen}
-        onOpenChange={(o) => {
-          if (!unsavedBusy) {
-            setUnsavedOpen(o);
-            if (!o) { setUnsavedDocId(null); setUnsavedError(null); pendingCloseRef.current = null; }
-          }
-        }}
-        documentName={unsavedDocId ? (docs[unsavedDocId]?.name ?? "Untitled") : "Untitled"}
-        context={unsavedContext}
-        busy={unsavedBusy}
-        errorMessage={unsavedError}
-        onChoose={async (choice: UnsavedChoice) => {
-          const id = unsavedDocId;
-          if (!id) return;
-          if (choice === "cancel") {
-            setUnsavedOpen(false);
-            pendingCloseRef.current = null;
-            return;
-          }
-          if (choice === "discard") {
-            setUnsavedOpen(false);
-            const fn = pendingCloseRef.current;
-            pendingCloseRef.current = null;
-            if (fn) fn();
-            return;
-          }
-          // "save"
-          const doc = useDocs.getState().docs[id];
-          if (!doc) { setUnsavedOpen(false); return; }
-          setUnsavedBusy(true);
-          setUnsavedError(null);
-          if (!doc.path) {
-            setUnsavedBusy(false);
-            setUnsavedOpen(false);
-            setSaveAsDocId(id);
-            setSaveAsError(null);
-            setSaveAsOpen(true);
-            return;
-          }
-          const result = await useDocs.getState().saveDocument(id);
-          setUnsavedBusy(false);
-          if (result.ok) {
-            toast.success("File saved");
-            setUnsavedOpen(false);
-            const fn = pendingCloseRef.current;
-            pendingCloseRef.current = null;
-            if (fn) fn();
-          } else {
-            setUnsavedError(result.error instanceof Error ? result.error.message : String(result.error ?? "Unknown error"));
-          }
-        }}
-      />
+      {unsavedModal}
     </div>
-  );
-}
-
-function isMac() {
-  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
-}
-
-const ProjectsWindow = lazy(() => import("@shell/projects/ProjectsWindow"));
-
-/** The Projects window: its own tree, sharing only theme, settings and toasts. */
-function ProjectsStandalone() {
-  useEffect(() => hydrateSettings(), []);
-  return (
-    <Suspense fallback={<div style={{ height: "100vh", background: "var(--surface-1)" }} />}>
-      <ProjectsWindow />
-    </Suspense>
   );
 }
 
@@ -1044,6 +527,7 @@ function parsePoppedTabs(raw: string | null): PoppedTab[] | undefined {
       ? tabs.map((t) => ({
           cwd: t.cwd,
           label: t.label,
+          name: typeof t.name === "string" ? t.name : null,
           privilege: t.privilege === "root" ? "root" : "user",
           adopt: typeof t.adopt === "string" ? t.adopt : undefined,
         }))
@@ -1064,13 +548,20 @@ function TerminalStandalone() {
   const cwd = params.get("cwd") || "/";
   const initialPrivilege = params.get("privilege") === "root" ? "root" : "user";
   const initialMobile = params.get("mobile") === "1";
-  const tabs = parsePoppedTabs(params.get("tabs"));
+  /* A page loaded again finds the shells this window had by then, which are
+     not the ones its address was made with. */
+  const [tabs, setTabs] = useState<PoppedTab[] | undefined | null>(null);
+  useEffect(() => {
+    const opened = parsePoppedTabs(new URLSearchParams(window.location.search).get("tabs"));
+    void ptyList().catch(() => []).then((live) => setTabs(live.length ? tabsOfLive(live, opened) : opened));
+  }, []);
   const activeIndex = Number(params.get("active") ?? 0) || 0;
 
   /* This window has its own store instance, so it hydrates settings for
      itself and then follows the main window over the same broadcast. */
   useEffect(() => hydrateSettings(), []);
 
+  if (tabs === null) return null;
   return (
     <Suspense
       fallback={
@@ -1091,15 +582,6 @@ function TerminalStandalone() {
 }
 
 export default function App() {
-  if (isProjectsWindow()) {
-    return (
-      <ThemeProvider>
-        <ToastProvider>
-          <ProjectsStandalone />
-        </ToastProvider>
-      </ThemeProvider>
-    );
-  }
   if (isTerminalWindow()) {
     return (
       <ThemeProvider>

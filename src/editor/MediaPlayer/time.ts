@@ -25,6 +25,16 @@ export function formatTime(seconds: number, ref: number = seconds): string {
   return neg ? `-${body}` : body;
 }
 
+/** What is left to play, for the clock's other face. Never below zero:
+    the picture can run a frame past the length the file states. */
+export function formatRemaining(time: number, duration: number): string {
+  return `-${formatTime(Math.max(0, duration - time), duration)}`;
+}
+
+/** Where to send a player for the end of its file. Sent to the length
+    itself, WebKitGTK starts a streamed film over. */
+export const lastMoment = (duration: number) => Math.max(0, duration - 0.005);
+
 /** 1× · 1.5× · 0.25× */
 export function formatRate(rate: number): string {
   return `${Number(rate.toFixed(2))}×`;
@@ -46,4 +56,46 @@ export function snapFps(fps: number): number {
     if (err < bestErr) { best = c; bestErr = err; }
   }
   return bestErr < 0.04 ? best : Math.round(fps);
+}
+
+/**
+ * The frame rate behind a run of presented frame times. Dropped frames
+ * only make gaps longer, so the shortest gap is the truth; the gaps close
+ * to it are averaged because WebM rounds times to a millisecond, and one
+ * 16 ms gap on its own reads as 62.5 frames a second.
+ */
+export function estimateFps(times: readonly number[]): number | null {
+  const gaps: number[] = [];
+  for (let i = 1; i < times.length; i++) {
+    const gap = times[i] - times[i - 1];
+    if (gap > 0.002 && gap < 1.1) gaps.push(gap);
+  }
+  if (gaps.length < 8) return null;
+  const least = Math.min(...gaps);
+  const near = gaps.filter((g) => g < least * 1.5);
+  return snapFps(near.length / near.reduce((sum, g) => sum + g, 0));
+}
+
+/** How much earlier than it starts a frame may be asked for, in seconds.
+    Times are rounded on the way. */
+const EARLY = 0.0005;
+
+/** Row of the frame that is up at `t` in a list of when each starts. */
+export function frameIndex(starts: Float64Array, t: number): number {
+  let low = 0;
+  let high = starts.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    if (starts[mid] <= t + EARLY) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
+/** The same without a list, where frames come at an even rate. */
+export function evenStart(t: number, fps: number): number {
+  // 23.976 is 24000/1001. Over a film the difference grows to a frame.
+  const ntsc = Math.round(fps * 1.001) / 1.001;
+  const rate = Math.abs(ntsc - fps) < 0.002 ? ntsc : fps;
+  return Math.floor(t * rate + 0.05) / rate;
 }
