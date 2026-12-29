@@ -10,10 +10,10 @@
    ============================================================ */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EditorView, keymap, highlightActiveLine } from "@codemirror/view";
-import { EditorState, Compartment } from "@codemirror/state";
+import { EditorState, Compartment, type TransactionSpec } from "@codemirror/state";
 import { defaultKeymap, historyKeymap, indentWithTab, isolateHistory, redo, undo } from "@codemirror/commands";
 import { commonmarkLanguage } from "@codemirror/lang-markdown";
-import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, HighlightStyle } from "@codemirror/language";
+import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, HighlightStyle, syntaxTree } from "@codemirror/language";
 import { tagExtension } from "../CodeEditor/highlightBridge";
 import { listMarker, markdownWithCode } from "../CodeEditor/languages";
 import { useDocs } from "@store/documents";
@@ -35,6 +35,7 @@ import { followLink } from "@editor/shared/text/followLink";
 import { isPicture } from "@editor/shared/text/pictures";
 import type { UndoWay } from "@editor/SvgEditor/undoKeys";
 import { bringing } from "./bring";
+import { addDivider, linesOf, standsIn, toggleCodeBlock, toggleInline, toggleLines } from "./format";
 
 /** The keys the Format menu shows. */
 const FORMAT_KEYS: Record<string, string> = {
@@ -73,6 +74,8 @@ export function MarkdownEditor({ docId }: { docId: string }) {
     return true;
   });
   const [preview, setPreview] = useState(true);
+  /** What the caret is in, as `standsIn` says it. */
+  const [caretIn, setCaretIn] = useState("");
   const { isDark } = useTheme();
   const themeComp = useRef(new Compartment()).current;
 
@@ -123,11 +126,13 @@ export function MarkdownEditor({ docId }: { docId: string }) {
             const ln = v.state.doc.lineAt(pos);
             setCursor(docId, { line: ln.number, col: pos - ln.from + 1 });
           }
+          if (v.selectionSet || syntaxTree(v.startState) !== syntaxTree(v.state)) setCaretIn(standsIn(v.state));
         }),
       ],
     });
     const v = new EditorView({ state, parent: ref.current });
     viewRef.current = v;
+    setCaretIn(standsIn(v.state));
     const cancelRestore = restoreViewState(v, restoreRef.current.cursor, restoreRef.current.scrollTop);
     const stopTracking = trackScroll(v, (top) => setScroll(docId, top));
     const stopReveal = onRevealRequest(docId, () => viewRef.current);
@@ -156,15 +161,11 @@ export function MarkdownEditor({ docId }: { docId: string }) {
     v.focus();
   }, []);
 
-  const insertAtLineStart = useCallback((prefix: string) => {
+  /** Runs one of format.ts and gives the text the focus back. */
+  const format = useCallback((change: (state: EditorState) => TransactionSpec) => {
     const v = viewRef.current;
     if (!v) return;
-    const pos = v.state.selection.main.head;
-    const line = v.state.doc.lineAt(pos);
-    v.dispatch({
-      changes: { from: line.from, insert: prefix },
-      selection: { anchor: pos + prefix.length },
-    });
+    v.dispatch(change(v.state), { scrollIntoView: true, userEvent: "input" });
     v.focus();
   }, []);
 
@@ -189,13 +190,8 @@ export function MarkdownEditor({ docId }: { docId: string }) {
   const setHeading = useCallback((next: (level: number) => number) => {
     const v = viewRef.current;
     if (!v) return;
-    const { from, to } = v.state.selection.main;
-    const first = v.state.doc.lineAt(from).number;
-    const last = v.state.doc.lineAt(to).number;
     const changes: { from: number; to: number; insert: string }[] = [];
-    for (let n = first; n <= last; n++) {
-      const line = v.state.doc.line(n);
-      if (!line.text.trim() && first !== last) continue;
+    for (const line of linesOf(v.state)) {
       const m = /^(#{1,6})[ \t]+/.exec(line.text);
       const level = m ? m[1].length : 0;
       const wanted = Math.max(0, Math.min(6, next(level)));
@@ -212,36 +208,10 @@ export function MarkdownEditor({ docId }: { docId: string }) {
     v.focus();
   }, []);
 
-  const insertDivider = useCallback(() => {
-    const v = viewRef.current;
-    if (!v) return;
-    const pos = v.state.selection.main.head;
-    const line = v.state.doc.lineAt(pos);
-    const lineEnd = line.to;
-    v.dispatch({
-      changes: { from: lineEnd, insert: "\n---\n" },
-      selection: { anchor: lineEnd + 5 },
-    });
-    v.focus();
-  }, []);
-
-  const insertCodeBlock = useCallback(() => {
-    const v = viewRef.current;
-    if (!v) return;
-    const { from, to } = v.state.selection.main;
-    const sel = v.state.sliceDoc(from, to);
-    const block = "```\n" + sel + "\n```";
-    v.dispatch({
-      changes: { from, to, insert: block },
-      selection: { anchor: from + 4 },
-    });
-    v.focus();
-  }, []);
-
   useEffect(() => {
-    const onBold = () => insert("**", "**");
-    const onItalic = () => insert("_", "_");
-    const onInlineCode = () => insert("`", "`");
+    const onBold = () => format((s) => toggleInline(s, "bold"));
+    const onItalic = () => format((s) => toggleInline(s, "italic"));
+    const onInlineCode = () => format((s) => toggleInline(s, "inlineCode"));
     const onLink = () => insert("[", "](https://)");
     window.addEventListener("spark:md:format:bold", onBold);
     window.addEventListener("spark:md:format:italic", onItalic);
@@ -253,15 +223,15 @@ export function MarkdownEditor({ docId }: { docId: string }) {
       window.removeEventListener("spark:md:format:inlineCode", onInlineCode);
       window.removeEventListener("spark:md:format:link", onLink);
     };
-  }, [insert]);
+  }, [insert, format]);
 
   /* Block formats from the Format menu, via the toolbar's helpers. */
   useEffect(() => {
     const onPromote = () => setHeading((level) => level - 1);
     const onDemote = () => setHeading((level) => level + 1);
-    const onBullet = () => insertAtLineStart("- ");
-    const onNumber = () => insertAtLineStart("1. ");
-    const onQuote = () => insertAtLineStart("> ");
+    const onBullet = () => format((s) => toggleLines(s, "listBullet"));
+    const onNumber = () => format((s) => toggleLines(s, "listNumber"));
+    const onQuote = () => format((s) => toggleLines(s, "quote"));
     window.addEventListener("spark:md:format:headingPromote", onPromote);
     window.addEventListener("spark:md:format:headingDemote", onDemote);
     window.addEventListener("spark:md:format:listBullet", onBullet);
@@ -274,7 +244,7 @@ export function MarkdownEditor({ docId }: { docId: string }) {
       window.removeEventListener("spark:md:format:listNumber", onNumber);
       window.removeEventListener("spark:md:format:quote", onQuote);
     };
-  }, [setHeading, insertAtLineStart]);
+  }, [setHeading, format]);
 
   /* View → Toggle Word Wrap / Toggle Preview. */
   useEffect(() => {
@@ -291,25 +261,28 @@ export function MarkdownEditor({ docId }: { docId: string }) {
   /* Edit / Selection menu events. */
   useEffect(() => bindEditEvents(() => viewRef.current), []);
 
+  /** For a button that is on while the caret is in what it makes. */
+  const toggle = (name: string) => ({ size: "sm", variant: "ghost", "aria-pressed": caretIn.includes(` ${name} `) }) as const;
+
   return (
     <div ref={rootRef} className={`md-editor ${preview ? "md-editor--with-preview" : ""}`}>
       <div className="md-editor__toolbar" role="toolbar" aria-label="Markdown formatting">
-        <Button size="sm" variant="ghost" icon="h1" onClick={() => setHeading((level) => (level === 1 ? 0 : 1))} title="Heading 1" />
-        <Button size="sm" variant="ghost" icon="h2" onClick={() => setHeading((level) => (level === 2 ? 0 : 2))} title="Heading 2" />
-        <Button size="sm" variant="ghost" icon="h3" onClick={() => setHeading((level) => (level === 3 ? 0 : 3))} title="Heading 3" />
+        <Button {...toggle("h1")} icon="h1" onClick={() => setHeading((level) => (level === 1 ? 0 : 1))} title="Heading 1" />
+        <Button {...toggle("h2")} icon="h2" onClick={() => setHeading((level) => (level === 2 ? 0 : 2))} title="Heading 2" />
+        <Button {...toggle("h3")} icon="h3" onClick={() => setHeading((level) => (level === 3 ? 0 : 3))} title="Heading 3" />
         <span className="md-editor__divider" />
-        <Button size="sm" variant="ghost" icon="bold" onClick={() => insert("**", "**")} title={withKey("Bold", "B")} />
-        <Button size="sm" variant="ghost" icon="italic" onClick={() => insert("_", "_")} title={withKey("Italic", "I")} />
-        <Button size="sm" variant="ghost" icon="code" onClick={() => insert("`", "`")} title={withKey("Inline code", "E")} />
+        <Button {...toggle("bold")} icon="bold" onClick={() => format((s) => toggleInline(s, "bold"))} title={withKey("Bold", "B")} />
+        <Button {...toggle("italic")} icon="italic" onClick={() => format((s) => toggleInline(s, "italic"))} title={withKey("Italic", "I")} />
+        <Button {...toggle("inlineCode")} icon="code" onClick={() => format((s) => toggleInline(s, "inlineCode"))} title={withKey("Inline code", "E")} />
         <Button size="sm" variant="ghost" icon="link" onClick={() => insert("[", "](https://)")} title={LINK_TITLE} />
         <span className="md-editor__divider" />
-        <Button size="sm" variant="ghost" icon="list-ul" onClick={() => insertAtLineStart("- ")} title={withKey("Bulleted list", "Shift+8")} />
-        <Button size="sm" variant="ghost" icon="list-ol" onClick={() => insertAtLineStart("1. ")} title={withKey("Numbered list", "Shift+7")} />
-        <Button size="sm" variant="ghost" icon="checklist" onClick={() => insertAtLineStart("- [ ] ")} title="Task list" />
-        <Button size="sm" variant="ghost" icon="quote" onClick={() => insertAtLineStart("> ")} title={withKey("Quote", "Shift+.")} />
-        <Button size="sm" variant="ghost" icon="code-block" onClick={insertCodeBlock} title="Code block" />
+        <Button {...toggle("listBullet")} icon="list-ul" onClick={() => format((s) => toggleLines(s, "listBullet"))} title={withKey("Bulleted list", "Shift+8")} />
+        <Button {...toggle("listNumber")} icon="list-ol" onClick={() => format((s) => toggleLines(s, "listNumber"))} title={withKey("Numbered list", "Shift+7")} />
+        <Button {...toggle("task")} icon="checklist" onClick={() => format((s) => toggleLines(s, "task"))} title="Task list" />
+        <Button {...toggle("quote")} icon="quote" onClick={() => format((s) => toggleLines(s, "quote"))} title={withKey("Quote", "Shift+.")} />
+        <Button {...toggle("codeBlock")} icon="code-block" onClick={() => format(toggleCodeBlock)} title="Code block" />
         <Button size="sm" variant="ghost" icon="image" onClick={() => insert("![", "](https://)")} title="Picture" />
-        <Button size="sm" variant="ghost" icon="divider" onClick={insertDivider} title="Divider" />
+        <Button size="sm" variant="ghost" icon="divider" onClick={() => format(addDivider)} title="Divider" />
         <span className="md-editor__spacer" />
         <Button
           size="sm"

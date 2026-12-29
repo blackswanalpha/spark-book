@@ -49,6 +49,14 @@
   border: 1px solid var(--accent) !important;
 }
 
+/* A button of the toolbars that is on, or says what the caret is in. */
+:is(.md-editor__toolbar, .rich-toolbar, .code-editor__toolbar) .btn[aria-pressed="true"] {
+  --btn-bg: var(--accent-soft);
+  --btn-hover-bg: var(--accent-soft);
+  --btn-fg: var(--accent);
+  --btn-border: transparent;
+}
+
 /* Markdown editor split */
 .md-editor { display: flex; flex-direction: column; min-height: 0; height: 100%; }
 .md-editor__toolbar {
