@@ -19,6 +19,7 @@ import { pictureIn } from "@editor/shared/text/pictures";
 import { toast } from "@editor/shared/text/toast";
 import { Find } from "./find";
 import { loadHtml } from "./html";
+import { ListItem } from "./listItem";
 import { loadMarkdown, richFormat, type RichContent, type RichFormat } from "./markdown";
 import { toMarkdown } from "./toMarkdown";
 
@@ -55,7 +56,7 @@ const Details = Extension.create({
 /* Module-level, so the markdown parser built from them is built once.
    FormatKeys and Find add no schema, so the markdown schema is unaffected. */
 export const EXTENSIONS = [
-  StarterKit.configure({ code: false, codeBlock: { HTMLAttributes: { class: "rich-code" } } }),
+  StarterKit.configure({ code: false, listItem: false, codeBlock: { HTMLAttributes: { class: "rich-code" } } }),
   // The stock mark refuses all others, which strips the link and the bold
   // from linked and bold code. The low priority puts it innermost, where
   // the Markdown writer needs it.
@@ -63,6 +64,7 @@ export const EXTENSIONS = [
   // Null, or the extension's own target and rel are written onto every
   // link in the file. Clicks go through followLink, which needs neither.
   Link.configure({ openOnClick: false, HTMLAttributes: { target: null, rel: null, class: null } }),
+  ListItem,
   Details,
   FormatKeys,
   Find,
@@ -124,7 +126,12 @@ export class RichSession {
       content: this.load.content,
       editable: this.writable,
       // A read-only page takes the focus too, or no key reaches it.
-      editorProps: { attributes: { tabindex: "0" }, handleDOMEvents: { paste: refusesPicture, drop: refusesPicture } },
+      editorProps: {
+        attributes: { tabindex: "0" },
+        handleDOMEvents: { paste: refusesPicture, drop: refusesPicture },
+        // HTML has no task lists. A file with a box in it opens read-only.
+        transformPastedHTML: (html) => (this.load.format === "html" ? html.replace(/<input\b[^>]*>/gi, "") : html),
+      },
       onUpdate: () => this.write(),
     });
     this.file = this.loaded(raw);

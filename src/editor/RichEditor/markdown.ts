@@ -9,8 +9,8 @@
    editor's own schema and every edit is written back as markdown.
 
    Only what the editor can hold is editable. Markdown that carries
-   anything else — images, tables, raw HTML, front matter, task lists,
-   footnotes — opens read-only, because re-serialising it would drop
+   anything else — images, tables, raw HTML, front matter, footnotes —
+   opens read-only, because re-serialising it would drop
    that content from the file.
 
    Parsing uses prosemirror-markdown (shipped with @tiptap/pm) over
@@ -21,6 +21,7 @@ import { getSchema, type AnyExtension, type JSONContent } from "@tiptap/core";
 import type { Node as PMNode, Schema } from "@tiptap/pm/model";
 import { MarkdownParser } from "@tiptap/pm/markdown";
 import { renderMd } from "@editor/MarkdownEditor/renderMd";
+import { TASK } from "@editor/shared/text/tasks";
 import { toMarkdown } from "./toMarkdown";
 
 /** What the rich surface stores for a document, from its name and text. */
@@ -47,6 +48,18 @@ export function richFormat(name: string | null, raw: string): RichFormat | null 
 
 const tokenizer = new MarkdownIt("commonmark", { html: true }).enable(["strikethrough", "table"]);
 
+/* A task's mark goes from the text to its list item. Before the inline
+   rules, where an escaped one still has its backslash. */
+tokenizer.core.ruler.after("block", "tasks", ({ tokens }) => {
+  for (let i = 2; i < tokens.length; i++) {
+    if (tokens[i - 2].type !== "list_item_open" || tokens[i - 1].type !== "paragraph_open") continue;
+    const mark = TASK.exec(tokens[i].content);
+    if (!mark) continue;
+    tokens[i - 2].attrSet("checked", String(mark[1] !== " "));
+    tokens[i].content = tokens[i].content.slice(mark[0].length);
+  }
+});
+
 /** Constructs recognised in the source that the editor has no node for. */
 const UNSUPPORTED_TOKENS: Record<string, string> = {
   image: "images",
@@ -70,7 +83,10 @@ function makeParser(schema: Schema): MarkdownParser {
   const parser = new MarkdownParser(schema, tokenizer, {
     blockquote: { block: "blockquote" },
     paragraph: { block: "paragraph" },
-    list_item: { block: "listItem" },
+    list_item: {
+      block: "listItem",
+      getAttrs: (tok) => ({ checked: tok.attrGet("checked") === null ? null : tok.attrGet("checked") === "true" }),
+    },
     bullet_list: { block: "bulletList", getAttrs: (_, tokens, i) => ({ tight: isTight(tokens, i) }) },
     ordered_list: {
       block: "orderedList",
@@ -122,7 +138,6 @@ export interface RichContent {
    ordinary text, so the parse "succeeds" and the meaning is lost. */
 const TEXT_LEVEL_UNSUPPORTED: [RegExp, string][] = [
   [/^---\r?\n[\s\S]*?\r?\n(---|\.\.\.)\s*(\r?\n|$)/, "front matter"],
-  [/^\s*[-*+]\s+\[[ xX]\]\s/m, "task lists"],
   [/\[\^[^\]\s]+\]/, "footnotes"],
 ];
 
@@ -156,8 +171,9 @@ function unsupportedIn(md: string): string[] {
   const env: { references?: Record<string, unknown> } = {};
   walk(tokenizer.parse(md, env));
   // A definition is written into the links that use it. One that nothing
-  // uses, such as the "[//]: # (note)" comment, would go.
-  const plain = md.replace(/\s+/g, " ").toLowerCase().toUpperCase();
+  // uses, such as the "[//]: # (note)" comment, would go. The mark of a
+  // ticked task is no use of "[x]: …".
+  const plain = md.replace(/([-*+]|\d[.)])\s+\[x\](?=\s)/gi, "$1 ").replace(/\s+/g, " ").toLowerCase().toUpperCase();
   if (Object.keys(env.references ?? {}).some((label) => plain.split(`[${label}]`).length < 3)) {
     found.add("link definitions nothing uses");
   }
@@ -213,7 +229,8 @@ export function loadMarkdown(md: string, extensions: readonly AnyExtension[]): R
   }
   if (!doc) {
     return {
-      content: renderMd(md),
+      // The page has no tables, and would run their cells together.
+      content: renderMd(md, false),
       readOnlyReason: `This file has ${listOf(unsupported)}.`,
       normalises: false,
     };

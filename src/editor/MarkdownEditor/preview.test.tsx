@@ -63,14 +63,14 @@ describe("an edit", () => {
 });
 
 it("is one element for each block, whatever the text", () => {
-  const parts = ["**a", "[x](y)", "b**", "`", "~~", "*", "- i", "1. n", "> q", "# h", "```", "\n", "\n\n", "  \n", "<p>", "</p>", "![i](j.png)", "---", "|"];
+  const parts = ["**a", "[x](y)", "b**", "`", "~~", "*", "- i", "- [x] t", "  - n", "1. n", "> q", "# h", "```", "\n", "\n\n", "  \n", "<p>", "</p>", "![i](j.png)", "---", "|", "| a | b |", "\n|-|-|\n", "<!--", "-->", "_", "__", "<br>", "https://e.x", "\\", "    ", "[x]: y", "==="];
   let seed = 7;
   const next = () => (seed = (seed * 48271) % 2147483647);
   for (let i = 0; i < 2_000; i++) {
     const md = Array.from({ length: 1 + (next() % 12) }, () => parts[next() % parts.length]).join(next() % 2 ? " " : "");
     const blocks = renderBlocks(md);
     const box = document.createElement("div");
-    box.innerHTML = blocks.join("");
+    box.innerHTML = blocks.map((b) => b.html).join("");
     expect(box.children.length, JSON.stringify(md)).toBe(blocks.length);
   }
 });

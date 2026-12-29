@@ -41,6 +41,21 @@
    its own around it. */
 .rich-editor .ProseMirror pre code { padding: 0; border: 0; background: none; font-size: inherit; }
 
+/* The box of a task stands where its bullet would, at the height of the
+   first line. A numbered one keeps its number and has the box after it. */
+.rich-editor .ProseMirror .task { position: relative; }
+.rich-editor .ProseMirror ul > .task { list-style: none; }
+.rich-editor .ProseMirror .task__box {
+  position: absolute;
+  top: calc((var(--lh-base) - 1) * 0.5em);
+  left: -1.4em;
+  line-height: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.rich-editor .ProseMirror ol > .task > .task__box { left: 0; }
+.rich-editor .ProseMirror ol > .task > div { padding-left: 1.4em; }
+
 /* Why a file is read-only here, or what an edit will rewrite. */
 .rich-notice {
   display: flex;

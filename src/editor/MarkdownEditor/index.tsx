@@ -11,11 +11,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EditorView, keymap, highlightActiveLine } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
-import { defaultKeymap, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, historyKeymap, indentWithTab, isolateHistory, redo, undo } from "@codemirror/commands";
 import { commonmarkLanguage } from "@codemirror/lang-markdown";
 import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, HighlightStyle } from "@codemirror/language";
 import { tagExtension } from "../CodeEditor/highlightBridge";
-import { markdownWithCode } from "../CodeEditor/languages";
+import { listMarker, markdownWithCode } from "../CodeEditor/languages";
 import { useDocs } from "@store/documents";
 import { useTheme } from "@theme/ThemeProvider";
 import { Button } from "@ui/Button";
@@ -33,6 +33,7 @@ import { editorSettings, toggleWordWrap } from "@editor/shared/text/editorSettin
 import { useFileDrop } from "@editor/shared/text/fileDrop";
 import { followLink } from "@editor/shared/text/followLink";
 import { isPicture } from "@editor/shared/text/pictures";
+import type { UndoWay } from "@editor/SvgEditor/undoKeys";
 import { bringing } from "./bring";
 
 /** The keys the Format menu shows. */
@@ -103,8 +104,8 @@ export function MarkdownEditor({ docId }: { docId: string }) {
           { tag: tagExtension.url, color: "var(--syn-keyword)" },
           { tag: tagExtension.monospace, color: "var(--syn-string)", fontFamily: "var(--font-code)" },
           { tag: tagExtension.quote, color: "var(--syn-muted)", fontStyle: "italic" },
-          { tag: tagExtension.list, color: "var(--syn-func)" },
           { tag: tagExtension.meta, color: "var(--syn-comment)" },
+          { tag: listMarker, color: "var(--syn-func)" },
         ], { scope: commonmarkLanguage })),
         keymap.of([
           // Ahead of defaultKeymap, which has other uses for some of them:
@@ -165,6 +166,21 @@ export function MarkdownEditor({ docId }: { docId: string }) {
       selection: { anchor: pos + prefix.length },
     });
     v.focus();
+  }, []);
+
+  const tick = useCallback((line: number, on: boolean) => {
+    const v = viewRef.current;
+    if (!v || line >= v.state.doc.lines) return false;
+    const { from, text } = v.state.doc.line(line + 1);
+    const m = /^(?:\s|>|(?:[-*+]|\d{1,9}[.)])(?=\s))*\[([ xX])\](?=\s|$)/.exec(text);
+    if (!m || (m[1] !== " ") === on) return false;
+    const at = from + m[0].length - 2;
+    v.dispatch({ changes: { from: at, to: at + 1, insert: on ? "x" : " " }, annotations: isolateHistory.of("full") });
+    return true;
+  }, []);
+
+  const undoTick = useCallback((way: UndoWay) => {
+    if (viewRef.current) (way === "undo" ? undo : redo)(viewRef.current);
   }, []);
 
   /* Gives every line the selection touches the heading level `next` makes
@@ -318,7 +334,7 @@ export function MarkdownEditor({ docId }: { docId: string }) {
             onClick={(e) => followLink(e, doc?.path ?? null)}
             onAuxClick={(e) => followLink(e, doc?.path ?? null)}
           >
-            <Preview raw={doc?.raw ?? ""} docPath={doc?.path ?? null} />
+            <Preview raw={doc?.raw ?? ""} docPath={doc?.path ?? null} onTick={tick} onUndo={undoTick} />
           </motion.div>
         )}
       </div>

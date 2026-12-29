@@ -105,7 +105,8 @@ export function findPanel(target: FindTarget, query: FindQuery): FindPanel {
     for (const { name, box } of boxes) Object.assign(shown, { [name]: box.checked });
     target.find(shown);
   };
-  const focus = (name: FindField) => (name === "replace" && replace ? replace : search).select();
+  // Without anything to find yet, that is what is typed first.
+  const focus = (name: FindField) => (name === "replace" && replace && search.value ? replace : search).select();
 
   const close = el("button", { type: "button", class: "find__close", title: "Close (Escape)", "aria-label": "Close" }, sign("M60 60l136 136M196 60L60 196"));
   close.addEventListener("click", () => target.close());
@@ -132,6 +133,8 @@ export function findPanel(target: FindTarget, query: FindQuery): FindPanel {
     const enter = e.key === "Enter" && !e.isComposing;
     if (does === "find" || does === "replace") focus(does === "find" ? "search" : "replace");
     else if (does) target[does]();
+    // Past the buttons between them. Shift+Tab goes back through those.
+    else if (e.key === "Tab" && !e.shiftKey && e.target === search && replace) replace.select();
     else if (enter && e.target === search) target[e.shiftKey ? "previous" : "next"]();
     else if (enter && e.target === replace) target.replace!();
     else return;

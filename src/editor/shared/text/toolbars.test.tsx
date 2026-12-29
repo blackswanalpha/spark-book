@@ -13,6 +13,7 @@ import { CodeEditor } from "@editor/CodeEditor";
 import { HtmlPreview } from "@editor/HtmlPreview";
 import { MarkdownEditor } from "@editor/MarkdownEditor";
 import { RichEditor } from "@editor/RichEditor";
+import { useSettings } from "@store/settings";
 import { cmView, docOf, mount, openDoc, resetDocs } from "./testing";
 
 beforeEach(resetDocs);
@@ -41,6 +42,39 @@ describe.each([
   it("names every button that shows only an icon, and Ctrl where there is no Command key", () => {
     for (const b of buttons()) if (!b.textContent) expect(b.title || b.getAttribute("aria-label")).toBeTruthy();
     expect(bar().innerHTML).not.toContain("⌘");
+  });
+});
+
+describe("the word wrap button", () => {
+  const button = () => bar().querySelector<HTMLElement>("[title='Word wrap']")!;
+  const isOn = () => {
+    const on = button().getAttribute("aria-pressed") === "true";
+    expect(button().classList.contains("btn--secondary")).toBe(on);
+    expect(cmView().contentDOM.classList.contains("cm-lineWrapping")).toBe(on);
+    return on;
+  };
+  const setting = (wordWrap: boolean) => act(() => useSettings.getState().setEditor({ wordWrap }));
+
+  it("shows whether lines wrap, whatever turned it on or off", () => {
+    setting(true);
+    const id = openDoc({ name: "a.ts", raw: "one" });
+    mount(<CodeEditor docId={id} />);
+    expect(isOn()).toBe(true);
+    setting(false);
+    expect(isOn()).toBe(false);
+    act(() => { window.dispatchEvent(new CustomEvent("spark:view:toggleWordWrap")); });
+    expect(isOn()).toBe(true);
+    act(() => { fireEvent.click(button()); });
+    expect(isOn()).toBe(false);
+    // From here on this document no longer follows the setting.
+    setting(true);
+    expect(isOn()).toBe(false);
+    cleanup();
+    mount(<CodeEditor docId={id} />);
+    expect(isOn()).toBe(false);
+    cleanup();
+    mount(<CodeEditor docId={openDoc({ name: "b.ts", raw: "two" })} />);
+    expect(isOn()).toBe(true);
   });
 });
 

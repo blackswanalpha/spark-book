@@ -96,11 +96,19 @@ const serializer = new MarkdownSerializer(
     },
     listItem(s, node) {
       const state = s as State;
+      const { checked } = node.attrs;
+      const isTask = checked !== null;
       // The editor starts every item with a paragraph, empty when the
-      // file starts it with something else.
-      const first = node.childCount > 1 && isEmptyParagraph(node.child(0)) ? 1 : 0;
+      // file starts it with something else. A task starts with its mark.
+      const first = !isTask && node.childCount > 1 && isEmptyParagraph(node.child(0)) ? 1 : 0;
       node.forEach((child, _, i) => {
         if (i < first) return;
+        if (isTask && i === 0) {
+          state.write(checked ? "[x]" : "[ ]");
+          if (child.childCount) state.write(" ");
+          state.renderInline(child, false);
+          return state.closeBlock(child);
+        }
         // Text right below text, or below a quote or a list, would join it.
         const joins = child.type.name === "paragraph"
           && ["paragraph", "blockquote", "bulletList", "orderedList"].includes(node.child(Math.max(first, i - 1)).type.name);

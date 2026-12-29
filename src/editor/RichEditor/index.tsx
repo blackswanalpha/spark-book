@@ -15,6 +15,7 @@ import { Input } from "@ui/Input";
 import { Popover, PopoverAnchor, PopoverContent } from "@ui/Popover";
 import { motion } from "@motion/index";
 import "../editor.css";
+import "@editor/shared/text/tasks.css";
 import "./RichEditor.css";
 import { restoreElementScroll, trackElementScroll } from "@editor/CodeEditor/viewState";
 import { useFileDrop } from "@editor/shared/text/fileDrop";

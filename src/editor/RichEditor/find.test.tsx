@@ -88,10 +88,20 @@ describe("finding", () => {
     expect(marked()).toEqual(["two", "two"]);
   });
 
-  it.each([["find", "search"], ["replace", "replace"]] as const)("answers Edit > %s", (command, name) => {
+  it("answers Edit > Find and Edit > Replace, which needs something to find first", () => {
     show("one\n");
-    act(() => { window.dispatchEvent(new CustomEvent(`spark:edit:${command}`)); });
-    expect(document.activeElement).toBe(field(name));
+    const from = (command: string) => {
+      act(() => { window.dispatchEvent(new CustomEvent(`spark:edit:${command}`)); });
+      return (document.activeElement as HTMLInputElement).name;
+    };
+    expect([from("find"), from("replace")]).toEqual(["search", "search"]);
+    press(field("search")!, "Tab");
+    expect(document.activeElement).toBe(field("replace"));
+    find("one");
+    expect(from("replace")).toBe("replace");
+    press(field("replace")!, "Escape");
+    press(page(), "h", { ctrlKey: true });
+    expect(document.activeElement).toBe(field("replace"));
   });
 
   it("follows the text as it changes", () => {

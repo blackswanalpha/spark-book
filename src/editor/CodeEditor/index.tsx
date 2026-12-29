@@ -65,7 +65,7 @@ import { bindEditEvents, findKeymap, findPanels } from "./editEvents";
 import { documentText } from "@editor/shared/text/documentText";
 import { withKey } from "@editor/shared/text/keys";
 import { useFileDrop } from "@editor/shared/text/fileDrop";
-import { editorSettings, toggleWordWrap } from "@editor/shared/text/editorSettings";
+import { editorSettings, toggleWordWrap, useWordWrap } from "@editor/shared/text/editorSettings";
 import { canFormat, formatErrorMessage, formatSource } from "./format";
 
 /* The language on screen, for the fallback comment-toggle command. */
@@ -170,6 +170,7 @@ export function CodeEditor({ docId, onCursor }: Props) {
   const restoreRef = useRef({ cursor: doc?.cursor, scrollTop: doc?.scrollTop });
   restoreRef.current = { cursor: doc?.cursor, scrollTop: doc?.scrollTop };
 
+  const wrapped = useWordWrap(docId);
   const [gotoOpen, setGotoOpen] = useState(false);
   const [gotoValue, setGotoValue] = useState("");
 
@@ -390,9 +391,10 @@ export function CodeEditor({ docId, onCursor }: Props) {
         />
         <Button
           size="sm"
-          variant="ghost"
+          variant={wrapped ? "secondary" : "ghost"}
           icon="wrap"
           title="Word wrap"
+          aria-pressed={wrapped}
           onClick={toggleWrapAction}
         />
         <Button

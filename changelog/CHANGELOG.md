@@ -73,6 +73,10 @@ One window with every open project beside the others, and three new surfaces: so
 - **Renaming a project from its menu works.** The name field closed as soon as it opened.
 - **Menus, the search box and Settings stay inside the window** when it is narrow or zoomed in.
 - **A new project's terminal opens at 300 pixels, not 440**, so the file above it stays readable.
+- **Task lists have boxes you can tick**, in the Markdown preview and in rich text. A tick changes one character of the file and is one step to undo. Rich text used to turn some of them into `\[ \]` at the first edit.
+- **The Markdown preview reads what GitHub reads:** tables, bare addresses, `_italic_` and `__bold__`, reference links, underlined headings, hard line breaks, code by indentation and lists inside lists. Comments are hidden, front matter is shown as code.
+- **Ctrl+H starts in the Find field when there is nothing to find yet.**
+- **The Word wrap button shows whether it is on**, and only the marks of a Markdown list are coloured, not its text.
 - **A picture larger than the window opens in the middle of it.** Half of it was outside the view. Made smaller to fit, a photo is smooth.
 - **After a click on a tab, a view or a file in the sidebar, the next key goes into the file.** It went to the tab, where an arrow key switched files and Delete closed one. PDF, image, SVG and animation keys work without a click inside first.
 - **Coming back to a tab finds it as it was left:** the shot, the platform and the caret of a post, the page and zoom of a PDF, the view of a web page, the playhead of an animation, the month of the calendar.

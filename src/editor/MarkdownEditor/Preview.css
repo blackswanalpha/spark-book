@@ -5,3 +5,20 @@
   contain-intrinsic-block-size: auto 60px;
 }
 .md-rendered img { max-width: 100%; }
+
+/* The box of a task stands where its bullet would. A numbered one keeps
+   its number and has the box after it. */
+.md-rendered ul > .task { list-style: none; }
+.md-rendered .task > input, .md-rendered .task > p:first-child > input { margin-right: 0.4em; vertical-align: -0.125em; }
+.md-rendered ul > .task > input, .md-rendered ul > .task > p:first-child > input { margin-left: -1.4em; }
+
+/* A table as wide as its text needs scrolls in its own box. */
+.md-table { overflow-x: auto; margin: 0.7em 0 0.3em; padding-bottom: 0.4em; }
+.md-table table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.md-table th, .md-table td { padding: 0.4em 1em; border-bottom: 1px solid var(--border); vertical-align: top; }
+.md-table th { border-bottom-color: var(--border-strong); font-weight: 600; white-space: nowrap; }
+.md-table th:not([align]) { text-align: left; }
+.md-table :is(th, td):first-child { padding-left: 0; }
+
+.md-rendered blockquote > :first-child { margin-top: 0; }
+.md-rendered blockquote > :last-child { margin-bottom: 0; }

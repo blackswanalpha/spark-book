@@ -16,7 +16,7 @@
    ============================================================ */
 
 import { Language, LanguageSupport, StreamLanguage, type StreamParser } from "@codemirror/language";
-import { tags as t } from "@lezer/highlight";
+import { styleTags, tags as t } from "@lezer/highlight";
 import { javascript as jsLang } from "@codemirror/lang-javascript";
 import { python as pyLang } from "@codemirror/lang-python";
 import { html as htmlLang } from "@codemirror/lang-html";
@@ -26,6 +26,7 @@ import { rust as rustLang } from "@codemirror/lang-rust";
 import { go as goLang } from "@codemirror/lang-go";
 import { yaml as yamlLang } from "@codemirror/lang-yaml";
 import { sql as sqlLang } from "@codemirror/lang-sql";
+import { TaskList, type LeafBlock, type MarkdownConfig } from "@lezer/markdown";
 import { markdown as mdLang } from "@codemirror/lang-markdown";
 import type { Extension } from "@codemirror/state";
 
@@ -1185,10 +1186,27 @@ export function fenceLanguage(info: string): Language | null {
    more per key, and a jump to the middle stays without colour for longer. */
 const CODE_COLOURED_UP_TO = 100_000;
 
+/** The "-" or "1." of a list item, apart from the text beside it. */
+export const listMarker = t.special(t.list);
+
+/* Without task lists "[x]" is a link. The rest of GFM would change other
+   colours. The library asks for a space after the mark, which a task that
+   has no text yet may not have. */
+const [taskBlock] = TaskList.parseBlock!;
+const Lists: MarkdownConfig = {
+  ...TaskList,
+  props: [styleTags({ ListMark: [t.processingInstruction, listMarker] })],
+  parseBlock: [{
+    ...taskBlock,
+    leaf: (cx, leaf) => taskBlock.leaf!(cx, /^\[[ xX]\]$/.test(leaf.content) ? { ...leaf, content: `${leaf.content} ` } as LeafBlock : leaf),
+  }],
+};
+
 /** Markdown, with the code between its fences in the colours of its own
     language unless the text is large. */
 export function markdownWithCode(length = 0): LanguageSupport {
-  return mdLang(length > CODE_COLOURED_UP_TO ? {} : { codeLanguages: fenceLanguage });
+  const extensions = Lists;
+  return mdLang(length > CODE_COLOURED_UP_TO ? { extensions } : { extensions, codeLanguages: fenceLanguage });
 }
 
 export function guessLang(name: string): string {

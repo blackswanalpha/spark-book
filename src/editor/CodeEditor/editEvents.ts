@@ -12,7 +12,10 @@ import {
   closeSearchPanel, findNext, findPrevious, getSearchQuery, openSearchPanel, replaceAll, replaceNext,
   search, searchKeymap, SearchQuery, selectMatches, setSearchQuery,
 } from "@codemirror/search";
-import { findPanel } from "@editor/shared/text/findPanel";
+import { findPanel, type FindPanel } from "@editor/shared/text/findPanel";
+
+/** The panel each view opened last. */
+const panels = new WeakMap<EditorView, FindPanel>();
 
 function createPanel(view: EditorView): Panel {
   const panel = findPanel({
@@ -25,6 +28,7 @@ function createPanel(view: EditorView): Panel {
     close: () => closeSearchPanel(view),
     patterns: true,
   }, getSearchQuery(view.state));
+  panels.set(view, panel);
   return {
     dom: panel.dom,
     mount: () => panel.focus("search"),
@@ -38,12 +42,10 @@ function createPanel(view: EditorView): Panel {
 export const findPanels = search({ createPanel });
 
 /* Find and Replace share CodeMirror's single search panel; Replace
-   only moves the caret to the panel's replace field. */
+   only asks for the panel's other field. */
 function openReplace(v: EditorView): boolean {
   openSearchPanel(v);
-  const field = v.dom.querySelector<HTMLInputElement>(".find input[name=replace]");
-  field?.focus();
-  field?.select();
+  panels.get(v)?.focus("replace");
   return true;
 }
 

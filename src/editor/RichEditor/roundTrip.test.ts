@@ -13,6 +13,13 @@ import { toMarkdown } from "./toMarkdown";
 
 const schema = getSchema(EXTENSIONS);
 const judge = new MarkdownIt("commonmark", { html: true }).enable(["strikethrough", "table"]);
+// To plain Markdown "[x]" and "\[x\]" look the same, and only one is a task.
+judge.core.ruler.before("inline", "boxes", ({ tokens }) => {
+  tokens.forEach((t, i) => {
+    if (tokens[i - 1]?.type !== "paragraph_open" || tokens[i - 2]?.type !== "list_item_open") return;
+    t.content = t.content.replace(/^\[ \](\s+|$)/, "\u2610").replace(/^\[x\](\s+|$)/i, "\u2611");
+  });
+});
 
 /** Rendered HTML with each run of text wrapped in its marks in one fixed
     order, since "~~**a**~~" and "**~~a~~**" look the same. */
@@ -102,6 +109,16 @@ describe("a block nobody edited", () => {
     ["an autolink", "<https://e.x/a_b?c=1&d=2>"],
     ["an address with brackets", "[a](https://e.x/b_(c))"],
     ["an address with a space", "[a](<b c.md>)"],
+    ["a task list", "- [ ] a\n- [x] **b**\n- c"],
+    ["tasks in tasks", "- [ ] a\n  - [x] b\n    - [ ] c\n- [ ] d"],
+    ["a numbered task list", "1. [ ] a\n2. [x] b"],
+    ["a loose task list", "- [ ] a\n\n  more\n\n- [x] b"],
+    ["a task list in a quote", "> - [ ] a\n> - [x] b"],
+    ["a task without text", "- [ ]\n- [x] \n- a"],
+    ["a task without text and with a list", "- [ ]\n  - a\n  - [x]\n\n    ```\n    c\n    ```"],
+    ["a task over two lines", "- [ ] a\n  b\n- [x]\n  c"],
+    ["a task that starts like something else", "- [ ] # a\n- [ ] - b\n- [x] 1. c\n- [ ] > d\n- [ ] [ ] e"],
+    ["what only looks like a task", "- \\[ ] a\n- [ ]b\n- [y] c\n- a [x] d\n- # [x] e\n- [x] f\n  ---\n\n[x] g"],
   ])("keeps %s", (_what, block) => {
     const md = `first\n\n${block}\n\nlast\n`;
     const before = blocksOf(md);
@@ -136,6 +153,7 @@ describe("a block nobody edited", () => {
 it.each([
   ["bold inside bold", "**a **b** c**", "nested formatting"],
   ["a comment written as a link", "[//]: # (note)", "link definitions nothing uses"],
+  ["a definition with the name of a ticked box", "- [x] a\n\n[x]: https://e.x", "link definitions nothing uses"],
 ])("opens %s read-only, since an edit would lose it", (_what, block, reason) => {
   expect(loadMarkdown(`first\n\n${block}\n`, EXTENSIONS).readOnlyReason).toBe(`This file has ${reason}.`);
 });
@@ -225,8 +243,11 @@ function randomDocument(seed: number): { md: string; at: number } {
         const loose = random() < 0.4;
         const marker = pick(["-", "*", "+", "1.", "7.", "0.", "3)"]);
         const width = " ".repeat(marker.length + 1);
+        const box = pick(["", "", "[ ] ", "[x] "]);
         return times(1, 4, () => {
-          const inner = random() < 0.3 ? `${line()}${loose ? "\n\n" : "\n"}${block(depth - 1).replace(/^ {4}.*$/gms, "x")}` : line();
+          if (box && random() < 0.2) return `${marker} ${box}`;
+          const task = random() < 0.8 ? box : "";
+          const inner = task + (random() < 0.3 ? `${line()}${loose ? "\n\n" : "\n"}${block(depth - 1).replace(/^ {4}.*$/gms, "x")}` : line());
           return `${marker} ${indent(inner, width).slice(width.length)}`;
         }).join(loose ? "\n\n" : "\n");
       }

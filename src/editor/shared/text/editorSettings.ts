@@ -10,15 +10,23 @@
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin, lineNumbers } from "@codemirror/view";
 import { indentUnit } from "@codemirror/language";
+import { create } from "zustand";
 import { useSettings } from "@store/settings";
 
 const compartment = new Compartment();
 
 /** Documents whose word wrap was toggled away from the setting. */
-const wrapByDoc = new Map<string, boolean>();
+const useWrapByDoc = create<Record<string, boolean | undefined>>()(() => ({}));
 
 function wraps(docId: string): boolean {
-  return wrapByDoc.get(docId) ?? useSettings.getState().settings.editor.wordWrap;
+  return useWrapByDoc.getState()[docId] ?? useSettings.getState().settings.editor.wordWrap;
+}
+
+/** Whether the lines of this document wrap, for the button that says so. */
+export function useWordWrap(docId: string): boolean {
+  const toggled = useWrapByDoc((s) => s[docId]);
+  const setting = useSettings((s) => s.settings.editor.wordWrap);
+  return toggled ?? setting;
 }
 
 /* On the scroller, which the text and the line numbers inherit it from.
@@ -55,6 +63,6 @@ export function editorSettings(docId: string): Extension {
 
 /** View → Toggle Word Wrap, for this document only. */
 export function toggleWordWrap(view: EditorView, docId: string): void {
-  wrapByDoc.set(docId, !wraps(docId));
+  useWrapByDoc.setState({ [docId]: !wraps(docId) });
   reconfigure(view, docId);
 }

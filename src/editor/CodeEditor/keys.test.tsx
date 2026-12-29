@@ -28,18 +28,32 @@ describe.each([["Code", CodeEditor], ["Markdown", MarkdownEditor], ["HTML", Html
     expect(panel()).toBeNull();
   });
 
-  it("replaces with Ctrl+H, from the text or from the find field", () => {
-    press(cmView().contentDOM, "h", { ctrlKey: true });
-    expect(focused()).toBe("replace");
+  it("replaces with Ctrl+H, from the text or from the find field, once there is something to find", () => {
+    const replace = () => { press(document.activeElement!, "h", { ctrlKey: true }); return focused(); };
+    cmView().contentDOM.focus();
+    expect(replace()).toBe("search");
+    expect(replace()).toBe("search");
+    act(() => { fireEvent.input(document.activeElement!, { target: { value: "two" } }); });
+    expect(replace()).toBe("replace");
     press(document.activeElement!, "Escape");
-    press(cmView().contentDOM, "f", { ctrlKey: true });
-    press(document.activeElement!, "h", { ctrlKey: true });
+    expect(replace()).toBe("replace");
+  });
+
+  it("goes from the find field to the replacement with Tab", () => {
+    press(cmView().contentDOM, "h", { ctrlKey: true });
+    press(document.activeElement!, "Tab", { keyCode: 9, shiftKey: true });
+    expect(focused()).toBe("search");
+    press(document.activeElement!, "Tab", { keyCode: 9 });
     expect(focused()).toBe("replace");
   });
 
-  it.each([["find", "search"], ["replace", "replace"]])("answers Edit > %s", (command, field) => {
-    act(() => { window.dispatchEvent(new CustomEvent(`spark:edit:${command}`)); });
-    expect(focused()).toBe(field);
+  it("answers Edit > Find and Edit > Replace", () => {
+    const from = (command: string) => { act(() => { window.dispatchEvent(new CustomEvent(`spark:edit:${command}`)); }); return focused(); };
+    expect([from("find"), from("replace")]).toEqual(["search", "search"]);
+    press(document.activeElement!, "Escape");
+    act(() => cmView().dispatch({ selection: { anchor: 0, head: 3 } }));
+    expect(from("replace")).toBe("replace");
+    expect(document.querySelector<HTMLInputElement>(".find input[name=search]")!.value).toBe("one");
   });
 });
 
