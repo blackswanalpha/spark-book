@@ -63,13 +63,6 @@ function fakeCanvas() {
     const type = encodes.includes(mime) ? mime : "image/png";
     return `data:${type};base64,${btoa(JSON.stringify({ mime: type, ink: painted.get(this) ?? [] }))}`;
   };
-  vi.stubGlobal("Image", class {
-    onload: () => void = () => {};
-    set src(url: string) {
-      painted.set(this, decode(url.slice(url.indexOf(",") + 1))?.ink ?? []);
-      setTimeout(() => this.onload(), 5);
-    }
-  });
 }
 
 class NoopObserver { observe() {} unobserve() {} disconnect() {} }
@@ -93,7 +86,9 @@ async function show(id: string) {
   return view;
 }
 const canvas = () => document.querySelector(".imged__overlay") as Element;
-function press() { fireEvent.pointerDown(canvas(), { button: 0, clientX: 5, clientY: 5 }); }
+/** A place in the picture. With no layout, the editor shows it at 5%. */
+const at = (x: number, y: number) => ({ clientX: x / 20, clientY: y / 20 });
+function press() { fireEvent.pointerDown(canvas(), { button: 0, ...at(40, 40) }); }
 function dab() { press(); fireEvent.pointerUp(canvas()); }
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const layerNames = () => screen.getAllByLabelText(/^Layer name for/).map((i) => (i as HTMLInputElement).value);
@@ -173,10 +168,32 @@ describe("handing edits to the document", () => {
     expect(inkOf(id)).toEqual(["photo", DOT]);
     fireEvent.click(button("Undo"));
     await settle(500);
-    expect(inkOf(id)).toEqual(["photo"]);
+    expect(docOf(id).raw).toBe(FILE);
     fireEvent.click(button("Redo"));
     await settle(500);
     expect(inkOf(id)).toEqual(["photo", DOT]);
+  });
+
+  it("gives back the very file once everything is undone, though it cannot write one", async () => {
+    encodes = ["image/png"];
+    for (const name of ["photo.jpg", "photo.gif"]) {
+      const id = open(name);
+      const view = await show(id);
+      dab();
+      fireEvent.click(button("Undo"));
+      await settle(500);
+      expect(docOf(id)).toMatchObject({ raw: FILE, dirty: false });
+      view.unmount();
+    }
+  });
+
+  it("writes again when the quality is changed", async () => {
+    const id = open("photo.jpg");
+    await show(id);
+    fireEvent.change(screen.getByLabelText("Quality"), { target: { value: "50" } });
+    await settle(500);
+    expect(decode(docOf(id).raw)?.mime).toBe("image/jpeg");
+    expect(docOf(id).dirty).toBe(true);
   });
 
   it("keeps every step when undo is pressed faster than it can finish", async () => {
@@ -187,7 +204,7 @@ describe("handing edits to the document", () => {
     fireEvent.keyDown(surface, { key: "z", ctrlKey: true });
     fireEvent.keyDown(surface, { key: "z", ctrlKey: true });
     await settle(600);
-    expect(inkOf(id)).toEqual(["photo"]);
+    expect(docOf(id).raw).toBe(FILE);
     fireEvent.keyDown(surface, { key: "y", ctrlKey: true });
     await settle(600);
     expect(inkOf(id)).toEqual(["photo", DOT]);
@@ -212,6 +229,58 @@ describe("handing edits to the document", () => {
     dab();
     flush({});
     expect(inkOf(id)).toEqual(["photo", DOT, DOT]);
+  });
+});
+
+describe("what is a step to undo", () => {
+  const drag = (from: [number, number], to: [number, number]) => {
+    fireEvent.pointerDown(canvas(), { button: 0, ...at(...from) });
+    fireEvent.pointerMove(canvas(), at(...to));
+    fireEvent.pointerUp(canvas());
+  };
+
+  it("is nothing when nothing was changed", async () => {
+    const id = open();
+    await show(id);
+    for (const name of ["Raise layer", "Lower layer", "Merge down", "Lock Background"]) fireEvent.click(button(name));
+    fireEvent.change(screen.getByLabelText(/^Layer name for/), { target: { value: "Sky" } });
+    fireEvent.click(button("Unlock Sky"));
+    for (const tool of ["Move layer", "Rectangle", "Line"]) { fireEvent.click(button(tool)); drag([20, 20], [20, 20]); }
+    await settle(500);
+    expect(button("Undo").disabled).toBe(true);
+    expect(docOf(id)).toMatchObject({ raw: FILE, dirty: false });
+    expect(layerNames()).toEqual(["Sky"]);
+  });
+
+  it("is all of one pull on the opacity, which Ctrl+Z on the slider takes back", async () => {
+    await show(open());
+    const slider = document.querySelector(".imged__layerprops input") as HTMLInputElement;
+    fireEvent.pointerDown(slider);
+    for (const value of ["80", "60", "40"]) fireEvent.change(slider, { target: { value } });
+    expect(slider.value).toBe("40");
+    fireEvent.keyDown(slider, { key: "z", ctrlKey: true });
+    expect(slider.value).toBe("100");
+    expect(button("Undo").disabled).toBe(true);
+  });
+
+  it("does not touch a locked layer", async () => {
+    const id = open();
+    await show(id);
+    fireEvent.click(button("Lock Background"));
+    fireEvent.keyDown(document.querySelector(".imged") as Element, { key: "Delete" });
+    dab();
+    await settle(500);
+    expect(docOf(id)).toMatchObject({ raw: FILE, dirty: false });
+  });
+
+  it("crops to what is in the picture when the box is drawn past its edge", async () => {
+    await show(open());
+    fireEvent.click(button("Crop"));
+    drag([60, 50], [-30, -20]);
+    fireEvent.keyDown(document.querySelector(".imged") as Element, { key: "Enter" });
+    expect(screen.getByText("60 × 50")).toBeTruthy();
+    fireEvent.click(button("Undo"));
+    expect(screen.getByText("100 × 80")).toBeTruthy();
   });
 });
 
@@ -398,8 +467,8 @@ describe("leaving the surface and coming back", () => {
     dab();
     fireEvent.click(button("Add layer"));
     fireEvent.click(button("Rectangular select"));
-    fireEvent.pointerDown(canvas(), { button: 0, clientX: 0, clientY: 0 });
-    fireEvent.pointerMove(canvas(), { clientX: 40, clientY: 30 });
+    fireEvent.pointerDown(canvas(), { button: 0, ...at(0, 0) });
+    fireEvent.pointerMove(canvas(), at(40, 30));
     fireEvent.pointerUp(canvas());
     const selected = () => screen.queryByText(/^sel \d/)?.textContent;
     const before = selected();
@@ -418,7 +487,7 @@ describe("leaving the surface and coming back", () => {
     fireEvent.click(button("Undo"));
     await settle(500);
     expect(layerNames()).toEqual(["Background"]);
-    expect(inkOf(id)).toEqual(["photo"]);
+    expect(docOf(id).raw).toBe(FILE);
   });
 
   it("starts over from bytes that were changed elsewhere", async () => {

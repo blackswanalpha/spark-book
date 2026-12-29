@@ -190,15 +190,22 @@
 .imged__overlay {
   position: absolute;
   inset: 0;
-  image-rendering: pixelated;
   touch-action: none;
 }
-.imged__overlay { cursor: crosshair; }
+.imged__overlay { width: 100%; height: 100%; cursor: crosshair; }
+.imged__overlay * { pointer-events: none; vector-effect: non-scaling-stroke; }
+.imged__shade { fill: rgba(0, 0, 0, 0.45); }
+.imged__marquee rect { fill: none; stroke: #ffffff; stroke-width: 1; }
+.imged__marquee rect + rect { stroke: rgba(0, 0, 0, 0.75); stroke-dasharray: 5 4; }
+.imged__ring circle { fill: none; stroke: rgba(0, 0, 0, 0.85); stroke-width: 1; }
+.imged__ring circle + circle { stroke: rgba(255, 255, 255, 0.9); }
 .imged__overlay[data-tool="move"] { cursor: move; }
 .imged__overlay[data-tool="text"] { cursor: text; }
 .imged__overlay[data-tool="eyedropper"] { cursor: copy; }
 .imged__overlay[data-tool="brush"],
 .imged__overlay[data-tool="eraser"] { cursor: none; }
+/* The ring is too small to find. */
+.imged__overlay[data-aim]:is([data-tool="brush"], [data-tool="eraser"]) { cursor: crosshair; }
 
 /* Right panel */
 .imged__panel {

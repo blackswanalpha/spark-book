@@ -10,6 +10,7 @@ import { basename } from "@store/documents";
 import { extname } from "@bridge/commands";
 import { stripDataUri } from "@lib/binary";
 import { compose, ctx2d, makeCanvas, type ImageDoc } from "./model";
+import type { EncodeJob, Encoded } from "./encode.worker";
 
 export const FORMATS = [
   { mime: "image/png",  label: "PNG",  exts: ["png"],         lossy: false },
@@ -42,21 +43,46 @@ export function renamedFor(name: string, mime: string): string {
   return `${basename(name).replace(/\.[^.]+$/, "")}.${ext}`;
 }
 
+/** `image` flattened, as a file of type `mime` holds it. */
+function flatFor(image: ImageDoc, mime: string): HTMLCanvasElement {
+  const flat = makeCanvas(image.width, image.height);
+  compose(image, flat);
+  if (mime !== "image/jpeg") return flat;
+  // JPEG has no alpha: without a matte, transparency renders black.
+  const out = makeCanvas(image.width, image.height);
+  const c = ctx2d(out);
+  c.fillStyle = "#ffffff";
+  c.fillRect(0, 0, image.width, image.height);
+  c.drawImage(flat, 0, 0);
+  return out;
+}
+
 /** `image` flattened and written as `mime`, in base64. Throws when the
     canvas is too large to encode or gives back another type. */
 export function encodeImage(image: ImageDoc, mime: string, quality: number): string {
-  const flat = makeCanvas(image.width, image.height);
-  compose(image, flat);
-  let out = flat;
-  // JPEG has no alpha: without a matte, transparency renders black.
-  if (mime === "image/jpeg") {
-    out = makeCanvas(image.width, image.height);
-    const c = ctx2d(out);
-    c.fillStyle = "#ffffff";
-    c.fillRect(0, 0, image.width, image.height);
-    c.drawImage(flat, 0, 0);
-  }
-  const url = out.toDataURL(mime, quality);
+  const url = flatFor(image, mime).toDataURL(mime, quality);
   if (!url.startsWith(`data:${mime}`)) throw new Error(`Could not encode ${mime}`);
   return stripDataUri(url);
+}
+
+/** `encodeImage` without holding up the page. `done` gives null when this
+    webview cannot do that. Null at once when it has no workers at all. */
+export function encodeAside(image: ImageDoc, mime: string, quality: number): { done: Promise<string | null>; stop: () => void } | null {
+  if (typeof Worker === "undefined") return null;
+  const { width, height } = image;
+  const pixels = ctx2d(flatFor(image, mime)).getImageData(0, 0, width, height).data.buffer as ArrayBuffer;
+  const worker = new Worker(new URL("./encode.worker.ts", import.meta.url), { type: "module" });
+  const done = new Promise<string | null>((resolve) => {
+    worker.onerror = () => resolve(null);
+    worker.onmessage = ({ data }: MessageEvent<Encoded>) => {
+      if (!data) { resolve(null); return; }
+      const reader = new FileReader();
+      reader.onload = () => resolve(stripDataUri(String(reader.result)));
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(data);
+    };
+  });
+  void done.then(() => worker.terminate());
+  worker.postMessage({ pixels, width, height, mime, quality } satisfies EncodeJob, [pixels]);
+  return { done, stop: () => worker.terminate() };
 }
