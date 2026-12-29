@@ -49,9 +49,7 @@ export function useCardDrag(onDrop: (path: string, target: string) => void) {
       const { top, bottom } = scroller.getBoundingClientRect();
       const past = y < top + EDGE ? y - top - EDGE : y > bottom - EDGE ? y - bottom + EDGE : 0;
       if (!past) return;
-      const was = scroller.scrollTop;
       scroller.scrollTop += (Math.max(-EDGE, Math.min(EDGE, past)) / EDGE) * FASTEST;
-      if (scroller.scrollTop !== was) aim();
     };
     const begin = () => {
       ghost = card.cloneNode(true) as HTMLElement;
@@ -63,6 +61,8 @@ export function useCardDrag(onDrop: (path: string, target: string) => void) {
       card.setPointerCapture?.(pointerId);
       scroller = scrollerOf(card);
       frame = requestAnimationFrame(scroll);
+      // The edge and the wheel both move what is under a pointer that rests.
+      window.addEventListener("scroll", aim, true);
       setDragging({ path, over: null });
     };
     const onMove = (ev: PointerEvent) => {
@@ -78,6 +78,7 @@ export function useCardDrag(onDrop: (path: string, target: string) => void) {
     const end = () => {
       cancelAnimationFrame(frame);
       ghost?.remove();
+      window.removeEventListener("scroll", aim, true);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", end);

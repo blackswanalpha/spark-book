@@ -60,13 +60,19 @@ export function PostsBoard({ root, paths, onCreate }: PostsBoardProps) {
     el.current?.querySelector("[data-today]")?.scrollIntoView?.({ block: "nearest" });
   };
 
+  /** Posted posts from before the latest ones are shown too. */
+  const [older, setOlder] = useState(false);
+
   // A card that moves is drawn anew in its new place, without the focus.
   useLayoutEffect(() => {
     if (!refocus.current) return;
     const cards = el.current?.querySelectorAll<HTMLElement>("[data-path]") ?? [];
-    [...cards].find((c) => c.dataset.path === refocus.current)?.focus();
+    const card = [...cards].find((c) => c.dataset.path === refocus.current);
+    // Marked as posted with an old date or none, it goes to the held back ones.
+    if (!card && view === "board" && !older) return setOlder(true);
+    card?.focus();
     refocus.current = null;
-  }, [entries, month]);
+  }, [entries, month, view, older]);
 
   const move = (path: string, patch: PostPatch, where: string) => {
     const post = entries.find((e) => e.path === path)?.post;
@@ -89,9 +95,11 @@ export function PostsBoard({ root, paths, onCreate }: PostsBoardProps) {
     const post = entries.find((e) => e.path === path)?.post;
     if (!post) return;
     const [kind, value] = target.split(":");
+    const date = !value ? null : post.date && dayOf(post.date) === value ? post.date : atDay(post.date, value);
+    if (kind === "status" ? value === post.status : date === post.date) return;
+    refocus.current = path;
     if (kind === "status") toStatus(path, post, value as PostStatus);
-    else if (!value) toDate(path, post, null);
-    else if (post.date === null || dayOf(post.date) !== value) toDate(path, post, atDay(post.date, value));
+    else toDate(path, post, date);
   });
   const dropProps = (target: string) => ({ "data-drop": target, "data-over": dragging?.over === target || undefined });
 
@@ -173,7 +181,7 @@ export function PostsBoard({ root, paths, onCreate }: PostsBoardProps) {
       </div>
 
       {view === "board"
-        ? <Board {...{ entries, loaded, card, dropProps, onCreate }} />
+        ? <Board {...{ entries, loaded, card, dropProps, onCreate, older }} onOlder={() => setOlder(true)} />
         : <Month {...{ entries, loaded, card, dropProps, onCreate, month, setMonth, toToday }} />}
 
       <div className="visually-hidden" role="status">{said}</div>
@@ -189,13 +197,12 @@ interface ViewProps {
   onCreate: PostsBoardProps["onCreate"];
 }
 
-function Board({ entries, loaded, card, dropProps, onCreate }: ViewProps) {
-  const [all, setAll] = useState(false);
+function Board({ entries, loaded, card, dropProps, onCreate, older, onOlder }: ViewProps & { older: boolean; onOlder: () => void }) {
   return (
     <div className="pb-board">
       {POST_STATUSES.map((status) => {
         const posts = entries.filter((e) => e.post.status === status).sort(status === "posted" ? latestFirst : byDate);
-        const shown = status === "posted" && !all ? posts.slice(0, RECENT) : posts;
+        const shown = status === "posted" && !older ? posts.slice(0, RECENT) : posts;
         const label = STATUS_LABEL[status];
         return (
           <section key={status} className="pb-col" aria-label={label} {...dropProps(`status:${status}`)}>
@@ -209,7 +216,7 @@ function Board({ entries, loaded, card, dropProps, onCreate }: ViewProps) {
             </header>
             {shown.map((e) => card(e, "board"))}
             {shown.length < posts.length && (
-              <Button variant="ghost" size="sm" onClick={() => setAll(true)}>Show {posts.length - shown.length} older</Button>
+              <Button variant="ghost" size="sm" onClick={onOlder}>Show {posts.length - shown.length} older</Button>
             )}
           </section>
         );
