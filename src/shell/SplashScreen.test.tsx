@@ -30,7 +30,7 @@ describe("the opening screen", () => {
     expect(splash()!.dataset.ready).toBeUndefined();
   });
 
-  it("lets clicks through at once, and leaves when the session has been drawn", () => {
+  it("lets clicks through at once, and slides away when the session has been drawn", () => {
     const { rerender } = render(<SplashScreen ready={false} />);
     rerender(<SplashScreen ready />);
     expect(splash()!.dataset.ready).toBe("");
@@ -38,8 +38,31 @@ describe("the opening screen", () => {
     expect(screen.queryByRole("status")).toBeNull();
     wait(40);
     expect(splash()!.dataset.leaving).toBe("");
-    wait(520);
+    // The letters end their own animation, which is not the end of the slide.
+    splash()!.querySelector("span")!.dispatchEvent(new Event("animationend", { bubbles: true }));
+    expect(splash()).not.toBeNull();
+    splash()!.dispatchEvent(new Event("animationend"));
     expect(splash()).toBeNull();
+  });
+
+  it("goes in a window that does not play the slide", () => {
+    render(<SplashScreen ready />);
+    wait(3000);
+    expect(splash()).toBeNull();
+  });
+
+  it.each([
+    ["until the window is drawn smoothly", [100, 2100, 2300, 2320], 3],
+    ["but not for long", [100, 2100, 2400, 2701, 3000], 3],
+  ])("waits %s", (_name, times, slides) => {
+    let next: FrameRequestCallback | undefined;
+    vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => { next = f; return 1; });
+    render(<SplashScreen ready />);
+    times.slice(0, slides + 1).forEach((t, i) => {
+      expect(splash()!.dataset.leaving, `before frame ${i}`).toBeUndefined();
+      next!(t);
+    });
+    expect(splash()!.dataset.leaving).toBe("");
   });
 
   it("is gone at once with reduced motion", () => {

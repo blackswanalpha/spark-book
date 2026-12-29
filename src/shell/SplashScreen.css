@@ -13,6 +13,10 @@
   gap: 14px;
   overflow: hidden;
   background: var(--bg);
+  /* Its left edge, outside the window until it slides. In a dark theme the
+     screen has the colour of the app, and only the line tells them apart. */
+  box-shadow: -2px 0 0 var(--accent), -8px 0 40px rgba(0, 0, 0, 0.35);
+  will-change: transform;
   user-select: none;
 }
 :root[data-terminal] .splash { display: none; }
@@ -33,10 +37,9 @@
 @keyframes splash-turn { 0%, 45% { transform: rotate(0deg); animation-timing-function: cubic-bezier(0.7, 0, 0.2, 1); } 100% { transform: rotate(90deg); } }
 /* Each letter comes from a little further down than the one before it. */
 @keyframes splash-rise { 0%, 42% { opacity: 0; transform: translateY(calc(8px + var(--i) * 3px)); animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1); } }
-@keyframes splash-grow { to { transform: scale(26); } }
-@keyframes splash-out { 0%, 58% { opacity: 1; } 100% { opacity: 0; } }
+/* The whole screen slides off to the right, and the app shows from the left.
+   48px more than its width, so that the shadow of its edge goes with it. */
+@keyframes splash-slide { to { transform: translateX(calc(100% + 48px)); } }
 
 .splash[data-ready] { pointer-events: none; }
-.splash[data-leaving] { animation: splash-out 520ms ease forwards; }
-.splash[data-leaving] .splash__spark { animation: splash-grow 400ms cubic-bezier(0.6, 0, 0.4, 1) forwards; }
-.splash[data-leaving] .splash__name { opacity: 0; transition: opacity var(--t-fast); }
+.splash[data-leaving] { animation: splash-slide 750ms cubic-bezier(0.5, 0, 0.3, 1) forwards; }
