@@ -47,6 +47,15 @@ describe.each([["Code", CodeEditor], ["Markdown", MarkdownEditor], ["HTML", Html
     expect(focused()).toBe("replace");
   });
 
+  it("selects every match with Select all, for the next key to replace", () => {
+    press(cmView().contentDOM, "f", { ctrlKey: true });
+    act(() => { fireEvent.input(document.activeElement!, { target: { value: "t" } }); });
+    act(() => { fireEvent.click(document.querySelector("[title='Select every match']")!); });
+    expect(document.activeElement).toBe(cmView().contentDOM);
+    act(() => cmView().dispatch(cmView().state.replaceSelection("T")));
+    expect(cmView().state.doc.toString()).toBe("one\nTwo\nThree");
+  });
+
   it("answers Edit > Find and Edit > Replace", () => {
     const from = (command: string) => { act(() => { window.dispatchEvent(new CustomEvent(`spark:edit:${command}`)); }); return focused(); };
     expect([from("find"), from("replace")]).toEqual(["search", "search"]);

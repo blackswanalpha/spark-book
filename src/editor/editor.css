@@ -35,9 +35,14 @@
   color: var(--text-faint) !important;
   border-right: 1px solid var(--border) !important;
 }
-.cm-activeLine, .cm-activeLineGutter { background: var(--surface-3) !important; }
+.cm-activeLineGutter { background: var(--surface-3) !important; }
+/* See-through: a selection is drawn behind the line. */
+.cm-activeLine { background: color-mix(in srgb, var(--text) 8%, transparent) !important; }
 .cm-cursor, .cm-dropCursor { border-left-color: var(--accent) !important; }
 .cm-selectionBackground, .cm-editor ::selection { background: var(--selection) !important; }
+/* The app gives selected text one colour, which would take the colours of
+   code and links away. */
+.cm-editor ::selection, .md-rendered ::selection, .rich-editor ::selection { color: inherit; }
 .cm-foldPlaceholder {
   background: var(--accent-soft) !important;
   color: var(--accent) !important;

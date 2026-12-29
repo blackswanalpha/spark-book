@@ -5,8 +5,8 @@
    markdown and the HTML source). Only the active document's surface
    is mounted, so a window listener already reaches the right view.
    ============================================================ */
-import type { EditorView, KeyBinding, Panel } from "@codemirror/view";
-import type { StateCommand } from "@codemirror/state";
+import { drawSelection, type EditorView, type KeyBinding, type Panel } from "@codemirror/view";
+import { EditorState, type Extension, type StateCommand } from "@codemirror/state";
 import { selectAll, copyLineUp, copyLineDown, moveLineUp, moveLineDown } from "@codemirror/commands";
 import {
   closeSearchPanel, findNext, findPrevious, getSearchQuery, openSearchPanel, replaceAll, replaceNext,
@@ -22,7 +22,8 @@ function createPanel(view: EditorView): Panel {
     find: (query) => view.dispatch({ effects: setSearchQuery.of(new SearchQuery(query)) }),
     next: () => findNext(view),
     previous: () => findPrevious(view),
-    selectAll: () => selectMatches(view),
+    // What is typed next replaces them all.
+    selectAll: () => { if (selectMatches(view)) view.focus(); },
     replace: () => replaceNext(view),
     replaceAll: () => replaceAll(view),
     close: () => closeSearchPanel(view),
@@ -38,8 +39,14 @@ function createPanel(view: EditorView): Panel {
   };
 }
 
-/** The app's find panel in place of CodeMirror's. Goes with `findKeymap`. */
-export const findPanels = search({ createPanel });
+/** The app's find panel in place of CodeMirror's. Goes with `findKeymap`.
+    Its Select all, and Ctrl+D, select in several places at once. The
+    browser shows only one of them, so CodeMirror draws them all. */
+export const findPanels: Extension = [
+  search({ createPanel }),
+  EditorState.allowMultipleSelections.of(true),
+  drawSelection(),
+];
 
 /* Find and Replace share CodeMirror's single search panel; Replace
    only asks for the panel's other field. */
