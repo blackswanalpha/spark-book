@@ -81,6 +81,7 @@ One window with every open project beside the others, and three new surfaces: so
 - **After a click on a tab, a view or a file in the sidebar, the next key goes into the file.** It went to the tab, where an arrow key switched files and Delete closed one. PDF, image, SVG and animation keys work without a click inside first.
 - **Coming back to a tab finds it as it was left:** the shot, the platform and the caret of a post, the page and zoom of a PDF, the view of a web page, the playhead of an animation, the month of the calendar.
 - **The file in front and unsaved files are never behind "Show more"** in the sidebar.
+- **Going to a page of a PDF shows the top of that page.** Its first lines were cut off.
 - **Today in the calendar leads to today**, also when its month is already on show.
 - **Menus and dialogs are there at once**, and what still moves follows the system's reduced motion setting.
 - **A project whose folder is gone says so.** Starting a file in it made the whole folder anew, for example in place of a drive that was not connected.

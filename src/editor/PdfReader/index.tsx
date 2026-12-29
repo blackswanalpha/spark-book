@@ -215,10 +215,11 @@ export function PdfReader({ docId }: { docId: string }) {
   }, [docId, pageCount]);
 
   /* Back to where the tab was left. A page has no height until it has been
-     read, so this waits for every page up to that one. */
+     read, so this waits for every page up to that one, and for the line above
+     them that says the document is opening to be gone. */
   useEffect(() => {
     const spot = recall<Spot>(docId, "spot");
-    if (!pdf || !pageCount || !spot) return;
+    if (!pdf || loading || !pageCount || !spot) return;
     let tries = 120;
     let frame = requestAnimationFrame(function settle() {
       const pages = Array.from({ length: Math.min(spot.page, pageCount) }, (_, i) => pageRefs.current.get(i + 1));
@@ -227,7 +228,7 @@ export function PdfReader({ docId }: { docId: string }) {
       if (el && scrollRef.current) scrollRef.current.scrollTop = el.offsetTop + spot.into * el.offsetHeight;
     });
     return () => cancelAnimationFrame(frame);
-  }, [docId, pdf, pageCount]);
+  }, [docId, pdf, loading, pageCount]);
 
   /* ==============================================================
      Search

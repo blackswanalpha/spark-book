@@ -24,7 +24,7 @@ vi.mock("pdfjs-dist", () => {
       promise: Promise.resolve({
         numPages: file.pages,
         getPage: async () => page(),
-        getOutline: async () => null,
+        getOutline: () => new Promise((done) => setTimeout(() => done(null), 60)),
         destroy: async () => {},
       }),
     }),
@@ -83,13 +83,15 @@ describe("PdfReader page rotation", () => {
 it("comes back from another tab at the page and the zoom it was left at", async () => {
   file.rotate = 0;
   file.pages = 5;
-  // jsdom lays nothing out: every page 300 high, one under the other.
-  const top = vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) { return (Number(this.dataset.page ?? 1) - 1) * 300; });
+  // jsdom lays nothing out: every page 300 high, one under the other, below
+  // the line that is there while the document opens.
+  const top = vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) { return (Number(this.dataset.page ?? 1) - 1) * 300 + (document.querySelector(".pdfv__state") ? 94 : 0); });
   const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
   const id = useDocs.getState().open({ name: "a.pdf", path: "/a.pdf", mode: "pdf", raw: btoa("%PDF") });
   const scroller = () => document.querySelector<HTMLElement>(".pdfv__scroll")!;
   const { unmount } = render(<PdfReader docId={id} />);
   await waitFor(() => expect(document.querySelectorAll(".pdfv__page")).toHaveLength(5));
+  await waitFor(() => expect(document.querySelector(".pdfv__state")).toBeNull());
   fireEvent.click(screen.getByLabelText("Zoom in"));
   scroller().scrollTop = 960;
   fireEvent.scroll(scroller());

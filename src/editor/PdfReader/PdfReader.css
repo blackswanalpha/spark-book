@@ -138,6 +138,8 @@
 
 /* ---------- Page scroller ---------- */
 .pdfv__scroll {
+  /* The place of a page is measured from here. */
+  position: relative;
   overflow: auto;
   min-height: 0;
   min-width: 0;
