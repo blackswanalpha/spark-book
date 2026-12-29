@@ -27,7 +27,7 @@ import { openPath } from "@shell/openDocument";
 import { activateProject, bootProjects, closeProject, flushProjects, removeProject } from "@shell/projectSession";
 import { saveAs } from "@shell/save";
 import { SurfaceBoundary } from "@shell/SurfaceBoundary";
-import { shortcutFor, YIELDS, isMac } from "@shell/shortcuts";
+import { onDesk, shortcutFor, YIELDS, isMac } from "@shell/shortcuts";
 import { useUnsavedGuard } from "@shell/useUnsavedGuard";
 import { ThemeProvider } from "@theme/ThemeProvider";
 import { ToastProvider, useToast } from "@ui/Toast";
@@ -54,6 +54,10 @@ import OpenDialog from "@ui/OpenDialog";
 import ProjectSwitcher from "@shell/ProjectSwitcher";
 import { ProjectDialogs } from "@shell/ProjectDialogs";
 import ProjectPicker from "@shell/project/ProjectPicker";
+import { Desk, ThreadActions } from "@shell/desk/Desk";
+import { mode, useDesktop } from "@shell/desk/mode";
+import { flushThreads, useThreads } from "@store/threads";
+import { bootThreads, setLooking } from "./agents/runtime";
 import "./App.css";
 
 /* The heavier surfaces are code-split: pdf.js alone is larger than the
@@ -148,6 +152,10 @@ function Shell() {
   const sidebar = useSidebarLayout();
   const [showStatus, setShowStatus] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const desktop = useDesktop();
+  // Strings, so that a thread at work does not draw the window.
+  const threadTitle = useThreads((s) => (desktop ? s.threads.find((t) => t.id === s.activeId)?.title ?? null : null));
+  const threadProject = useThreads((s) => (desktop ? s.threads.find((t) => t.id === s.activeId)?.project ?? null : null));
   const [bootReady, setBootReady] = useState(false);
   const { mayDrop, modal: unsavedModal } = useUnsavedGuard();
   const commands = useMemo<CommandSpec[]>(() => buildCommands(), []);
@@ -188,6 +196,8 @@ function Shell() {
       toast.error("Your last session could not be restored", hostErrorMessage(e));
     });
     void booted.then(() => setBootReady(true));
+    setLooking(() => mode() === "desktop");
+    bootThreads().catch((e) => toast.error("Your threads could not be read", hostErrorMessage(e)));
   }, [toast]);
 
   /* ---------- Closing things that may hold unsaved work ---------- */
@@ -203,6 +213,7 @@ function Shell() {
     // What is still unsaved was let go.
     await dropDrafts();
     await flushProjects();
+    await flushThreads();
     return true;
   };
   const quit = async () => {
@@ -292,8 +303,10 @@ function Shell() {
   /* ---------- Keys ---------- */
   useEffect(() => {
     const onKey = (e: KeyboardEvent, capturing: boolean) => {
-      const id = shortcutFor(e);
-      if (!id || e.defaultPrevented) return;
+      const key = shortcutFor(e);
+      if (!key || e.defaultPrevented) return;
+      const id = mode() === "desktop" ? onDesk(key) : key;
+      if (!id) return e.preventDefault();
       // A shell sees every key first; what it leaves comes back up here.
       const inShell = (e.target as Element | null)?.closest?.(".tv");
       if (capturing === (Boolean(inShell) || YIELDS.has(id))) return;
@@ -443,7 +456,7 @@ function Shell() {
   ), [active]);
 
   return (
-    <div className={`app ${isMac && isTauri ? "app--mac" : ""}`}>
+    <div className={`app ${isMac && isTauri ? "app--mac" : ""}`} data-mode={desktop ? "desktop" : "terminal"}>
       <aside
         ref={sidebar.paneRef as React.Ref<HTMLElement>}
         className="app__sidebar"
@@ -452,6 +465,7 @@ function Shell() {
         aria-label="Sidebar"
       >
         <SideBar
+          desktop={desktop}
           onOpen={openFile}
           activePath={activeDoc?.path ?? undefined}
           onRequestOpenFolder={requestOpenFolder}
@@ -477,18 +491,19 @@ function Shell() {
 
       <main className="app__main">
         <TopBar
-          project={activeProject?.name ?? null}
-          folder={folder}
-          file={activeDoc?.name ?? null}
-          dirty={activeDoc?.dirty ?? false}
+          desktop={desktop}
+          project={desktop && threadProject ? projectList.find((p) => p.id === threadProject)?.name ?? null : activeProject?.name ?? null}
+          folder={desktop ? null : folder}
+          file={desktop ? threadTitle ?? "New thread" : activeDoc?.name ?? null}
+          dirty={!desktop && (activeDoc?.dirty ?? false)}
           sidebarHidden={sidebar.collapsed}
           onShowSidebar={showSidebar}
           commands={commands}
           >
-            {activeDoc && <ViewSwitch doc={activeDoc} />}
+            {desktop ? <ThreadActions /> : activeDoc && <ViewSwitch doc={activeDoc} />}
           </TopBar>
         {/* The terminal can fill this area, so it needs a box of its own. */}
-        <div className="app__work">
+        <div className="app__work" {...(desktop ? { inert: "" } : {})}>
           {order.length > 0 && (
             <Tabs
               tabs={tabList}
@@ -515,6 +530,7 @@ function Shell() {
           <TerminalDrawer />
         </div>
         {showStatus && activeDoc && <StatusBar doc={activeDoc} />}
+        {desktop && bootReady && <Desk />}
       </main>
 
       <SplashScreen ready={bootReady} />

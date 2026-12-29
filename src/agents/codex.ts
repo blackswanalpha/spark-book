@@ -53,7 +53,7 @@ function filesIn(changes: unknown): FileChange[] {
 /** `bash -lc 'npm test'` is how it runs `npm test`. */
 const plainCommand = (c: string) => /^\S*sh -l?c (['"])([\s\S]*)\1$/.exec(c)?.[2] ?? c;
 
-const VERBS = { add: "Wrote", edit: "Edited", delete: "Deleted" };
+const VERBS = { add: "Write", edit: "Edit", delete: "Delete" };
 
 function readItem(d: Draft, item: Json, t: number, over: boolean) {
   const id = str(item.id);
@@ -74,7 +74,7 @@ function readItem(d: Draft, item: Json, t: number, over: boolean) {
     }
     case "fileChange": {
       const files = filesIn(item.changes);
-      const title = files.length === 1 ? `${VERBS[files[0].kind]} ${files[0].path}` : `Edited ${files.length} files`;
+      const title = files.length === 1 ? `${VERBS[files[0].kind]} ${files[0].path}` : `Edit ${files.length} files`;
       d.put({ ...step, step: "edit", title, status, files });
       break;
     }
@@ -87,8 +87,8 @@ function readItem(d: Draft, item: Json, t: number, over: boolean) {
       break;
     case "dynamicToolCall": d.put({ ...step, step: "tool", title: str(item.tool), status }); break;
     case "collabAgentToolCall": d.put({ ...step, step: "agent", title: "Helper agent", detail: str(item.prompt) || undefined, status }); break;
-    case "webSearch": d.put({ ...step, step: "web", title: `Searched the web for ${str(item.query)}`, status }); break;
-    case "imageView": d.put({ ...step, step: "read", title: `Looked at ${str(item.path)}`, status }); break;
+    case "webSearch": d.put({ ...step, step: "web", title: `Search the web for ${str(item.query)}`, status }); break;
+    case "imageView": d.put({ ...step, step: "read", title: `Look at ${str(item.path)}`, status }); break;
     case "contextCompaction":
       if (over) d.put({ kind: "note", id, t, tone: "info", text: "Earlier messages were summed up to make room." });
       break;

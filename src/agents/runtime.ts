@@ -15,7 +15,7 @@ import {
 import { hostErrorMessage } from "@bridge/checkpoint";
 import { MAX_TITLE, flushThreads, loadThreads, useThreads, type NewThread, type Stand, type ThreadInfo } from "@store/threads";
 import { ADAPTERS, readLines } from "./index";
-import { EMPTY_THREAD, isWorking, lastTurn, parse, str, type Ask, type Line, type Model, type Reply, type Start, type Thread } from "./thread";
+import { EMPTY_THREAD, isWorking, lastTurn, list, obj, parse, str, type Ask, type Line, type Model, type Reply, type Start, type Thread } from "./thread";
 
 export interface Talk {
   thread: Thread;
@@ -28,7 +28,19 @@ export interface Talk {
 }
 
 export const NO_TALK: Talk = { thread: EMPTY_THREAD, running: false, queue: [], error: null };
-export const useTalks = create<{ talks: Record<string, Talk>; models: Record<string, Model[]> }>(() => ({ talks: {}, models: {} }));
+const MODELS_KEY = "spark.agentModels";
+/** The models each agent offered last, to choose from before it is started. */
+function knownModels(): Record<string, Model[]> {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(MODELS_KEY) ?? "{}");
+    return Object.fromEntries(Object.entries(obj(kept)).map(([agent, models]) => [
+      agent, list(models).filter((m) => str(m.id)).map((m) => ({ id: str(m.id), name: str(m.name) || str(m.id), about: str(m.about) })),
+    ]));
+  } catch {
+    return {};
+  }
+}
+export const useTalks = create<{ talks: Record<string, Talk>; models: Record<string, Model[]> }>(() => ({ talks: {}, models: knownModels() }));
 const talk = (id: string): Talk => useTalks.getState().talks[id] ?? NO_TALK;
 const put = (id: string, to: Partial<Talk>) =>
   useTalks.setState((s) => ({ talks: { ...s.talks, [id]: { ...(s.talks[id] ?? NO_TALK), ...to } } }));
@@ -88,6 +100,7 @@ function take(id: string, lines: Line[], live: boolean) {
   });
   if (thread.models !== was.models && thread.models.length) {
     useTalks.setState((s) => ({ models: { ...s.models, [info.agent]: thread.models } }));
+    try { localStorage.setItem(MODELS_KEY, JSON.stringify(useTalks.getState().models)); } catch { /* asked for again next time */ }
   }
   if (!live) return;
   if (began || ended) b.sent = false;

@@ -966,7 +966,7 @@ export function TerminalView({
         return;
       }
 
-      if (isProjectOrTabChord(e.nativeEvent)) return;
+      if (leavesTheShell(e.nativeEvent)) return;
 
       // Panel toggles, the palette and tab switching belong to the app.
       const app = appShortcut(e.nativeEvent);
@@ -1430,14 +1430,15 @@ export function TerminalView({
 }
 
 /**
- * Whether a press switches project (Ctrl/Cmd+1 to 9) or editor tab
- * (Ctrl+Tab, Ctrl+Shift+Tab). The window gets those even while a shell has
- * the keyboard. Its other keys, Ctrl+K and Ctrl+J among them, mean
- * something to a shell and stay with it.
+ * Whether a press goes somewhere else: to a project (Ctrl/Cmd+1 to 9), an
+ * editor tab (Ctrl+Tab, Ctrl+Shift+Tab), the other mode (Ctrl+Shift+D) or a
+ * thread that waits (Ctrl+Shift+A). The window gets those even while a shell
+ * has the keyboard. A shell would read Ctrl+Shift+D as Ctrl+D, and end. The
+ * window's other keys, Ctrl+K and Ctrl+J among them, mean something to a
+ * shell and stay with it.
  */
-export function isProjectOrTabChord(e: KeyboardEvent): boolean {
-  const command = shortcutFor(e);
-  return command === "tab.next" || command === "tab.prev" || /^project:\d$/.test(command ?? "");
+export function leavesTheShell(e: KeyboardEvent): boolean {
+  return /^(tab\.(next|prev)|project:\d|view\.mode|thread\.nextInNeed)$/.test(shortcutFor(e) ?? "");
 }
 
 /** Quote a path for a POSIX shell, leaving plain ones readable. */

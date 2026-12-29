@@ -11,6 +11,7 @@ import { useWidthSteps } from "@ui/useWidthSteps";
 import type { CommandSpec } from "@commands/registry";
 import { useTerminal } from "@store/terminal";
 import { MenuBar } from "./MenuBar";
+import { ModeSwitch } from "./desk/ModeSwitch";
 import { isMac } from "./shortcuts";
 import "./TopBar.css";
 
@@ -27,13 +28,15 @@ export interface TopBarProps {
   sidebarHidden: boolean;
   onShowSidebar: () => void;
   commands: CommandSpec[];
+  /** Desktop mode, where `file` is a thread and there is no terminal to show. */
+  desktop: boolean;
   /** What belongs to the open file, before the window's own buttons. */
   children?: React.ReactNode;
 }
 
 const send = (event: string, detail?: unknown) => window.dispatchEvent(new CustomEvent(event, { detail }));
 
-export function TopBar({ project, folder, file, dirty, sidebarHidden, onShowSidebar, commands, children }: TopBarProps) {
+export function TopBar({ project, folder, file, dirty, sidebarHidden, onShowSidebar, commands, desktop, children }: TopBarProps) {
   const terminalOpen = useTerminal((s) => s.isOpen);
   const [maximized, setMaximized] = useState(false);
 
@@ -63,6 +66,7 @@ export function TopBar({ project, folder, file, dirty, sidebarHidden, onShowSide
           <Icon name="sidebar-toggle" size={16} />
         </button>
       )}
+      {sidebarHidden && <ModeSwitch place="bar" />}
       <MenuBar commands={commands} />
       <div className="topbar__where" data-tauri-drag-region>
         {project && (
@@ -85,16 +89,18 @@ export function TopBar({ project, folder, file, dirty, sidebarHidden, onShowSide
         )}
       </div>
       {children}
-      <button
-        type="button"
-        className="topbar__btn"
-        aria-pressed={terminalOpen}
-        aria-label="Terminal"
-        title="Terminal (Ctrl+J)"
-        onClick={() => useTerminal.getState().toggle()}
-      >
-        <Icon name="terminal" size={16} />
-      </button>
+      {!desktop && (
+        <button
+          type="button"
+          className="topbar__btn"
+          aria-pressed={terminalOpen}
+          aria-label="Terminal"
+          title="Terminal (Ctrl+J)"
+          onClick={() => useTerminal.getState().toggle()}
+        >
+          <Icon name="terminal" size={16} />
+        </button>
+      )}
       {!isMac && (
         <div className="topbar__window">
           <button type="button" className="topbar__btn" aria-label="Minimize" onClick={() => send("spark:window:minimize")}>

@@ -34,13 +34,14 @@ function describe(tool: string, input: Json): Pick<Step, "step" | "title" | "det
   switch (tool) {
     case "Bash": return { step, title: str(input.description) || str(input.command), detail: str(input.command) };
     case "Read": return { step, title: `Read ${path}` };
-    case "Write": return { step, title: `Wrote ${path}` };
-    case "Edit": case "MultiEdit": case "NotebookEdit": return { step, title: `Edited ${path}` };
-    case "Grep": case "Glob": return { step, title: `Searched for ${str(input.pattern)}`, detail: path || undefined };
+    case "Write": return { step, title: `Write ${path}` };
+    case "Edit": case "MultiEdit": case "NotebookEdit": return { step, title: `Edit ${path}` };
+    case "Grep": case "Glob": return { step, title: `Search for ${str(input.pattern)}`, detail: path || undefined };
     case "WebFetch": return { step, title: `Read ${str(input.url)}` };
-    case "WebSearch": return { step, title: `Searched the web for ${str(input.query)}` };
+    case "WebSearch": return { step, title: `Search the web for ${str(input.query)}` };
     case "Task": case "Agent": return { step, title: str(input.description) || "Helper agent", detail: str(input.prompt) || undefined };
-    case "TodoWrite": return { step, title: "Updated the to-do list" };
+    case "TodoWrite": return { step, title: "Update the to-do list" };
+    case "Skill": return { step, title: `Use the ${str(input.skill) || str(input.command)} skill` };
     default: {
       const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
       return { step, title: mcp ? `${mcp[1]}: ${mcp[2]}` : tool, detail: Object.keys(input).length ? JSON.stringify(input, null, 2) : undefined };

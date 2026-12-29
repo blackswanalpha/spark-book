@@ -151,7 +151,7 @@ describe("Codex", () => {
       ["out", event("turn/completed", { turn: { id: "u-1", status: "completed" } })],
     );
     expect(only(t)).toMatchObject({ asked: "Fix the sync", how: "done", items: [
-      { title: "npm test", output: "ok", status: "done" }, { title: "Wrote a.ts" }, { kind: "text", text: "Done.", live: false },
+      { title: "npm test", output: "ok", status: "done" }, { title: "Write a.ts" }, { kind: "text", text: "Done.", live: false },
     ] });
     expect(filesOf(only(t))).toMatchObject([{ kind: "add", added: 2, removed: 0 }]);
   });

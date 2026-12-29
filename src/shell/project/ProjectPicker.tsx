@@ -24,6 +24,7 @@ import { basename, useDocs } from "@store/documents";
 import { describeError, useExplorer } from "@store/explorer";
 import { useProjects } from "@store/projects";
 import { openPathAt } from "@shell/openDocument";
+import { setMode } from "@shell/desk/mode";
 import { fuzzyMatch, highlightRuns, parseQuickOpen, rankFiles } from "./fuzzy";
 import { detectTasks, lastTaskFor, runTask, type ProjectTask } from "./tasks";
 import "@shell/omnibox/Omnibox.css";
@@ -60,6 +61,7 @@ function abs(root: string, shown: string): string {
 /** Open a chosen file. The picker has closed by then, so a failure (the
     file is gone, or not readable) is reported as a toast. */
 function openFile(path: string, line?: number, col?: number) {
+  setMode("terminal");
   openPathAt(path, line, col).catch((err) => {
     window.dispatchEvent(
       new CustomEvent("spark:toast:error", {

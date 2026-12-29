@@ -31,7 +31,7 @@ import {
   useSettings,
   MOBILE_PRESETS,
   LIMITS,
-  type Density,
+  type Density, type Mode,
   type TerminalCursorStyle,
 } from "@store/settings";
 import "./SettingsDialog.css";
@@ -230,6 +230,8 @@ function AppearancePane() {
   const { theme, setTheme } = useTheme();
   const a = useSettings((s) => s.settings.appearance);
   const set = useSettings((s) => s.setAppearance);
+  const mode = useSettings((s) => s.settings.workspace.mode);
+  const setMode = useSettings((s) => s.setMode);
   const reset = useSettings((s) => s.resetSection);
 
   return (
@@ -241,6 +243,15 @@ function AppearancePane() {
           options={THEMES.map((t) => ({ value: t.id, label: t.label }))}
           onChange={(v) => setTheme(v as ThemeId)}
           wrap
+        />
+      </Row>
+
+      <Row label="Mode" hint="Terminal is files, tabs and shells. Desktop is threads with your agents.">
+        <Segmented
+          label="Mode"
+          value={mode}
+          options={[{ value: "terminal", label: "Terminal mode" }, { value: "desktop", label: "Desktop mode" }]}
+          onChange={(v) => setMode(v as Mode)}
         />
       </Row>
 

@@ -34,6 +34,8 @@ import {
 import { openTerminalAt } from "@store/terminal";
 import { ProjectNav } from "./ProjectNav";
 import { SideBarFooter } from "./SideBarFooter";
+import { ModeSwitch } from "./desk/ModeSwitch";
+import { ThreadList } from "./desk/ThreadList";
 import "./SideBar.css";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -56,6 +58,8 @@ class TreeErrorBoundary extends Component<{ children: ReactNode }, { hasError: b
 }
 
 export interface SideBarProps {
+  /** Desktop mode: the threads take the place of projects and files. */
+  desktop: boolean;
   onOpen: (path: string) => void;
   /** Path of the active document, so the file can be highlighted. */
   activePath?: string;
@@ -69,7 +73,7 @@ export interface SideBarProps {
 
 const run = (id: string) => window.dispatchEvent(new CustomEvent("spark:command", { detail: { id } }));
 
-export const SideBar = memo(function SideBar({ onOpen, activePath, onRequestOpenFolder, onInfo, onError, onCollapse }: SideBarProps) {
+export const SideBar = memo(function SideBar({ desktop, onOpen, activePath, onRequestOpenFolder, onInfo, onError, onCollapse }: SideBarProps) {
   const hasTree = useExplorer((s) => s.root !== null);
   return (
     <div className="sidebar">
@@ -80,22 +84,26 @@ export const SideBar = memo(function SideBar({ onOpen, activePath, onRequestOpen
           <Icon name="sidebar-toggle" size={15} />
         </button>
       </header>
-      <button type="button" className="sidebar__search" onClick={() => run("view.search")}>
-        <Icon name="search" size={14} />
-        <span>Search or create</span>
-        <kbd>{isMac ? "⌘K" : "Ctrl K"}</kbd>
-      </button>
-      <ProjectNav />
-      <div className="sidebar__files" hidden={!hasTree}>
-        <ExplorerPane
-          onOpen={onOpen}
-          activePath={activePath}
-          onRequestOpenFolder={onRequestOpenFolder}
-          onInfo={onInfo}
-          onError={onError}
-        />
+      <ModeSwitch place="side" />
+      {desktop && <ThreadList />}
+      <div className="sidebar__body" hidden={desktop}>
+        <button type="button" className="sidebar__search" onClick={() => run("view.search")}>
+          <Icon name="search" size={14} />
+          <span>Search or create</span>
+          <kbd>{isMac ? "⌘K" : "Ctrl K"}</kbd>
+        </button>
+        <ProjectNav />
+        <div className="sidebar__files" hidden={!hasTree}>
+          <ExplorerPane
+            onOpen={onOpen}
+            activePath={activePath}
+            onRequestOpenFolder={onRequestOpenFolder}
+            onInfo={onInfo}
+            onError={onError}
+          />
+        </div>
+        {!hasTree && <div className="sidebar__gap" />}
       </div>
-      {!hasTree && <div className="sidebar__gap" />}
       <SideBarFooter />
     </div>
   );

@@ -1,0 +1,69 @@
+/* ============================================================
+   sparkBook · src/shell/desk/ThreadDialogs.tsx
+   Rename a thread, or delete it. Asked for from the list and the bar.
+   ============================================================ */
+import { memo, useState } from "react";
+import { create } from "zustand";
+import { hostErrorMessage } from "@bridge/checkpoint";
+import { MAX_TITLE, useThreads } from "@store/threads";
+import { Button } from "@ui/Button";
+import { Dialog, DialogFooter } from "@ui/Dialog";
+import { Input } from "@ui/Input";
+import { forgetThread } from "../../agents/runtime";
+
+const useAsked = create<{ what: "rename" | "delete" | null; id: string }>(() => ({ what: null, id: "" }));
+export const askToRename = (id: string) => useAsked.setState({ what: "rename", id });
+export const askToDelete = (id: string) => useAsked.setState({ what: "delete", id });
+const close = () => useAsked.setState({ what: null });
+
+function Rename({ id }: { id: string }) {
+  const [title, setTitle] = useState(() => useThreads.getState().get(id)?.title ?? "");
+  const save = () => {
+    if (title.trim()) useThreads.getState().change(id, { title: title.trim().slice(0, MAX_TITLE) });
+    close();
+  };
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); save(); }}>
+      <Input autoFocus aria-label="Name" value={title} maxLength={MAX_TITLE} onFocus={(e) => e.target.select()} onChange={(e) => setTitle(e.target.value)} />
+      <DialogFooter>
+        <Button type="button" variant="ghost" onClick={close}>Cancel</Button>
+        <Button type="submit" variant="primary" disabled={!title.trim()}>Rename</Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+function Delete({ id }: { id: string }) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const go = () => {
+    setBusy(true);
+    forgetThread(id).then(close, (e) => { setError(hostErrorMessage(e)); setBusy(false); });
+  };
+  return (
+    <>
+      {error && <p role="alert" className="desk__error">{error}</p>}
+      <DialogFooter>
+        <Button variant="ghost" onClick={close}>Cancel</Button>
+        <Button variant="danger" loading={busy} onClick={go}>Delete</Button>
+      </DialogFooter>
+    </>
+  );
+}
+
+export const ThreadDialogs = memo(function ThreadDialogs() {
+  const { what, id } = useAsked();
+  return (
+    <>
+      <Dialog open={what === "rename"} onOpenChange={(o) => !o && close()} title="Rename thread" size="sm">
+        <Rename key={id} id={id} />
+      </Dialog>
+      <Dialog
+        open={what === "delete"} onOpenChange={(o) => !o && close()} title="Delete this thread?" size="sm"
+        description="What was said is deleted from this computer. The files it changed stay as they are."
+      >
+        <Delete key={id} id={id} />
+      </Dialog>
+    </>
+  );
+});
