@@ -32,3 +32,6 @@
   color: var(--text-faint);
 }
 .dd-sep { height: 1px; background: var(--border); margin: 4px 0; }
+.dd-item.has-hint { height: auto; padding-block: 5px; }
+.dd-item__label small { display: block; font-size: var(--size-xs); color: var(--text-muted); }
+.dd-menu { max-height: var(--radix-dropdown-menu-content-available-height); overflow-y: auto; scrollbar-width: thin; }

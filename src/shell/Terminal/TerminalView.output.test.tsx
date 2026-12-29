@@ -266,6 +266,8 @@ describe("chords that belong to the app", () => {
   }
 
   it.each([
+    ["Ctrl+Shift+D, which would end it", { key: "D", code: "KeyD", ctrlKey: true, shiftKey: true }],
+    ["Ctrl+Shift+A", { key: "A", code: "KeyA", ctrlKey: true, shiftKey: true }],
     ["Ctrl+1", { key: "1", code: "Digit1", ctrlKey: true }],
     ["Ctrl+9", { key: "9", code: "Digit9", ctrlKey: true }],
     ["Ctrl+2 on an AZERTY keyboard", { key: "é", code: "Digit2", ctrlKey: true }],

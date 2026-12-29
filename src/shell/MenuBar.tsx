@@ -10,7 +10,7 @@
      • Esc, arrows, Enter, Space, type-ahead and Alt+<letter>.
      • Every item runs through the "spark:command" event App listens to.
    ============================================================ */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Icon } from "@ui/Icon";
 import { KbdChord } from "@ui/Kbd";
@@ -42,7 +42,7 @@ const TOP_LEVEL_ORDER: { id: string; label: string; mnemonic: string }[] = [
 
 const isDisabled = (cmd: CommandSpec) => cmd.enabled?.() === false;
 
-export function MenuBar({ commands }: MenuBarProps) {
+export const MenuBar = memo(function MenuBar({ commands }: MenuBarProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const topRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const itemRefs = useRef<Array<Array<HTMLButtonElement | null>>>([]);
@@ -335,7 +335,7 @@ export function MenuBar({ commands }: MenuBarProps) {
         break;
     }
   }
-}
+});
 
 /** The label with its Alt letter underlined. */
 function mnemonic({ label, mnemonic: letter }: Pick<TopLevel, "label" | "mnemonic">) {

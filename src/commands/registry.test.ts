@@ -8,6 +8,8 @@ vi.mock("@bridge/commands", async (importActual) => ({
 
 import { useDocs, type DocMode } from "@store/documents";
 import { onHistoryCommand } from "@editor/shared/text/historyCommand";
+import { useSettings } from "@store/settings";
+import { useTerminal } from "@store/terminal";
 import { buildCommands } from "./registry";
 
 const s = () => useDocs.getState();
@@ -60,5 +62,34 @@ describe("Edit > Undo and Redo", () => {
     run("edit.redo");
     expect(seen).toEqual([["spark:surface:undo", { docId: id }], ["spark:surface:redo", { docId: id }]]);
     expect(s().docs[id].raw).toBe("two");
+  });
+});
+
+describe("in Desktop mode", () => {
+  const mode = () => useSettings.getState().settings.workspace.mode;
+  beforeEach(() => useSettings.getState().setMode("desktop"));
+  afterEach(() => { useSettings.getState().setMode("terminal"); useTerminal.getState().close(); });
+
+  it("a command about a file or a shell brings those back first", () => {
+    void run("file.new");
+    expect(mode()).toBe("terminal");
+  });
+
+  it("the terminal is opened, not closed out of sight", () => {
+    useTerminal.getState().open();
+    void run("view.toggleTerminal");
+    expect([mode(), useTerminal.getState().isOpen]).toEqual(["terminal", true]);
+  });
+
+  it("the sidebar, search and settings stay with the threads", () => {
+    for (const id of ["view.toggleSidebar", "view.search", "view.settings", "project.switch", "thread.new"]) void run(id);
+    expect(mode()).toBe("desktop");
+  });
+
+  it("one command goes there and back", () => {
+    void run("view.mode");
+    expect(mode()).toBe("terminal");
+    void run("view.mode");
+    expect(mode()).toBe("desktop");
   });
 });

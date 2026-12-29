@@ -4,7 +4,7 @@
    long the piece is when it is prose. Surfaces without a cursor have
    their own footers, so nothing shows for them.
    ============================================================ */
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { DocMode, OpenDoc } from "@store/documents";
 import "./StatusBar.css";
 
@@ -60,7 +60,7 @@ function Words({ text }: { text: string }) {
   );
 }
 
-export function StatusBar({ doc }: { doc: OpenDoc }) {
+export const StatusBar = memo(function StatusBar({ doc }: { doc: OpenDoc }) {
   const lines = LINES.has(doc.mode);
   if (!lines && doc.mode !== "rich") return null;
   return (
@@ -70,4 +70,4 @@ export function StatusBar({ doc }: { doc: OpenDoc }) {
       {lines && <span className="status__seg">Ln {doc.cursor.line}, Col {doc.cursor.col}</span>}
     </footer>
   );
-}
+});

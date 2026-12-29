@@ -4,7 +4,7 @@
    editor for the active file, terminal drawer and status bar.
    Which project is in front is shell/projectSession's business.
    ============================================================ */
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TopBar } from "@shell/TopBar";
 import { ViewSwitch } from "@shell/ViewSwitch";
@@ -27,11 +27,11 @@ import { openPath } from "@shell/openDocument";
 import { activateProject, bootProjects, closeProject, flushProjects, removeProject } from "@shell/projectSession";
 import { saveAs } from "@shell/save";
 import { SurfaceBoundary } from "@shell/SurfaceBoundary";
-import { shortcutFor, YIELDS, isMac } from "@shell/shortcuts";
+import { onDesk, shortcutFor, YIELDS, isMac } from "@shell/shortcuts";
 import { useUnsavedGuard } from "@shell/useUnsavedGuard";
 import { ThemeProvider } from "@theme/ThemeProvider";
 import { ToastProvider, useToast } from "@ui/Toast";
-import { basename, docsOnlyIn, flushSurfaces, useDocs, type DocMode } from "@store/documents";
+import { basename, docsOnlyIn, flushSurfaces, useDocs, type DocMode, type OpenDoc } from "@store/documents";
 import { useTerminal } from "@store/terminal";
 import { tabsOfLive } from "@shell/Terminal/sessions";
 import { ptyList } from "@bridge/pty";
@@ -54,6 +54,11 @@ import OpenDialog from "@ui/OpenDialog";
 import ProjectSwitcher from "@shell/ProjectSwitcher";
 import { ProjectDialogs } from "@shell/ProjectDialogs";
 import ProjectPicker from "@shell/project/ProjectPicker";
+import { Desk, ThreadActions } from "@shell/desk/Desk";
+import { ThreadDialogs, mayEndAgents } from "@shell/desk/ThreadDialogs";
+import { mode, useDesktop } from "@shell/desk/mode";
+import { flushThreads, useThreads } from "@store/threads";
+import { bootThreads, setLooking } from "./agents/runtime";
 import "./App.css";
 
 /* The heavier surfaces are code-split: pdf.js alone is larger than the
@@ -87,6 +92,23 @@ const SURFACES: Record<DocMode, ComponentType<{ docId: string }>> = {
   storyboard: Storyboard,
 };
 
+/** The editor of the file in front. */
+const DocSurface = memo(function DocSurface({ doc }: { doc: OpenDoc }) {
+  const Surface = SURFACES[doc.mode];
+  return (
+    <SurfaceBoundary doc={doc}>
+      <Suspense fallback={<div className="app__surface-loading">Opening {doc.name}…</div>}>
+        <Surface docId={doc.id} />
+      </Suspense>
+    </SurfaceBoundary>
+  );
+});
+
+const requestCloseTab = (id: string) =>
+  window.dispatchEvent(new CustomEvent("spark:tab:close:request", { detail: { id } }));
+const requestOpenFolder = () =>
+  window.dispatchEvent(new CustomEvent("spark:command", { detail: { id: "file.openFolder" } }));
+
 /* Module scope rather than a ref: StrictMode remounts the component,
    which would reset a ref and restore every tab twice. */
 let booted: Promise<void> | null = null;
@@ -109,6 +131,14 @@ function useWindowEvents(handlers: Record<string, Handler>) {
   }, []);
 }
 
+/** `value`, or the one from before if both say the same. A scroll or a key
+    changes the documents and not their tabs. */
+function useSteady<T>(value: T): T {
+  const kept = useRef(value);
+  if (kept.current !== value && JSON.stringify(kept.current) !== JSON.stringify(value)) kept.current = value;
+  return kept.current;
+}
+
 /** Files in the front project that have a copy on disk. */
 const frontFiles = () => {
   const { order, docs } = useDocs.getState();
@@ -123,6 +153,10 @@ function Shell() {
   const sidebar = useSidebarLayout();
   const [showStatus, setShowStatus] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const desktop = useDesktop();
+  // Strings, so that a thread at work does not draw the window.
+  const threadTitle = useThreads((s) => (desktop ? s.threads.find((t) => t.id === s.activeId)?.title ?? null : null));
+  const threadProject = useThreads((s) => (desktop ? s.threads.find((t) => t.id === s.activeId)?.project ?? null : null));
   const [bootReady, setBootReady] = useState(false);
   const { mayDrop, modal: unsavedModal } = useUnsavedGuard();
   const commands = useMemo<CommandSpec[]>(() => buildCommands(), []);
@@ -163,6 +197,8 @@ function Shell() {
       toast.error("Your last session could not be restored", hostErrorMessage(e));
     });
     void booted.then(() => setBootReady(true));
+    setLooking(() => mode() === "desktop");
+    bootThreads().catch((e) => toast.error("Your threads could not be read", hostErrorMessage(e)));
   }, [toast]);
 
   /* ---------- Closing things that may hold unsaved work ---------- */
@@ -174,10 +210,12 @@ function Shell() {
     // was saved until now, so the question comes after.
     flushSurfaces();
     await written();
+    if (!(await mayEndAgents())) return false;
     if (!(await mayDrop(() => Object.values(useDocs.getState().docs), context))) return false;
     // What is still unsaved was let go.
     await dropDrafts();
     await flushProjects();
+    await flushThreads();
     return true;
   };
   const quit = async () => {
@@ -244,8 +282,8 @@ function Shell() {
       if (!(await mayQuit("sparkBook restarts to finish the update."))) return;
       await restartToUpdate().catch((e) => toast.error("Could not restart", hostErrorMessage(e)));
     },
-    "spark:window:minimize": () => { if (isTauri) void getCurrentWindow().minimize(); },
-    "spark:window:maximize": () => { if (isTauri) void getCurrentWindow().toggleMaximize(); },
+    "spark:window:minimize": () => { if (isTauri) getCurrentWindow().minimize().catch(windowRefused); },
+    "spark:window:maximize": () => { if (isTauri) getCurrentWindow().toggleMaximize().catch(windowRefused); },
 
     "spark:help:checkForUpdates": () => void checkForUpdates({
       silent: false, onInfo: toast.info, onSuccess: toast.success, onError: toast.error,
@@ -255,6 +293,7 @@ function Shell() {
     "spark:help:releaseNotes": () => visit(`${REPO_URL}/releases`),
     "spark:help:reportIssue": () => visit(`${REPO_URL}/issues/new`),
   });
+  const windowRefused = (e: unknown) => toast.error("The window did not answer", hostErrorMessage(e));
   const visit = (url: string) => {
     if (!isTauri) window.open(url, "_blank", "noopener");
     else openUrl(url).catch((e) => toast.error("Could not open the link", hostErrorMessage(e)));
@@ -266,8 +305,10 @@ function Shell() {
   /* ---------- Keys ---------- */
   useEffect(() => {
     const onKey = (e: KeyboardEvent, capturing: boolean) => {
-      const id = shortcutFor(e);
-      if (!id || e.defaultPrevented) return;
+      const key = shortcutFor(e);
+      if (!key || e.defaultPrevented) return;
+      const id = mode() === "desktop" ? onDesk(key) : key;
+      if (!id) return e.preventDefault();
       // A shell sees every key first; what it leaves comes back up here.
       const inShell = (e.target as Element | null)?.closest?.(".tv");
       if (capturing === (Boolean(inShell) || YIELDS.has(id))) return;
@@ -372,7 +413,7 @@ function Shell() {
 
   /* ---------- View ---------- */
 
-  const tabList = useMemo(() => {
+  const tabList = useSteady(useMemo(() => {
     const names = order.map((id) => docs[id].name);
     return order.map((id, i) => {
       const d = docs[id];
@@ -386,17 +427,38 @@ function Shell() {
         closable: true,
       };
     });
-  }, [order, docs]);
+  }, [order, docs]));
 
   const root = activeProject?.rootPath ?? null;
   const folder = activeDoc?.path && root && isUnder(activeDoc.path, root)
     ? dirName(activeDoc.path).slice(root.replace(/\/$/, "").length + 1)
     : null;
-  const openFile = (path: string) => void openPath(path).catch((e) => toast.error("Could not open the file", hostErrorMessage(e)));
-  const Surface = activeDoc ? SURFACES[activeDoc.mode] : null;
+  /* Everything below that does not show what changed is memoized, so what it
+     is given has to stay the same: a click on an icon changes one thing, and
+     used to draw the whole window again. */
+  const openFile = useCallback(
+    (path: string) => void openPath(path).catch((e) => toast.error("Could not open the file", hostErrorMessage(e))),
+    [toast],
+  );
+  const say = useCallback((msg: string) => toast.info(msg), [toast]);
+  const { setCollapsed } = sidebar;
+  const hideSidebar = useCallback(() => setCollapsed(true), [setCollapsed]);
+  const showSidebar = useCallback(() => setCollapsed(false), [setCollapsed]);
+  const home = useMemo(() => (
+    <button
+      type="button"
+      className="tabs__home"
+      aria-label="Project home"
+      aria-pressed={active === null}
+      title="Project home (Alt+Home)"
+      onClick={useDocs.getState().showHome}
+    >
+      <Icon name="home" size={15} />
+    </button>
+  ), [active]);
 
   return (
-    <div className={`app ${isMac && isTauri ? "app--mac" : ""}`}>
+    <div className={`app ${isMac && isTauri ? "app--mac" : ""}`} data-mode={desktop ? "desktop" : "terminal"}>
       <aside
         ref={sidebar.paneRef as React.Ref<HTMLElement>}
         className="app__sidebar"
@@ -405,12 +467,13 @@ function Shell() {
         aria-label="Sidebar"
       >
         <SideBar
+          desktop={desktop}
           onOpen={openFile}
           activePath={activeDoc?.path ?? undefined}
-          onRequestOpenFolder={() => runCommand("file.openFolder")}
-          onInfo={(msg) => toast.info(msg)}
-          onError={(title, detail) => toast.error(title, detail)}
-          onCollapse={() => sidebar.setCollapsed(true)}
+          onRequestOpenFolder={requestOpenFolder}
+          onInfo={say}
+          onError={toast.error}
+          onCollapse={hideSidebar}
         />
       </aside>
       <div
@@ -430,49 +493,35 @@ function Shell() {
 
       <main className="app__main">
         <TopBar
-          project={activeProject?.name ?? null}
-          folder={folder}
-          file={activeDoc?.name ?? null}
-          dirty={activeDoc?.dirty ?? false}
+          desktop={desktop}
+          project={desktop ? projectList.find((p) => p.id === threadProject)?.name ?? null : activeProject?.name ?? null}
+          folder={desktop ? null : folder}
+          file={desktop ? threadTitle ?? "New thread" : activeDoc?.name ?? null}
+          dirty={!desktop && (activeDoc?.dirty ?? false)}
           sidebarHidden={sidebar.collapsed}
-          onShowSidebar={() => sidebar.setCollapsed(false)}
+          onShowSidebar={showSidebar}
           commands={commands}
           >
-            {activeDoc && <ViewSwitch doc={activeDoc} />}
+            {desktop ? <ThreadActions /> : activeDoc && <ViewSwitch doc={activeDoc} />}
           </TopBar>
         {/* The terminal can fill this area, so it needs a box of its own. */}
-        <div className="app__work">
+        <div className="app__work" {...(desktop ? { inert: "" } : {})}>
           {order.length > 0 && (
             <Tabs
               tabs={tabList}
               activeId={active ?? ""}
               onSelect={useDocs.getState().setActive}
-              onClose={(id) => window.dispatchEvent(new CustomEvent("spark:tab:close:request", { detail: { id } }))}
+              onClose={requestCloseTab}
               onMove={useDocs.getState().moveTab}
-              before={(
-                <button
-                  type="button"
-                  className="tabs__home"
-                  aria-label="Project home"
-                  aria-pressed={active === null}
-                  title="Project home (Alt+Home)"
-                  onClick={useDocs.getState().showHome}
-                >
-                  <Icon name="home" size={15} />
-                </button>
-              )}
+              before={home}
             />
           )}
           <div className="app__editor">
-            {activeDoc && Surface ? (
+            {activeDoc ? (
               <>
                 {activeDoc.conflict && <ConflictBanner doc={activeDoc} />}
                 <div key={activeDoc.id + activeDoc.mode} className="app__surface" ref={surfaceRef}>
-                  <SurfaceBoundary doc={activeDoc}>
-                    <Suspense fallback={<div className="app__surface-loading">Opening {activeDoc.name}…</div>}>
-                      <Surface docId={activeDoc.id} />
-                    </Suspense>
-                  </SurfaceBoundary>
+                  <DocSurface doc={activeDoc} />
                 </div>
               </>
             ) : (
@@ -483,10 +532,12 @@ function Shell() {
           <TerminalDrawer />
         </div>
         {showStatus && activeDoc && <StatusBar doc={activeDoc} />}
+        {desktop && bootReady && <Desk />}
       </main>
 
       <SplashScreen ready={bootReady} />
       <Omnibox commands={commands} />
+      <ThreadDialogs />
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
       <OpenDialog />
       <ProjectSwitcher />

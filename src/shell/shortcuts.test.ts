@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { shortcutFor } from "./shortcuts";
+import { onDesk, shortcutFor } from "./shortcuts";
 
 const press = (key: string, mods: KeyboardEventInit = {}, target?: Element) => {
   const e = new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true, ...mods });
@@ -51,4 +51,14 @@ describe("shortcutFor", () => {
     area.setSelectionRange(3, 3);
     expect(press("k", {}, area)).toBe("view.search");
   });
+});
+
+it("the keys of tabs are the threads' in Desktop mode, and those of files do nothing", () => {
+  const desk = (key: string, mods?: KeyboardEventInit) => onDesk(press(key, mods)!);
+  expect(desk("n")).toBe("thread.new");
+  expect(desk("Tab")).toBe("thread.next");
+  expect(desk("w")).toBeNull();
+  expect(desk("s")).toBeNull();
+  expect(desk("k")).toBe("view.search");
+  expect(desk("d", { shiftKey: true })).toBe("view.mode");
 });

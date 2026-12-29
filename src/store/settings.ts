@@ -22,6 +22,13 @@ import type { PtyPrivilege } from "@bridge/pty";
 export type Density = "comfortable" | "compact";
 export type TerminalCursorStyle = "block" | "bar" | "underline";
 
+/** Terminal is files, tabs and shells. Desktop is threads with agents. */
+export type Mode = "terminal" | "desktop";
+
+export interface WorkspaceSettings {
+  mode: Mode;
+}
+
 export interface AppearanceSettings {
   density: Density;
   /** Multiplier applied to the --size-* type scale. */
@@ -50,12 +57,14 @@ export interface TerminalSettings {
 }
 
 export interface Settings {
+  workspace: WorkspaceSettings;
   appearance: AppearanceSettings;
   editor: EditorSettings;
   terminal: TerminalSettings;
 }
 
 export const DEFAULTS: Settings = {
+  workspace: { mode: "terminal" },
   appearance: { density: "comfortable", uiFontScale: 1 },
   editor: { fontSize: 13.5, tabSize: 2, wordWrap: true, lineNumbers: true },
   terminal: {
@@ -110,12 +119,14 @@ function clamp(n: number, [lo, hi]: readonly [number, number], fallback: number)
 
 function coerce(raw: unknown): Settings {
   const r = (raw ?? {}) as Partial<Settings>;
+  const w = (r.workspace ?? {}) as Partial<WorkspaceSettings>;
   const a = (r.appearance ?? {}) as Partial<AppearanceSettings>;
   const e = (r.editor ?? {}) as Partial<EditorSettings>;
   const t = (r.terminal ?? {}) as Partial<TerminalSettings>;
   const d = DEFAULTS;
 
   return {
+    workspace: { mode: w.mode === "desktop" ? "desktop" : "terminal" },
     appearance: {
       density: a.density === "compact" ? "compact" : "comfortable",
       uiFontScale: clamp(Number(a.uiFontScale), LIMITS.uiFontScale, d.appearance.uiFontScale),
@@ -216,6 +227,7 @@ interface SettingsState {
   settings: Settings;
   /** True once the Tauri-backed read has resolved (or been ruled out). */
   hydrated: boolean;
+  setMode: (mode: Mode) => void;
   setAppearance: (patch: Partial<AppearanceSettings>) => void;
   setEditor: (patch: Partial<EditorSettings>) => void;
   setTerminal: (patch: Partial<TerminalSettings>) => void;
@@ -246,6 +258,7 @@ export const useSettings = create<SettingsState>((set, get) => {
   return {
     settings: initial,
     hydrated: false,
+    setMode: (mode) => patch("workspace", { mode }),
     setAppearance: (p) => patch("appearance", p as Record<string, unknown>),
     setEditor: (p) => patch("editor", p as Record<string, unknown>),
     setTerminal: (p) => patch("terminal", p as Record<string, unknown>),

@@ -5,7 +5,7 @@
    `spark:projects:open` event: the project name in the top bar,
    Ctrl+Shift+E, or "All projects" in the sidebar.
    ============================================================ */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "@ui/Dialog";
 import { Input } from "@ui/Input";
 import { Button } from "@ui/Button";
@@ -37,7 +37,7 @@ export function relativeTime(then: number, now = Date.now()): string {
 
 const run = (id: string) => window.dispatchEvent(new CustomEvent("spark:command", { detail: { id } }));
 
-export default function ProjectSwitcher() {
+export default memo(function ProjectSwitcher() {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -251,4 +251,4 @@ export default function ProjectSwitcher() {
       </div>
     </Dialog>
   );
-}
+});

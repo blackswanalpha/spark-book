@@ -14,7 +14,7 @@
    pkexec/sudo. The OS collects the password on its own; the app
    never sees, stores or forwards a credential.
    ============================================================ */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Icon } from "@ui/Icon";
 import { DropdownContent, DropdownRoot, DropdownTrigger, type DropdownEntry } from "@ui/Dropdown";
@@ -321,6 +321,8 @@ function SessionSurfaces({
   onCwd: (id: string, cwd: string) => void;
   onBell?: (id: string) => void;
 }) {
+  const report = useRef({ onStatus, onTitle, onCwd, onBell });
+  report.current = { onStatus, onTitle, onCwd, onBell };
   return (
     <>
       {sessions.map((s) => (
@@ -332,27 +334,49 @@ function SessionSurfaces({
           aria-labelledby={`term-tab-${s.id}`}
           hidden={s.id !== activeId}
         >
-          <TerminalView
+          <SessionView
             // cwd and privilege are part of the session's identity: a
             // change to either is a different shell, and remounting stops
             // the view painting the previous session's grid for a frame.
             key={`${s.cwd}::${s.privilege}::${s.restartKey}`}
+            id={s.id}
             cwd={s.cwd}
             privilege={s.privilege}
             restartKey={s.restartKey}
             adopt={s.adopt}
             initialInput={s.initialInput}
             focusOnShow={focusOnShow}
-            onStatus={(st) => onStatus(s.id, st)}
-            onTitle={(t) => onTitle(s.id, t)}
-            onCwd={(c) => onCwd(s.id, c)}
-            onBell={() => onBell?.(s.id)}
+            report={report}
           />
         </div>
       ))}
     </>
   );
 }
+
+type Report = {
+  onStatus: (id: string, s: TerminalStatus) => void;
+  onTitle: (id: string, t: string | null) => void;
+  onCwd: (id: string, cwd: string) => void;
+  onBell?: (id: string) => void;
+};
+
+/** One shell. An agent writes its name again many times a second, and each
+    time used to draw every shell of every project. */
+const SessionView = memo(function SessionView({ id, report, ...view }: {
+  id: string;
+  report: React.MutableRefObject<Report>;
+} & Pick<React.ComponentProps<typeof TerminalView>, "cwd" | "privilege" | "restartKey" | "adopt" | "initialInput" | "focusOnShow">) {
+  return (
+    <TerminalView
+      {...view}
+      onStatus={(st) => report.current.onStatus(id, st)}
+      onTitle={(t) => report.current.onTitle(id, t)}
+      onCwd={(c) => report.current.onCwd(id, c)}
+      onBell={() => report.current.onBell?.(id)}
+    />
+  );
+});
 
 /* ---------- Drawer ---------- */
 
@@ -368,7 +392,7 @@ const EDITOR_MIN = 120;
  * switching projects may take a view away: a dev server started in one
  * project keeps running while you work in another.
  */
-export function TerminalDrawer() {
+export const TerminalDrawer = memo(function TerminalDrawer() {
   const open = useTerminal((s) => s.isOpen);
   const project = useTerminal((s) => s.project);
   const sessions = useTerminal((s) => s.sessions);
@@ -647,7 +671,7 @@ export function TerminalDrawer() {
       />
     </section>
   );
-}
+});
 
 /* ---------- Pop-out window ---------- */
 
