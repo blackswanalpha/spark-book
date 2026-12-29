@@ -78,7 +78,7 @@ export function whenLabel(date: string): string {
 
 /** What someone typed as a time, as "HH:MM", or null. */
 export function parseTime(typed: string): string | null {
-  const m = /^(\d{1,2})(?:[:.h ]?(\d\d))?\s*([ap])?\.?(?:m\.?)?$/i.exec(typed.trim());
+  const m = /^(\d{1,2})(?:[:.h ]?(\d\d))?\s*([ap])?\.?\s*(?:m\.?)?$/i.exec(typed.trim());
   if (!m) return null;
   let hour = Number(m[1]);
   const half = m[3]?.toLowerCase();
@@ -88,4 +88,11 @@ export function parseTime(typed: string): string | null {
   }
   const minute = Number(m[2] ?? 0);
   return hour < 24 && minute < 60 ? `${pad(hour)}:${pad(minute)}` : null;
+}
+
+/** A time in the field it is typed in: as written where the reader lives, if
+    that can be read back, and as "14:05" where it says "오후 2:05". */
+export function timeText(time: string): string {
+  const label = timeLabel(time);
+  return parseTime(label) === time ? label : time;
 }

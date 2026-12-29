@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { atDay, dayLabel, monthDays, parseTime, shiftDay, shiftMonth, todayIs } from "./when";
 
 describe("moving a post to another day", () => {
@@ -38,9 +38,21 @@ describe("days", () => {
   });
 });
 
+describe("a time in its field", () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+  it.each(["en-US", "de-DE", "es-CO", "ko-KR", "zh-TW", "ar-EG"])("can be read back in %s", async (locale) => {
+    const { DateTimeFormat } = Intl;
+    vi.stubGlobal("Intl", { ...Intl, DateTimeFormat: function (_: undefined, o: Intl.DateTimeFormatOptions) { return new DateTimeFormat(locale, o); } });
+    vi.resetModules();
+    const when = await import("./when");
+    for (const time of ["00:30", "09:05", "12:00", "14:05"]) expect(when.parseTime(when.timeText(time))).toBe(time);
+  });
+});
+
 describe("parseTime", () => {
   it.each([
     ["9", "09:00"], ["9:5", null], ["9:05", "09:05"], ["0930", "09:30"], ["21.30", "21:30"],
     ["9pm", "21:00"], ["12 am", "00:00"], ["12:15 PM", "12:15"], ["24:00", null], ["noon", null], ["", null], ["13pm", null],
+    ["2:05 p. m.", "14:05"], ["2:05\u202fp.\u00a0m.", "14:05"],
   ])("%s is %s", (typed, time) => expect(parseTime(typed)).toBe(time));
 });

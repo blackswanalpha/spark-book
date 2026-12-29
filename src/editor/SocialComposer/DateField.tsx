@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@ui/Button";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/Popover";
-import { atDay, dayOf, fullDayLabel, monthDays, monthLabel, parseTime, shiftDay, shiftMonth, timeLabel, timeOf, todayIs, weekdayLabel, whenLabel } from "./when";
+import { atDay, dayOf, fullDayLabel, monthDays, monthLabel, parseTime, shiftDay, shiftMonth, timeOf, timeText, todayIs, weekdayLabel, whenLabel } from "./when";
 
 interface PickerProps {
   value: string | null;
@@ -88,7 +88,7 @@ export function DatePicker({ value, onChange, onDone }: PickerProps) {
 }
 
 function TimeInput({ value, onChange, onDone }: { value: string; onChange: (time: string) => void; onDone: () => void }) {
-  const shown = value ? timeLabel(value) : "";
+  const shown = value ? timeText(value) : "";
   const [typed, setTyped] = useState(shown);
   const [bad, setBad] = useState(false);
   useEffect(() => { setTyped(shown); setBad(false); }, [shown]);
