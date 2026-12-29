@@ -73,13 +73,14 @@ button.turn__fold { cursor: pointer; border-radius: var(--radius-sm); }
 
 .tnote { display: flex; align-items: baseline; gap: 12px; font-size: var(--size-sm); color: var(--text-muted); }
 .tnote p { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: var(--lh-base); }
+.tnote strong { display: block; font-weight: 600; }
 .tnote.is-error { padding: 8px 12px; border-radius: var(--radius-md); background: color-mix(in srgb, var(--danger) 9%, var(--surface-1)); color: var(--text); }
 .desk__new .tnote { margin-bottom: 12px; }
 .desk__col > .tnote { margin-top: 12px; }
 .tnote .desk__link { flex: none; }
 
 /* The page of the Markdown editor, at the size of a conversation. */
-.prose.md-rendered { max-width: none; line-height: 1.62; overflow-wrap: anywhere; }
+.prose.md-rendered { max-width: none; margin: 0; line-height: 1.62; overflow-wrap: anywhere; }
 .prose > div > :first-child { margin-top: 0; }
 .prose > div > :last-child { margin-bottom: 0; }
 .prose > div + div { margin-top: 0.75em; }
@@ -163,16 +164,19 @@ button.turn__fold { cursor: pointer; border-radius: var(--radius-sm); }
 .nexts span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- Asks ---------- */
-.ask { margin-bottom: 10px; padding: 12px 14px; border: 1px solid var(--warning); border-radius: var(--radius-lg); background: var(--surface-1); animation: desk-in 160ms var(--ease-out); }
+/* As tall as leaves the thread in sight. What to press stays in view. */
+.ask { max-height: 62vh; margin-bottom: 10px; padding: 12px 14px 0; overflow-y: auto; scrollbar-width: thin; border: 1px solid var(--warning); border-radius: var(--radius-lg); background: var(--surface-1); animation: desk-in 160ms var(--ease-out); }
 .ask h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: var(--size-md); font-weight: 600; }
 .ask h3 svg { color: var(--warning); }
 .ask__title { margin: -2px 0 8px; font-size: var(--size-sm); color: var(--text-muted); overflow-wrap: anywhere; }
 .ask__why { margin-top: 8px; font-size: var(--size-sm); color: var(--text-muted); }
 .ask .diff { max-height: 260px; }
 .ask__plan { max-height: 40vh; overflow-y: auto; padding-right: 6px; }
-.ask__do { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+.ask > :last-child, .ask > form:last-child > :last-child { padding-bottom: 12px; }
+.ask__do { position: sticky; bottom: 0; display: flex; align-items: center; gap: 6px; margin-top: 4px; padding: 8px 0 12px; background: var(--surface-1); }
 .ask__do kbd { margin-left: auto; font-size: var(--size-xs); color: var(--text-muted); }
 .ask__field { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text); font-size: var(--size-sm); }
+.ask__field::placeholder { color: var(--text-muted); }
 .ask__q { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; border: 0; }
 .ask__q + .ask__q { margin-top: 14px; }
 .ask__q legend { margin-bottom: 8px; font-weight: 600; }

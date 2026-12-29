@@ -19,10 +19,10 @@ import { AGENTS } from "../agents";
 import { avatarIndex, initials } from "../projects/model";
 import { isMac } from "../shortcuts";
 import { AskCard } from "./AskCard";
-import { AccessChoice, Choice, Composer, modelEntries, modelName, readModel, useModels } from "./Composer";
+import { AccessChoice, Choice, Composer, ModelChoice } from "./Composer";
 import { showShell, signIn, threadInTerminal } from "./mode";
 import { ThreadBoundary } from "./ThreadBoundary";
-import { ThreadDialogs, askToDelete, askToRename } from "./ThreadDialogs";
+import { askToDelete, askToRename } from "./ThreadDialogs";
 import { Doing, TurnView } from "./TurnView";
 import { useBranches } from "./useBranches";
 import "./Desk.css";
@@ -62,9 +62,6 @@ function NewThread() {
   const { agent, model, access } = useThreads((s) => s.last);
   const draft = useThreads((s) => s.draft);
   const { setLast, setDraft } = useThreads.getState();
-  const claude = useModels("claude");
-  const codex = useModels("codex");
-  const models = agent === "claude" ? claude : codex;
   const [found, look] = useFound(agent);
   const branch = useBranches(useMemo(() => (project ? [project.rootPath] : []), [project]), projectGitBranches)[project?.rootPath ?? ""];
 
@@ -116,21 +113,20 @@ function NewThread() {
         onSend={(text) => void newThread({ project: project.id, root: project.rootPath, agent, model, access }, text)}
       >
         <Choice
-          name="Agent and model"
-          label={modelName(agent, model, models)}
+          name="Agent"
+          label={name}
           entries={[
-            ...modelEntries("claude", agent === "claude" ? model : "-", claude),
-            { separator: true, id: "s1" },
-            ...modelEntries("codex", agent === "codex" ? model : "-", codex),
-            { separator: true, id: "s2" },
-            ...AGENTS.filter((a) => !(a.id in ADAPTERS)).map((a) => ({ id: `term:${a.id}`, label: a.name, icon: "terminal", hint: "Opens in a terminal" })),
+            ...Object.values(ADAPTERS).map((a) => ({ id: a.id, label: a.name, checked: a.id === agent })),
+            { separator: true, id: "s" },
+            ...AGENTS.filter((a) => !(a.id in ADAPTERS)).map((a) => ({ id: a.id, label: a.name, icon: "terminal", hint: "Opens in a terminal" })),
           ]}
           onSelect={(id) => {
-            const other = AGENTS.find((a) => id === `term:${a.id}`);
+            const other = AGENTS.find((a) => a.id === id && !(id in ADAPTERS));
             if (other) void showShell(project.rootPath, other.name, other.command);
-            else setLast(readModel(id));
+            else if (id !== agent) setLast({ agent: id as AgentId, model: null });
           }}
         />
+        <ModelChoice agent={agent} model={model} onChange={(m) => setLast({ model: m })} />
         <AccessChoice agent={agent} access={access} onChange={(a) => setLast({ access: a })} />
       </Composer>
       <p className="desk__where">{project.rootPath}{branch && <span><Icon name="git-branch" size={12} />{branch}</span>}</p>
@@ -171,7 +167,6 @@ function useEnd(what: unknown) {
 function ThreadView({ info }: { info: ThreadInfo }) {
   const { id, root, agent, model, access } = info;
   const { thread, running, queue, error } = useTalks((s) => s.talks[id]) ?? NO_TALK;
-  const models = useModels(agent);
   const { change } = useThreads.getState();
   const name = ADAPTERS[agent].name;
   const working = isWorking(thread);
@@ -210,7 +205,11 @@ function ThreadView({ info }: { info: ThreadInfo }) {
               <Doing since={info.updated} label={running && thread.ready ? "Sending" : `Starting ${name}`} />
             </article>
           ))}
-          {error && <div className="tnote is-error" role="alert"><p>{error}</p></div>}
+          {error && (
+            <div className="tnote is-error" role="alert">
+              <p>{!running && info.draft && <strong>{name} did not start. Your message is back in the box.</strong>}{error}</p>
+            </div>
+          )}
         </div>
       </div>
       <div className="desk__foot">
@@ -245,7 +244,7 @@ function ThreadView({ info }: { info: ThreadInfo }) {
           working={working || queue.length > 0}
           placeholder={working ? "Say what comes after this" : `Reply to ${name}`}
         >
-          <Choice name="Model" label={modelName(agent, model, models)} entries={modelEntries(agent, model, models)} onSelect={(m) => adjustThread(id, { model: readModel(m).model })} />
+          <ModelChoice named agent={agent} model={model} onChange={(m) => adjustThread(id, { model: m })} />
           <AccessChoice agent={agent} access={access} onChange={(a: Access) => adjustThread(id, { access: a })} />
         </Composer>
       </div>
@@ -287,7 +286,6 @@ export const Desk = memo(function Desk() {
   return (
     <section className="desk" aria-label="Desktop mode">
       {info ? <ThreadBoundary key={info.id} id={info.id}><ThreadView info={info} /></ThreadBoundary> : <NewThread />}
-      <ThreadDialogs />
     </section>
   );
 });

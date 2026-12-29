@@ -55,6 +55,7 @@ import ProjectSwitcher from "@shell/ProjectSwitcher";
 import { ProjectDialogs } from "@shell/ProjectDialogs";
 import ProjectPicker from "@shell/project/ProjectPicker";
 import { Desk, ThreadActions } from "@shell/desk/Desk";
+import { ThreadDialogs, mayEndAgents } from "@shell/desk/ThreadDialogs";
 import { mode, useDesktop } from "@shell/desk/mode";
 import { flushThreads, useThreads } from "@store/threads";
 import { bootThreads, setLooking } from "./agents/runtime";
@@ -209,6 +210,7 @@ function Shell() {
     // was saved until now, so the question comes after.
     flushSurfaces();
     await written();
+    if (!(await mayEndAgents())) return false;
     if (!(await mayDrop(() => Object.values(useDocs.getState().docs), context))) return false;
     // What is still unsaved was let go.
     await dropDrafts();
@@ -492,7 +494,7 @@ function Shell() {
       <main className="app__main">
         <TopBar
           desktop={desktop}
-          project={desktop && threadProject ? projectList.find((p) => p.id === threadProject)?.name ?? null : activeProject?.name ?? null}
+          project={desktop ? projectList.find((p) => p.id === threadProject)?.name ?? null : activeProject?.name ?? null}
           folder={desktop ? null : folder}
           file={desktop ? threadTitle ?? "New thread" : activeDoc?.name ?? null}
           dirty={!desktop && (activeDoc?.dirty ?? false)}
@@ -535,6 +537,7 @@ function Shell() {
 
       <SplashScreen ready={bootReady} />
       <Omnibox commands={commands} />
+      <ThreadDialogs />
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
       <OpenDialog />
       <ProjectSwitcher />

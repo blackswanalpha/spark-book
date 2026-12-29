@@ -184,8 +184,8 @@ describe("the box in a thread", () => {
   });
 
   it("shows why a message could not be sent, with the message back in it", () => {
-    show({}, { draft: "Fix the sync" }, { error: "env: no such file" });
-    expect(screen.getByRole("alert").textContent).toBe("env: no such file");
+    show({}, { draft: "Fix the sync" }, { running: false, error: "env: no such file" });
+    expect(screen.getByRole("alert").textContent).toBe("Claude did not start. Your message is back in the box.env: no such file");
     expect(box().value).toBe("Fix the sync");
   });
 });

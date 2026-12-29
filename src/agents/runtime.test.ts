@@ -9,6 +9,8 @@ const host = vi.hoisted(() => ({
   started: [] as string[][],
   refuse: null as null | string,
   diesAtOnce: false,
+  /** Lines given to the agent that it has not been heard to take. */
+  held: null as null | (() => void)[],
 }));
 const bookOf = (id: string) => {
   if (!host.books.has(id)) host.books.set(id, { lines: [], next: 0, running: false, open: false });
@@ -32,7 +34,8 @@ vi.mock("@bridge/agents", () => ({
   },
   agentSend: async (id: string, text: string) => {
     if (!bookOf(id).open) throw new Error("the agent is not running");
-    add(id, "in", JSON.parse(text));
+    if (host.held) host.held.push(() => add(id, "in", JSON.parse(text)));
+    else add(id, "in", JSON.parse(text));
   },
   agentClose: async (id: string) => { if (bookOf(id).running) add(id, "end", { code: 0, stopped: false, stderr: "" }); },
   agentStop: async (id: string) => { if (bookOf(id).running) add(id, "end", { code: null, stopped: true, stderr: "" }); },
@@ -60,7 +63,7 @@ async function load() {
 beforeEach(async () => {
   vi.useFakeTimers();
   localStorage.clear();
-  Object.assign(host, { books: new Map(), started: [], refuse: null, diesAtOnce: false });
+  Object.assign(host, { books: new Map(), started: [], refuse: null, diesAtOnce: false, held: null });
   await load();
 });
 afterEach(() => vi.useRealTimers());
@@ -129,6 +132,26 @@ describe("a thread", () => {
     expect(host.started).toHaveLength(1);
     expect(info(id)).toMatchObject({ stand: "failed", draft: "One" });
     expect(talk(id).error).toBe("bad flag");
+  });
+
+  it("is stopped as it begins when the message was on its way already", async () => {
+    const id = await rt.newThread(NEW, "First");
+    await settle();
+    add(id, "out", DONE);
+    await settle();
+    host.held = [];
+    const sent = rt.sendMessage(id, "Second");
+    await settle();
+    rt.stopThread(id);
+    // It was handed over, so it is not back in the box as well.
+    expect(info(id).draft).toBe("");
+    const held = host.held;
+    host.held = null;
+    held.forEach((go) => go());
+    await sent;
+    await settle();
+    expect(asked(id)).toEqual(["First", "Second"]);
+    expect(bookOf(id).lines.some((l) => l.way === "in" && l.text.includes('"interrupt"'))).toBe(true);
   });
 
   it("stops the turn, and gives back what was still to be said", async () => {

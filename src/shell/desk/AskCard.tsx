@@ -96,6 +96,9 @@ function Questions({ ask, onReply }: Props<"question">) {
     const mine = own[q.id]?.trim();
     return mine ? (q.many ? [...(c[q.id] ?? []), mine] : [mine]) : c[q.id] ?? [];
   };
+  // With one question and one answer to give, the click is the answer.
+  const atOnce = ask.questions.length === 1 && !ask.questions[0].many;
+  const written = Object.values(own).some((t) => t.trim());
   const whole = ask.questions.every((q) => answerTo(q).length);
   const send = (c = chosen) => onReply({ answers: Object.fromEntries(ask.questions.map((q) => [q.id, answerTo(q, c)])) });
   const choose = (q: Question, label: string) => {
@@ -103,15 +106,14 @@ function Questions({ ask, onReply }: Props<"question">) {
     const next = { ...chosen, [q.id]: !q.many ? [label] : was.includes(label) ? was.filter((l) => l !== label) : [...was, label] };
     setChosen(next);
     setOwn({ ...own, ...(q.many ? {} : { [q.id]: "" }) });
-    // With one question and one answer to give, the click is the answer.
-    if (ask.questions.length === 1 && !q.many) onReply({ answers: { [q.id]: [label] } });
+    if (atOnce) onReply({ answers: { [q.id]: [label] } });
   };
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (whole) send(); }}>
       {ask.questions.map((q) => (
         <One key={q.id} q={q} chosen={chosen[q.id] ?? []} own={own[q.id] ?? ""} onChoose={(l) => choose(q, l)} onOwn={(t) => setOwn({ ...own, [q.id]: t })} />
       ))}
-      <div className="ask__do"><Button type="submit" variant="primary" size="sm" disabled={!whole}>Answer</Button></div>
+      {(!atOnce || written) && <div className="ask__do"><Button type="submit" variant="primary" size="sm" disabled={!whole}>Answer</Button></div>}
     </form>
   );
 }

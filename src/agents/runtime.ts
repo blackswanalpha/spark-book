@@ -65,13 +65,15 @@ interface Behind {
   starting: boolean;
   /** The first message in the queue is on its way. */
   sent: boolean;
+  /** The user stopped it while it was. It ends as soon as it can be told to. */
+  stop: boolean;
   /** It was told that nothing more comes, so its end is no surprise. */
   letGo: boolean;
 }
 const behind = new Map<string, Behind>();
 function behindOf(id: string): Behind {
   let b = behind.get(id);
-  if (!b) behind.set(id, (b = { next: 0, early: null, opening: null, again: false, starting: false, sent: false, letGo: false }));
+  if (!b) behind.set(id, (b = { next: 0, early: null, opening: null, again: false, starting: false, sent: false, stop: false, letGo: false }));
   return b;
 }
 
@@ -116,7 +118,11 @@ function take(id: string, lines: Line[], live: boolean) {
     giveBack(id);
   }
   note(id, thread, lines[lines.length - 1].t);
-  if (isWorking(thread)) return;
+  if (isWorking(thread)) {
+    if (b.stop && adapter.interrupt(thread).length) { b.stop = false; stopThread(id); }
+    return;
+  }
+  if (!b.sent) b.stop = false;
   if (talk(id).running) b.idle = setTimeout(() => letGo(id), IDLE);
   void deliver(id);
 }
@@ -126,13 +132,14 @@ function endedWith(lines: Line[]): string {
   return str(end?.stderr) || "The agent ended before it took the message.";
 }
 
-/** Messages that wait go back to where they were typed. */
-function giveBack(id: string) {
+/** Messages that wait go back to where they were typed, but for the first
+    `keep`, which the agent has. */
+function giveBack(id: string, keep = 0) {
   const { queue } = talk(id);
   const info = useThreads.getState().get(id);
-  if (!queue.length || !info) return;
-  put(id, { queue: [] });
-  useThreads.getState().change(id, { draft: [...queue, info.draft].filter(Boolean).join("\n\n") });
+  if (queue.length <= keep || !info) return;
+  put(id, { queue: queue.slice(0, keep) });
+  useThreads.getState().change(id, { draft: [...queue.slice(keep), info.draft].filter(Boolean).join("\n\n") });
 }
 
 function letGo(id: string) {
@@ -313,8 +320,10 @@ export function stopThread(id: string) {
   const { thread } = talk(id);
   if (!info) return;
   // What was still to be said goes back too, or it would start another turn.
-  giveBack(id);
+  const b = behindOf(id);
+  giveBack(id, b.sent ? 1 : 0);
   if (!isWorking(thread)) {
+    if (b.sent) { b.stop = true; return; }
     useThreads.getState().change(id, { stand: lastTurn(thread)?.how ?? "stopped" });
     return;
   }

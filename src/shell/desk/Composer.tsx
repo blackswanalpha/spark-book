@@ -27,26 +27,27 @@ export function Choice({ label, icon, name, entries, onSelect }: {
   );
 }
 
-const ofDefault = (models: Model[]) => models.find((m) => m.id === "default");
-
-export function modelName(agent: AgentId, model: string | null, models: Model[]): string {
-  if (!model) return ADAPTERS[agent].name;
-  return `${ADAPTERS[agent].name} · ${models.find((m) => m.id === model)?.name ?? model}`;
-}
-
-/** The models of an agent. Null is its default. */
-export function modelEntries(agent: AgentId, model: string | null, models: Model[]): DropdownEntry[] {
-  return [
-    { id: `${agent}:`, label: `${ADAPTERS[agent].name}, default model`, hint: ofDefault(models)?.about || undefined, checked: !model },
-    ...models.filter((m) => m.id !== "default").map((m) => ({ id: `${agent}:${m.id}`, label: m.name, checked: m.id === model })),
-  ];
-}
-export const readModel = (id: string): { agent: AgentId; model: string | null } => {
-  const at = id.indexOf(":");
-  return { agent: id.slice(0, at) as AgentId, model: id.slice(at + 1) || null };
-};
-export const useModels = (agent: AgentId): Model[] => useTalks((s) => s.models[agent]) ?? NONE;
 const NONE: Model[] = [];
+
+/** The model a thread talks to. Null is what the agent takes by itself. */
+export function ModelChoice({ agent, model, named = false, onChange }: {
+  agent: AgentId; model: string | null; named?: boolean; onChange: (model: string | null) => void;
+}) {
+  const models = useTalks((s) => s.models[agent]) ?? NONE;
+  const { name } = ADAPTERS[agent];
+  const chosen = model === null ? null : models.find((m) => m.id === model)?.name ?? model;
+  return (
+    <Choice
+      name="Model"
+      label={named ? [name, chosen].filter(Boolean).join(" · ") : chosen ?? "Default model"}
+      entries={[
+        { id: "", label: "Default model", hint: models.find((m) => m.id === "default")?.about || `What ${name} is set to`, checked: model === null },
+        ...models.filter((m) => m.id !== "default").map((m) => ({ id: m.id, label: m.name, checked: m.id === model })),
+      ]}
+      onSelect={(id) => onChange(id || null)}
+    />
+  );
+}
 
 export function AccessChoice({ agent, access, onChange }: { agent: AgentId; access: Access; onChange: (a: Access) => void }) {
   const levels = ADAPTERS[agent].access;

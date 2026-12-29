@@ -1,5 +1,8 @@
 .modes { flex: none; display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-md); background: var(--surface-3); }
-.modes--side { margin: 4px 8px 0; }
+.modes--side { margin: 4px 8px 0; container-type: inline-size; }
+.modes svg { flex: none; }
+/* A slim sidebar has room for the words or the icons. */
+@container (max-width: 200px) { .modes--side svg { display: none; } }
 .modes--bar { margin: 0 4px; }
 .modes > button {
   position: relative;
