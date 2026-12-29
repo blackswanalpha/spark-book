@@ -4,7 +4,7 @@
    The `*.post.md` files of a project, by status or by day. Moving a post
    changes that one field of its file.
    ============================================================ */
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
@@ -68,6 +68,7 @@ export function PostsBoard({ root, paths, onCreate }: PostsBoardProps) {
   const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === "calendar" ? "calendar" : "board"));
   const [said, setSaid] = useState("");
   const el = useRef<HTMLDivElement>(null);
+  const id = useId();
   useWidthSteps(el, WIDTHS);
   const refocus = useRef<string | null>(null);
 
@@ -150,7 +151,7 @@ export function PostsBoard({ root, paths, onCreate }: PostsBoardProps) {
   };
 
   const show = (next: View) => {
-    flushSync(() => setView(next));
+    flushSync(() => { setView(next); setTurned({ times: 0, by: 0 }); });
     localStorage.setItem(VIEW_KEY, next);
     if (next === "calendar") el.current?.querySelector("[data-today]")?.scrollIntoView?.({ block: "nearest" });
   };
@@ -196,7 +197,7 @@ export function PostsBoard({ root, paths, onCreate }: PostsBoardProps) {
         <div className="pb__switch" role="group" aria-label="View">
           {(["board", "calendar"] as const).map((v) => (
             <button key={v} type="button" aria-pressed={view === v} onClick={() => show(v)}>
-              {view === v && <motion.i className="pb__chosen" {...chosenMark("posts-view")} />}
+              {view === v && <motion.i className="pb__chosen" {...chosenMark(id)} />}
               <Icon name={v} size={14} />{v === "board" ? "Board" : "Calendar"}
             </button>
           ))}
@@ -227,6 +228,14 @@ interface ViewProps {
   onCreate: PostsBoardProps["onCreate"];
 }
 
+/** How many posts there are. It ticks when that changes, not when it opens. */
+function Count({ of }: { of: number }) {
+  const kept = useRef({ of, changes: 0 });
+  if (kept.current.of !== of) kept.current = { of, changes: kept.current.changes + 1 };
+  const { changes } = kept.current;
+  return <span key={changes} className="pb-col__count" data-changed={changes || undefined}>{of}</span>;
+}
+
 function Board({ entries, loaded, card, dropProps, onCreate, older, onOlder }: ViewProps & { older: boolean; onOlder: () => void }) {
   return (
     <div className="pb-board">
@@ -239,7 +248,7 @@ function Board({ entries, loaded, card, dropProps, onCreate, older, onOlder }: V
             <header className="pb-col__head">
               <Icon name={STATUS_ICON[status]} size={14} />
               <h3>{label}</h3>
-              {loaded && <span key={posts.length} className="pb-col__count">{posts.length}</span>}
+              {loaded && <Count of={posts.length} />}
               {onCreate && (
                 <Button size="sm" variant="icon" icon="plus" aria-label={`New post in ${label}`} title={`New post in ${label}`} onClick={() => onCreate({ status })} />
               )}
@@ -295,7 +304,7 @@ function Month({ entries, loaded, card, dropProps, onCreate, month, setMonth, tu
   return (
     <div className="pb-month">
       <section className="pb-tray" aria-label="Unscheduled" data-empty={undated.length === 0 || undefined} {...dropProps("day:")}>
-        <h3>Unscheduled {loaded && <span key={undated.length} className="pb-col__count">{undated.length}</span>}</h3>
+        <h3>Unscheduled {loaded && <Count of={undated.length} />}</h3>
         {undated.length > 0
           ? <div className="pb-tray__cards">{undated.map((e) => card(e, "day"))}</div>
           : loaded && <p className="pb__quiet">Drop a post here to clear its date.</p>}
