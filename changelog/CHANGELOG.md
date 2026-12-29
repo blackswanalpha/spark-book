@@ -8,6 +8,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+### Changed
+
+- **The opening screen slides off to the right when your session is ready**, and the app shows from the left. It faded out.
+
 ---
 
 ## [0.14.0] — 2026-12-29
