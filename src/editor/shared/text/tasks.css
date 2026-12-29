@@ -1,24 +1,9 @@
-/* The box of a task, in the Markdown preview and in rich text. Drawn here
-   because WebKitGTK draws its own white in the dark themes. */
+/* The box of a task, in the Markdown preview and in rich text. */
 .task > input, .task > p:first-child > input, .task__box input {
-  -webkit-appearance: none;
-  appearance: none;
-  box-sizing: border-box;
   width: 1em;
   height: 1em;
   margin: 0;
   border: 1px solid var(--border-strong);
   border-radius: 3px;
 }
-.task > input:checked, .task > p:first-child > input:checked, .task__box input:checked {
-  border-color: var(--accent);
-  background: var(--accent);
-}
-.task input:checked::before {
-  content: "";
-  display: block;
-  width: 100%;
-  height: 100%;
-  background: var(--accent-fg);
-  clip-path: polygon(20% 48%, 11% 58%, 41% 87%, 90% 25%, 80% 16%, 41% 67%);
-}
+.task > input:checked, .task > p:first-child > input:checked, .task__box input:checked { border-color: var(--accent); }

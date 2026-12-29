@@ -885,29 +885,7 @@
 /* Together with its mark on the timeline. */
 .mp-note.is-fresh .mp-note__time { animation: m-tick var(--t-slow) var(--ease-out); transform-origin: 0 50%; }
 .mp-note.is-ticked > input[type="checkbox"] { animation: m-tick var(--t-med) var(--ease-out); }
-/* Drawn here: WebKitGTK leaves an empty box white in some dark themes. */
-.mp-note > input[type="checkbox"] {
-  -webkit-appearance: none;
-  appearance: none;
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 14px;
-  height: 14px;
-  margin: 9px 4px 0 0;
-  border: 1.5px solid var(--text-muted);
-  border-radius: 4px;
-}
-.mp-note > input[type="checkbox"]:checked { border-color: var(--accent); background: var(--accent); }
-.mp-note > input[type="checkbox"]:checked::after {
-  content: "";
-  width: 4px;
-  height: 7px;
-  margin-top: -2px;
-  border: solid var(--on-accent);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
-}
+.mp-note > input[type="checkbox"] { margin: 9px 4px 0 0; }
 .mp-note__go {
   display: flex;
   flex: 1;
