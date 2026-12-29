@@ -134,12 +134,13 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
     ));
   }, [file]);
 
-  /** Write an edit to the document. Returns the scene as the file has it now. */
-  const commit = useCallback((edit: Edit): AnimScene => {
+  /** Write an edit to the document. Returns the scene as the file has it now.
+      Edits in a row with the same `run` are one undo step. */
+  const commit = useCallback((edit: Edit, run?: string): AnimScene => {
     const text = writeScene(rawRef.current, edit(sceneRef.current));
     rawRef.current = text;
     sceneRef.current = parseScene(text)!;
-    setRaw(docId, text);
+    setRaw(docId, text, run);
     return sceneRef.current;
   }, [docId, setRaw]);
 
@@ -155,8 +156,8 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
     if (done && keep) commit(done);
   }, [commit]);
 
-  const patchLayer = useCallback((id: string, fn: (l: AnimLayer) => AnimLayer) => {
-    commit((sc) => withLayer(sc, id, fn));
+  const patchLayer = useCallback((id: string, fn: (l: AnimLayer) => AnimLayer, run?: string) => {
+    commit((sc) => withLayer(sc, id, fn), run && `${run} ${id}`);
   }, [commit]);
 
   /* ==============================================================
@@ -228,7 +229,7 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
   }, [autoKey, time, file.fps]);
 
   const applyProp = useCallback((layerId: string, prop: AnimProp, value: number | string) => {
-    patchLayer(layerId, (l) => setProps(l, { [prop]: value }));
+    patchLayer(layerId, (l) => setProps(l, { [prop]: value }), prop);
   }, [patchLayer, setProps]);
 
   const toggleKeyAt = useCallback((layerId: string, prop: AnimProp) => {
@@ -479,24 +480,24 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
     <>
       <label className="anim__field"><span>Duration</span>
         <NumberField min={100} max={600000} step={100} value={scene.duration}
-          onChange={(duration) => commit((sc) => ({ ...sc, duration }))} />
+          onChange={(duration) => commit((sc) => ({ ...sc, duration }), "duration")} />
         <em>ms</em>
       </label>
       <label className="anim__field"><span>FPS</span>
         <NumberField min={1} max={120} value={scene.fps}
-          onChange={(fps) => commit((sc) => ({ ...sc, fps }))} />
+          onChange={(fps) => commit((sc) => ({ ...sc, fps }), "fps")} />
       </label>
       <label className="anim__field"><span>Stage</span>
         <NumberField min={16} max={8192} value={scene.width}
           aria-label="Stage width"
-          onChange={(width) => commit((sc) => ({ ...sc, width }))} />
+          onChange={(width) => commit((sc) => ({ ...sc, width }), "width")} />
         <em>×</em>
         <NumberField min={16} max={8192} value={scene.height}
           aria-label="Stage height"
-          onChange={(height) => commit((sc) => ({ ...sc, height }))} />
+          onChange={(height) => commit((sc) => ({ ...sc, height }), "height")} />
       </label>
       <ColorField label="Stage background" value={normalizeHex(scene.background)}
-        onChange={(background) => commit((sc) => ({ ...sc, background }))} />
+        onChange={(background) => commit((sc) => ({ ...sc, background }), "background")} />
     </>
   );
 
@@ -585,7 +586,7 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
                   aria-label={`Name of ${l.name}`}
                   onClick={(e) => e.stopPropagation()}
                   onFocus={() => setSelectedId(l.id)}
-                  onChange={(e) => patchLayer(l.id, (x) => ({ ...x, name: e.target.value }))} />
+                  onChange={(e) => patchLayer(l.id, (x) => ({ ...x, name: e.target.value }), "name")} />
                 {!isDrawn(l) && <small className="anim__layerkind">{l.kind}, not drawn</small>}
               </li>
             ))}
@@ -703,11 +704,11 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
                 <>
                   <label className="anim__field anim__field--stack"><span>Text</span>
                     <input type="text" value={selected.style.text}
-                      onChange={(e) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, text: e.target.value } }))} />
+                      onChange={(e) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, text: e.target.value } }), "text")} />
                   </label>
                   <label className="anim__field"><span>Size</span>
                     <NumberField min={4} max={400} value={selected.style.fontSize}
-                      onChange={(fontSize) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, fontSize } }))} />
+                      onChange={(fontSize) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, fontSize } }), "fontSize")} />
                   </label>
                   <label className="anim__field"><span>Weight</span>
                     <select value={selected.style.fontWeight}
@@ -721,7 +722,7 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
               {selected.kind === "rect" && (
                 <label className="anim__field"><span>Radius</span>
                   <NumberField min={0} max={400} value={selected.style.radius}
-                    onChange={(radius) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, radius } }))} />
+                    onChange={(radius) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, radius } }), "radius")} />
                 </label>
               )}
 
@@ -736,11 +737,11 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
 
               <div className="anim__field"><span>Stroke</span>
                 <ColorField label="Stroke colour" value={normalizeHex(selected.style.stroke)}
-                  onChange={(stroke) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, stroke } }))} />
+                  onChange={(stroke) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, stroke } }), "stroke")} />
               </div>
               <label className="anim__field"><span>Stroke width</span>
                 <NumberField min={0} max={80} value={selected.style.strokeWidth}
-                  onChange={(strokeWidth) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, strokeWidth } }))} />
+                  onChange={(strokeWidth) => patchLayer(selected.id, (l) => ({ ...l, style: { ...l.style, strokeWidth } }), "strokeWidth")} />
               </label>
 
               <div className="anim__divider" aria-hidden />

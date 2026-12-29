@@ -399,6 +399,27 @@ describe("streamed documents (video, audio)", () => {
 });
 
 describe("undo history", () => {
+  it("takes changes in a row with one name as one step, until a pause or another change", () => {
+    vi.useFakeTimers();
+    try {
+      const id = useDocs.getState().open({ name: "a.svg", raw: "0" });
+      const set = (raw: string, run?: string) => useDocs.getState().setRaw(id, raw, run);
+      const steps = () => useDocs.getState().history[id].past.map((p) => p.raw);
+      for (const raw of ["1", "12", "120"]) { set(raw, "width"); vi.advanceTimersByTime(300); }
+      expect(steps()).toEqual(["0"]);
+      set("red", "fill");
+      set("moved");
+      set("121", "width");
+      vi.advanceTimersByTime(1000);
+      set("122", "width");
+      expect(steps()).toEqual(["0", "120", "red", "moved", "121"]);
+      useDocs.getState().undo(id);
+      // What comes after an undo is a step of its own.
+      set("123", "width");
+      expect(steps()).toEqual(["0", "120", "red", "moved", "121"]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("does not hold a hundred copies of a large file", () => {
     useDocs.setState({ docs: {}, order: [], active: null, history: {} });
     const big = "x".repeat(3_000_000);

@@ -60,7 +60,7 @@ export function SvgEditor({ docId }: { docId: string }) {
   useUndoKeys(rootRef, docId);
 
   /** The one way this surface writes, called only from what the user does. */
-  const edit = useCallback((next: string) => setRaw(docId, next), [docId, setRaw]);
+  const edit = useCallback((next: string, run?: string) => setRaw(docId, next, run), [docId, setRaw]);
 
   const addShape = (kind: SvgShapeKind) => {
     if (!file) return;
@@ -92,7 +92,7 @@ export function SvgEditor({ docId }: { docId: string }) {
       const unit = 10 ** Math.round(Math.log10(Math.max(w, h) / 500)) * (e.shiftKey ? 10 : 1);
       const by = inParentUnits(drawing, selected, way[0] * unit * view.zoom, way[1] * unit * view.zoom);
       const attrs = by && moveBy(selected, ...by);
-      if (attrs) edit(setAttrs(source, selected.at, attrs));
+      if (attrs) edit(setAttrs(source, selected.at, attrs), `move ${selected.key}`);
     } else return;
     e.preventDefault();
   };
@@ -156,10 +156,10 @@ export function SvgEditor({ docId }: { docId: string }) {
 
           <Properties doc={file} node={selected} element={selected ? drawing?.elements.get(selected.key) : undefined}
             moving={move && move.key === selected?.key ? move.attrs : {}}
-            onAttrs={(attrs) => { if (selected) edit(setAttrs(source, selected.at, attrs)); }}
-            onPaint={(name, value) => { if (selected) edit(setPaint(source, file, selected, name, value)); }}
-            onText={(text) => { if (selected) edit(setText(source, selected.at, text)); }}
-            onViewBox={(viewBox) => edit(setAttrs(source, file.at, { viewBox }))}
+            onAttrs={(attrs) => { if (selected) edit(setAttrs(source, selected.at, attrs), `${Object.keys(attrs)} ${selected.key}`); }}
+            onPaint={(name, value) => { if (selected) edit(setPaint(source, file, selected, name, value), `${name} ${selected.key}`); }}
+            onText={(text) => { if (selected) edit(setText(source, selected.at, text), `text ${selected.key}`); }}
+            onViewBox={(viewBox) => edit(setAttrs(source, file.at, { viewBox }), "viewBox")}
             onRaise={raiseSelected} />
         </div>
       )}
