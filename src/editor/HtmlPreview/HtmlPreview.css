@@ -36,6 +36,7 @@
   border-bottom: 1px solid var(--border);
   font-size: var(--size-xs, 12px);
   overflow-x: auto;
+  animation: m-drop var(--t-med) var(--ease-out);
 }
 .html-preview__warnings ul { margin: 0; padding-left: 16px; }
 .html-preview__split {
@@ -55,6 +56,7 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  animation: m-left var(--t-med) var(--ease-out);
 }
 .html-preview__code[hidden] { display: none; }
 .html-preview__frame-wrap {
