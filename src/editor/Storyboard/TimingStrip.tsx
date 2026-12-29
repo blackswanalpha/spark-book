@@ -7,6 +7,9 @@ export interface LengthPreview { index: number; seconds: number }
 
 interface Drag { index: number; x: number; from: number; pxPerSecond: number; span: number; seconds: number }
 
+/** Pixels around the place it was taken where an edge is not being pulled. */
+const SLACK = 3;
+
 const tenth = (n: number) => Math.max(0.1, Math.round(n * 10) / 10);
 
 export function TimingStrip({ shots, target, selected, onGo, onPreview, onResize }: {
@@ -67,8 +70,9 @@ export function TimingStrip({ shots, target, selected, onGo, onPreview, onResize
   };
   const onMove = (e: PointerEvent) => {
     const d = drag.current;
-    if (!d || e.clientX === d.x && d.seconds === d.from) return;
-    const seconds = tenth(d.from + (e.clientX - d.x) / d.pxPerSecond);
+    if (!d) return;
+    const by = e.clientX - d.x;
+    const seconds = Math.abs(by) < SLACK ? d.from : tenth(d.from + by / d.pxPerSecond);
     if (seconds === d.seconds) return;
     d.seconds = seconds;
     onPreview({ index: d.index, seconds });

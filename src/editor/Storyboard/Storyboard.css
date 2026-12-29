@@ -192,7 +192,7 @@
 .shots-strip__shot[data-estimated][data-selected] button { border-color: var(--accent-fg); }
 .shots .shots-strip__shot button:focus-visible { border-radius: 4px; box-shadow: inset 0 0 0 2px var(--accent-fg); }
 /* Neither is drawn in a shot with no room for it: the width falls to 0. */
-.shots-strip__number { max-width: clamp(0px, (100cqw - 22px) * 99, 100%); overflow: hidden; font-variant-numeric: tabular-nums; }
+.shots-strip__number { flex: none; max-width: clamp(0px, (100cqw - 22px) * 99, 100%); overflow: hidden; font-variant-numeric: tabular-nums; }
 .shots-strip__name { max-width: clamp(0px, (100cqw - 48px) * 99, 100%); overflow: hidden; text-overflow: ellipsis; }
 
 .shots .shots-strip__edge {

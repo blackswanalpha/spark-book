@@ -473,6 +473,17 @@ describe("timing strip", () => {
     expect(doc(id).raw).toBe(FILE);
   });
 
+  it("leaves an estimate alone when the hand shakes, or comes back to where it began", () => {
+    const { id } = mount();
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 24));
+    for (const way of [[901], [960, 900]]) {
+      fireEvent.pointerDown(edge(3), { button: 0, clientX: 900, pointerId: 1 });
+      way.forEach((clientX) => fireEvent.pointerMove(edge(3), { clientX, buttons: 1 }));
+      fireEvent.pointerUp(edge(3));
+    }
+    expect(doc(id).raw).toBe(FILE);
+  });
+
   it("takes arrow keys on an edge", () => {
     const { id } = mount();
     fireEvent.keyDown(edge(2), { key: "ArrowRight", shiftKey: true });
