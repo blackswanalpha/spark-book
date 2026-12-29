@@ -146,6 +146,7 @@
 .anim__layerlist { list-style: none; margin: 0; padding: 0; }
 .anim__layeritem {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   padding: 3px 4px;
@@ -161,6 +162,15 @@
   background: transparent;
 }
 .anim__layername:focus { border-color: var(--border); background: var(--surface-1); }
+/* On a line of its own, under the name: the two do not fit side by side. */
+.anim__layerkind {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding: 0 4px 2px 54px;
+  overflow-wrap: anywhere;
+  font-size: var(--size-xs);
+  color: var(--text-muted);
+}
 .anim__empty { font-size: var(--size-xs); color: var(--text-faint); padding: var(--sp-2) 0; }
 
 .anim__iconbtn {
@@ -223,6 +233,9 @@
   color: var(--text-muted);
 }
 .anim__propRow input[type="number"] { width: 74px; }
+.anim__insource { width: 74px; font-size: var(--size-xs); color: var(--text-muted); }
+/* An easing from the file can be a long text. */
+.anim__field select { max-width: 130px; }
 
 .anim__keybtn {
   display: grid;

@@ -22,6 +22,7 @@ class NoopResizeObserver {
 }
 vi.stubGlobal("ResizeObserver", NoopResizeObserver);
 
+import { saveFileDialog, writeFile } from "@bridge/commands";
 import { useDocs } from "@store/documents";
 import { AnimationBuilder } from "./index";
 import { emptyScene, parseScene, sampleLayer, serializeScene } from "./model";
@@ -242,5 +243,143 @@ describe("AnimationBuilder with a file it cannot read", () => {
     render(<AnimationBuilder docId={id} />);
     expect(screen.getByDisplayValue("Box")).toBeTruthy();
     expect(useDocs.getState().docs[id]).toMatchObject({ raw: "", dirty: false });
+  });
+});
+
+/* A scene written by hand, with much the builder has no field for. */
+const HAND = `{
+  "version": 1,
+  "title": "Intro for the launch",
+  "width": 960, "height": 540,
+  "duration": 3000,
+  "fps": 60,
+  "audio": { "src": "vo.mp3", "offset": 200 },
+  "layers": [
+    {
+      "id": "a",
+      "name": "Box",
+      "kind": "rect",
+      "note": "keep under logo",
+      "base": { "x": 10, "y": 10, "width": 100, "height": 100, "skew": 4 },
+      "style": { "radius": 8, "shadow": "0 2px 8px" },
+      "tracks": {
+        "x": [
+          { "t": 0, "value": 10, "easing": "cubic-bezier(.2,0,0,1)", "label": "enter" },
+          { "t": 500, "value": 50, "easing": "linear" }
+        ],
+        "y": { "expression": "wiggle(2, 10)" },
+        "blur": [{ "t": 0, "value": 4 }]
+      }
+    },
+    { "id": "p", "name": "Logo path", "kind": "path", "d": "M0 0L10 10", "tracks": {} }
+  ]
+}
+`;
+
+describe("AnimationBuilder with parts of a file it does not know", () => {
+  const openHand = (raw = HAND) => {
+    const id = useDocs.getState().open({ name: "hand.sparkanim", path: "/hand.sparkanim", mode: "animation", raw });
+    render(<AnimationBuilder docId={id} />);
+    return id;
+  };
+  const rawOf = (id: string) => useDocs.getState().docs[id].raw;
+  const layersOf = (id: string) => JSON.parse(rawOf(id)).layers;
+  const type = (label: string, value: string) =>
+    fireEvent.change(screen.getByRole("spinbutton", { name: label }), { target: { value } });
+
+  it("changes the duration and not one byte more", () => {
+    const id = openHand();
+    fireEvent.change(screen.getByDisplayValue("3000"), { target: { value: "3200" } });
+    expect(rawOf(id)).toBe(HAND.replace("3000", "3200"));
+    act(() => { useDocs.getState().undo(id); });
+    expect(rawOf(id)).toBe(HAND);
+  });
+
+  it("changes one keyframe and keeps the label and easing on it", () => {
+    const id = openHand();
+    type("X", "12");
+    expect(rawOf(id)).toBe(HAND.replace('"value": 10', '"value": 12'));
+  });
+
+  it("adds what the file leaves out only when it is set", () => {
+    const id = openHand();
+    fireEvent.change(screen.getByLabelText("Stroke width"), { target: { value: "3" } });
+    expect(rawOf(id)).toBe(HAND.replace('"0 2px 8px" }', '"0 2px 8px", "strokeWidth": 3 }'));
+  });
+
+  it("writes a new keyframe the way the file writes them", () => {
+    const id = openHand();
+    fireEvent.click(screen.getByLabelText("Add Width keyframe"));
+    expect(rawOf(id)).toBe(HAND.replace('"blur": [{ "t": 0, "value": 4 }]', `"blur": [{ "t": 0, "value": 4 }],
+        "width": [
+          { "t": 0, "value": 100, "easing": "easeInOut" }
+        ]`));
+    fireEvent.click(screen.getByLabelText("Remove Width keyframe"));
+    expect(rawOf(id)).toBe(HAND);
+  });
+
+  it("lists a layer it cannot draw, and keeps it whole through every layer action", () => {
+    const id = openHand();
+    const [box, path] = layersOf(id);
+    expect(screen.getByText("path, not drawn")).toBeTruthy();
+    expect(document.querySelectorAll(".anim__stage > g:not(.anim__selection)")).toHaveLength(1);
+    fireEvent.click(screen.getByText("path, not drawn"));
+    expect(document.querySelector(".anim__selection")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Lower layer"));
+    expect(layersOf(id)).toEqual([path, box]);
+    fireEvent.click(screen.getByLabelText("Duplicate layer"));
+    expect(layersOf(id)[2]).toEqual({ ...path, id: expect.any(String), name: "Logo path copy" });
+    fireEvent.click(screen.getByLabelText("Hide Logo path"));
+    expect(layersOf(id)[0]).toEqual({ ...path, visible: false });
+    fireEvent.click(screen.getByLabelText("Delete layer"));
+    expect(layersOf(id)[1]).toEqual(box);
+    for (let i = 0; i < 4; i++) act(() => { useDocs.getState().undo(id); });
+    expect(rawOf(id)).toBe(HAND);
+  });
+
+  it("shows an easing it does not know as the current choice", () => {
+    const id = openHand();
+    const menu = screen.getByRole("combobox", { name: "X" }) as HTMLSelectElement;
+    expect(menu.selectedOptions[0].textContent).toBe("cubic-bezier(.2,0,0,1)");
+    fireEvent.change(menu, { target: { value: "step" } });
+    expect(rawOf(id)).toBe(HAND.replace("cubic-bezier(.2,0,0,1)", "step"));
+  });
+
+  it("leaves a track alone that is not a list of keyframes", () => {
+    const id = openHand();
+    expect(screen.queryByRole("spinbutton", { name: "Y" })).toBeNull();
+    expect(screen.getByText("in source")).toBeTruthy();
+    const box = document.querySelector(".anim__stage > g") as Element, stage = document.querySelector(".anim__stage") as Element;
+    fireEvent.pointerDown(box, { clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(stage, { clientX: 101, clientY: 101 });
+    fireEvent.pointerUp(stage);
+    expect(rawOf(id)).toBe(HAND.replace('"value": 10', '"value": 30'));
+  });
+
+  it("edits one of two layers that share an id", () => {
+    const raw = '{"layers":[{"id":"a","name":"One"},{"id":"a","name":"Two"}]}';
+    const id = openHand(raw);
+    fireEvent.change(screen.getByDisplayValue("Two"), { target: { value: "2" } });
+    expect(rawOf(id)).toBe(raw.replace("Two", "2"));
+  });
+
+  it("does not open layers that are not a list, which an edit would replace", () => {
+    const raw = '{"layers":{"intro":{"kind":"rect"}}}';
+    const id = openHand(raw);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(rawOf(id)).toBe(raw);
+  });
+
+  it("says what an export leaves out, and does not draw it as something else", async () => {
+    vi.mocked(saveFileDialog).mockResolvedValueOnce("/out.html");
+    openHand();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Export/ })); });
+    const html = vi.mocked(writeFile).mock.calls[0][1] as string;
+    expect(html).toContain("Box");
+    expect(html).not.toContain("Logo path");
+    const said = screen.getByRole("status").textContent!;
+    for (const part of ["/out.html", "Logo path", "audio", "shadow", "skew", "blur", "y", "cubic-bezier(.2,0,0,1)"]) expect(said).toContain(part);
+    expect(said).not.toContain("title");
+    expect(said).not.toContain("radius");
   });
 });

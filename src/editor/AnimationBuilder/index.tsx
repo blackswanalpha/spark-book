@@ -4,8 +4,9 @@
 
    Shape of the thing:
    • The file is the scene. What is shown is parsed from `doc.raw`
-     and every edit re-serializes to it, so undo/redo, dirty state
-     and save come from the document store for free.
+     and every edit is patched into it, so undo/redo, dirty state
+     and save come from the document store for free. What the file
+     holds beyond that is not shown, and not touched.
    • A drag previews on top of the file and is written once, on
      release, so it is one step to undo.
    • The stage is SVG sampled at the playhead. Dragging a layer
@@ -22,10 +23,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "@ui/Popover";
 import { saveFileDialog, writeFile, openFileDialog, readFileBase64, imageMime } from "@bridge/commands";
 import { dataUri } from "@lib/binary";
 import {
-  ANIM_PROPS, EASINGS, createLayer, exportHtml, layerKeyTimes, moveKeyframe,
-  parseScene, removeKeyframe, sampleLayer, sampleProp, serializeScene, setEasing,
-  setKeyframe, snapToFrame,
-  type AnimLayer, type AnimProp, type AnimScene, type Easing, type LayerKind,
+  ANIM_PROPS, EASINGS, createLayer, exportHtml, isDrawn, layerKeyTimes, leftOut, moveKeyframe,
+  parseScene, removeKeyframe, sampleLayer, sampleProp, setEasing,
+  setKeyframe, snapToFrame, writeScene,
+  type AnimLayer, type AnimProp, type AnimScene, type LayerKind,
 } from "./model";
 import { ColorField } from "../SvgEditor/ColorField";
 import { useRoom } from "../SvgEditor/room";
@@ -48,14 +49,13 @@ interface Drag {
   base: { x: number; y: number; width: number; height: number };
 }
 
-/** A change to the scene that is still being dragged. */
-type Gesture = (scene: AnimScene) => AnimScene;
+type Edit = (scene: AnimScene) => AnimScene;
 
 export function AnimationBuilder({ docId }: { docId: string }) {
   const raw = useDocs((s) => s.docs[docId]?.raw);
   const file = useMemo(() => (raw === undefined ? null : parseScene(raw)), [raw]);
   if (raw === undefined) return null;
-  return file ? <Builder docId={docId} file={file} /> : <Unreadable docId={docId} />;
+  return file ? <Builder docId={docId} raw={raw} file={file} /> : <Unreadable docId={docId} />;
 }
 
 function Unreadable({ docId }: { docId: string }) {
@@ -68,11 +68,12 @@ function Unreadable({ docId }: { docId: string }) {
   );
 }
 
-function Builder({ docId, file }: { docId: string; file: AnimScene }) {
+function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimScene }) {
   const docName = useDocs((s) => s.docs[docId]?.name);
   const setRaw = useDocs((s) => s.setRaw);
 
-  const [gesture, setGesture] = useState<Gesture | null>(null);
+  /** An edit that is still being dragged. */
+  const [gesture, setGesture] = useState<Edit | null>(null);
   const scene = useMemo(() => (gesture ? gesture(file) : file), [file, gesture]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [time, setTime] = useState(0);
@@ -96,6 +97,8 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
       edits in one event build on each other. */
   const sceneRef = useRef(file);
   sceneRef.current = file;
+  const rawRef = useRef(raw);
+  rawRef.current = raw;
 
   // The bar holds the most here, so it is the first to run out of room.
   const room = useRoom(rootRef, 1000, 560);
@@ -122,14 +125,17 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
     ));
   }, [file]);
 
-  /** Commit a scene edit to the document. */
-  const commit = useCallback((next: AnimScene) => {
-    sceneRef.current = next;
-    setRaw(docId, serializeScene(next));
+  /** Write an edit to the document. Returns the scene as the file has it now. */
+  const commit = useCallback((edit: Edit): AnimScene => {
+    const text = writeScene(rawRef.current, edit(sceneRef.current));
+    rawRef.current = text;
+    sceneRef.current = parseScene(text)!;
+    setRaw(docId, text);
+    return sceneRef.current;
   }, [docId, setRaw]);
 
-  const gestureRef = useRef<Gesture | null>(null);
-  const previewGesture = useCallback((next: Gesture) => {
+  const gestureRef = useRef<Edit | null>(null);
+  const previewGesture = useCallback((next: Edit) => {
     gestureRef.current = next;
     setGesture(() => next);
   }, []);
@@ -137,11 +143,11 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
     const done = gestureRef.current;
     gestureRef.current = null;
     setGesture(null);
-    if (done && keep) commit(done(sceneRef.current));
+    if (done && keep) commit(done);
   }, [commit]);
 
   const patchLayer = useCallback((id: string, fn: (l: AnimLayer) => AnimLayer) => {
-    commit(withLayer(sceneRef.current, id, fn));
+    commit((sc) => withLayer(sc, id, fn));
   }, [commit]);
 
   /* ==============================================================
@@ -199,6 +205,7 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
   ): AnimLayer => {
     const at = snapToFrame(time, file.fps);
     return (Object.entries(values) as Array<[AnimProp, number | string]>).reduce((l, [prop, value]) => {
+      if (l.unreadable.includes(prop)) return l;
       const animated = (l.tracks[prop]?.length ?? 0) > 0;
       if (animated || autoKey) return setKeyframe(l, prop, at, value);
       return { ...l, base: { ...l.base, [prop]: value } };
@@ -319,13 +326,12 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
      ============================================================== */
   const addLayer = useCallback((kind: LayerKind) => {
     const l = createLayer(kind, sceneRef.current);
-    commit({ ...sceneRef.current, layers: [...sceneRef.current.layers, l] });
+    commit((sc) => ({ ...sc, layers: [...sc.layers, l] }));
     setSelectedId(l.id);
   }, [commit]);
 
   const deleteLayer = useCallback((id: string) => {
-    const layers = sceneRef.current.layers.filter((l) => l.id !== id);
-    commit({ ...sceneRef.current, layers });
+    const { layers } = commit((sc) => ({ ...sc, layers: sc.layers.filter((l) => l.id !== id) }));
     if (selectedId === id) setSelectedId(layers.at(-1)?.id ?? null);
   }, [commit, selectedId]);
 
@@ -342,7 +348,7 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
         Object.entries(src.tracks).map(([k, v]) => [k, v?.map((kf) => ({ ...kf }))]),
       ),
     };
-    commit({ ...sceneRef.current, layers: [...sceneRef.current.layers, copy] });
+    commit((sc) => ({ ...sc, layers: [...sc.layers, copy] }));
     setSelectedId(copy.id);
   }, [commit]);
 
@@ -352,7 +358,8 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
     const next = idx + dir;
     if (idx < 0 || next < 0 || next >= layers.length) return;
     [layers[idx], layers[next]] = [layers[next], layers[idx]];
-    commit({ ...sceneRef.current, layers });
+    // A layer with no id of its own goes by its place, which is a new one.
+    setSelectedId(commit((sc) => ({ ...sc, layers })).layers[next].id);
   }, [commit]);
 
   const pickImage = useCallback(async (layerId: string) => {
@@ -384,7 +391,10 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
       });
       if (!path) return;
       await writeFile(path, exportHtml(sceneRef.current, base));
-      setNotice(`Exported to ${path}`);
+      const missing = leftOut(rawRef.current);
+      setNotice(`Exported to ${path}.${missing.length > 0
+        ? ` The builder does not know these parts of the file, so the export plays without them: ${missing.join(", ")}.`
+        : ""}`);
     } catch {
       setNotice("Export failed.");
     } finally {
@@ -424,7 +434,8 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
     <label key={p.key} className="anim__field">
       <span>{p.label}</span>
       <select value={p.easing}
-        onChange={(e) => patchLayer(selected!.id, (l) => setEasing(l, p.key, at, e.target.value as Easing))}>
+        onChange={(e) => patchLayer(selected!.id, (l) => setEasing(l, p.key, at, e.target.value))}>
+        {!(EASINGS as string[]).includes(p.easing) && <option value={p.easing}>{p.easing}</option>}
         {EASINGS.map((es) => <option key={es} value={es}>{es}</option>)}
       </select>
     </label>
@@ -434,24 +445,24 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
     <>
       <label className="anim__field"><span>Duration</span>
         <input type="number" min={100} max={600000} step={100} value={scene.duration}
-          onChange={(e) => commit({ ...scene, duration: Math.max(100, +e.target.value || 100) })} />
+          onChange={(e) => commit((sc) => ({ ...sc, duration: Math.max(100, +e.target.value || 100) }))} />
         <em>ms</em>
       </label>
       <label className="anim__field"><span>FPS</span>
         <input type="number" min={1} max={120} value={scene.fps}
-          onChange={(e) => commit({ ...scene, fps: Math.max(1, Math.min(120, +e.target.value || 1)) })} />
+          onChange={(e) => commit((sc) => ({ ...sc, fps: Math.max(1, Math.min(120, +e.target.value || 1)) }))} />
       </label>
       <label className="anim__field"><span>Stage</span>
         <input type="number" min={16} max={8192} value={scene.width}
           aria-label="Stage width"
-          onChange={(e) => commit({ ...scene, width: Math.max(16, +e.target.value || 16) })} />
+          onChange={(e) => commit((sc) => ({ ...sc, width: Math.max(16, +e.target.value || 16) }))} />
         <em>×</em>
         <input type="number" min={16} max={8192} value={scene.height}
           aria-label="Stage height"
-          onChange={(e) => commit({ ...scene, height: Math.max(16, +e.target.value || 16) })} />
+          onChange={(e) => commit((sc) => ({ ...sc, height: Math.max(16, +e.target.value || 16) }))} />
       </label>
       <ColorField label="Stage background" value={normalizeHex(scene.background)}
-        onChange={(background) => commit({ ...scene, background })} />
+        onChange={(background) => commit((sc) => ({ ...sc, background }))} />
     </>
   );
 
@@ -540,6 +551,7 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
                   aria-label={`Name of ${l.name}`}
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => patchLayer(l.id, (x) => ({ ...x, name: e.target.value }))} />
+                {!isDrawn(l) && <small className="anim__layerkind">{l.kind}, not drawn</small>}
               </li>
             ))}
             {scene.layers.length === 0 && <li className="anim__empty">Add a shape to begin.</li>}
@@ -573,7 +585,7 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
             onPointerCancel={() => endDrag(false)}
             onClick={(e) => e.stopPropagation()}
           >
-            {scene.layers.map((layer) => {
+            {scene.layers.filter(isDrawn).map((layer) => {
               const s = sampleLayer(layer, time);
               const cx = s.x + s.width / 2;
               const cy = s.y + s.height / 2;
@@ -612,7 +624,7 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
             })}
 
             {/* Selection frame + resize handles */}
-            {selected && (() => {
+            {selected && isDrawn(selected) && (() => {
               const s = sampleLayer(selected, time);
               const hs = 8 / stageScale;
               const corners: Array<[Handle, number, number]> = [
@@ -644,6 +656,11 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
           <header className="anim__panelhead"><h3>Properties</h3></header>
           {!selected ? (
             <p className="anim__hint">Select a layer to edit its properties and set keyframes.</p>
+          ) : !isDrawn(selected) ? (
+            <p className="anim__hint">
+              The builder cannot draw this layer. It stays in the file as it is written, and can be edited in the
+              source.
+            </p>
           ) : (
             <>
               {selected.kind === "text" && (
@@ -695,6 +712,7 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
               {ANIM_PROPS.map((p) => {
                 const value = sampleProp(selected, p.key, time);
                 const track = selected.tracks[p.key] ?? [];
+                const locked = selected.unreadable.includes(p.key);
                 const keyed = track.some((k) => Math.abs(k.t - snapToFrame(time, scene.fps)) < 1);
                 return (
                   <div key={p.key} className="anim__propRow">
@@ -704,12 +722,16 @@ function Builder({ docId, file }: { docId: string; file: AnimScene }) {
                       aria-label={keyed ? `Remove ${p.label} keyframe` : `Add ${p.label} keyframe`}
                       aria-pressed={keyed}
                       title={keyed ? "Remove keyframe at playhead" : "Add keyframe at playhead"}
+                      disabled={locked}
                       onClick={() => toggleKeyAt(selected.id, p.key)}
                     >
                       <Icon name="keyframe" size={11} />
                     </button>
                     <span className="anim__proplabel">{p.label}</span>
-                    {p.kind === "color" ? (
+                    {locked ? (
+                      <span className="anim__insource"
+                        title="The file animates this in a way the builder cannot read. Edit it in the source.">in source</span>
+                    ) : p.kind === "color" ? (
                       <ColorField label={p.label} value={normalizeHex(String(value))}
                         onChange={(hex) => applyProp(selected.id, p.key, hex)} />
                     ) : (
