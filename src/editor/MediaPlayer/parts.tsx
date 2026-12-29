@@ -217,10 +217,31 @@ export function VolumeControl({ volume, muted, onVolume, onMute }: {
 
 /* ---------- Menu panel ---------- */
 
+/** Tallest a menu gets, and the space it keeps to the edge of the screen. */
+const MENU_MAX = 420;
+const MENU_EDGE = 8;
+
 export function MenuPanel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  // It opens upwards inside the screen, which cuts off what sticks out. With
+  // the desk below it the screen is much lower than the player.
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const screen = el.closest(".mp__screen");
+    if (!screen) return;
+    const fit = () => {
+      const box = screen.getBoundingClientRect();
+      const anchor = el.parentElement!.getBoundingClientRect();
+      el.style.maxHeight = `${Math.min(MENU_MAX, anchor.top - box.top - 2 * MENU_EDGE)}px`;
+      el.style.right = `${Math.min(0, anchor.right - el.offsetWidth - box.left - MENU_EDGE)}px`;
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(screen);
+    return () => ro.disconnect();
+  }, []);
   useEffect(() => {
     // Focus the choice in force so the menu is usable from the keyboard.
     const first = ref.current?.querySelector<HTMLElement>("[aria-checked='true']") ?? ref.current?.querySelector<HTMLElement>("button, input");

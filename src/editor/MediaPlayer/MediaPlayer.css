@@ -341,8 +341,7 @@
   right: 0;
   bottom: calc(100% + 8px);
   min-width: 210px;
-  max-width: calc(100cqw - 20px);
-  max-height: min(420px, 100cqh - 90px);
+  max-width: calc(100cqw - 16px);
   overflow: auto;
   padding: 6px;
   border: 1px solid var(--mp-panel-border);

@@ -396,6 +396,22 @@ it("has no empty box over the seek bar when the file has no picture", async () =
   expect(document.querySelector(".mp-seek__preview")).toBeNull();
 });
 
+it("keeps a menu inside the screen, which is low and narrow with the desk below it", async () => {
+  await mount(open("teaser.mp4"));
+  ready(8);
+  const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom }) as DOMRect;
+  const rects = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.matches(".mp__screen") ? box(260, 80, 580, 300) : box(390, 260, 434, 294);
+  });
+  const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(210);
+  fireEvent.click(screen.getByRole("button", { name: "Playback speed" }));
+  const { maxHeight, right } = screen.getByRole("dialog", { name: "Speed" }).style;
+  rects.mockRestore();
+  width.mockRestore();
+  // Its top is 8 below the screen's and its left 8 inside.
+  expect([maxHeight, right]).toEqual(["164px", "-44px"]);
+});
+
 it("draws its focus ring for someone who tabs to it, and not because it opened or a key was pressed", async () => {
   await mount(open("a.mp4"));
   ready(60);
