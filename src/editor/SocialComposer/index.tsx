@@ -9,6 +9,7 @@ import { useDocs } from "@store/documents";
 import { keep, recall, useKept } from "@editor/shared/kept";
 import { Button } from "@ui/Button";
 import { useWidthSteps } from "@ui/useWidthSteps";
+import { arrive, chosenMark, motion } from "@motion/index";
 import { DropdownContent, DropdownRoot, DropdownTrigger } from "@ui/Dropdown";
 import { Icon } from "@ui/Icon";
 import { isTauri, openFileDialog, openUrl } from "@bridge/commands";
@@ -328,7 +329,7 @@ function Composer({ docId }: { docId: string }) {
 
           <ul className="soc__notes" id="soc-notes" aria-label="Notes">
             {notes.map(({ platform, note }) => (
-              <li key={`${platform}:${note.id}`} data-tone={note.tone}>
+              <li key={`${platform}:${note.id}`} ref={arrive} data-tone={note.tone}>
                 <Icon name={platform ? PLATFORMS[platform].icon : "calendar"} size={14} />
                 {note.text}
               </li>
@@ -346,6 +347,7 @@ function Composer({ docId }: { docId: string }) {
                       <button key={p} type="button" className="soc-chip" aria-pressed={p === inView}
                         aria-label={`Preview ${PLATFORMS[p].name}`} title={PLATFORMS[p].name}
                         onClick={() => { setLooked(p); if (tab !== "all") choose(p); }}>
+                        {p === inView && <motion.i className="soc__chosen" {...chosenMark("post-preview")} />}
                         <Icon name={PLATFORMS[p].icon} size={16} />
                       </button>
                     ))}
@@ -390,7 +392,10 @@ function TabStrip({ tab, post, onChoose }: { tab: Tab; post: Post; onChoose: (ta
       {tabs.map((t) => {
         const on = t === tab;
         const common = { role: "tab", type: "button", className: "soc-tab", id: `soc-tab-${t}`, "aria-selected": on, "aria-controls": "soc-panel", tabIndex: on ? 0 : -1, onClick: () => onChoose(t) } as const;
-        if (t === "all") return <button key={t} {...common}>All platforms</button>;
+        // Only when another tab is chosen: the counts change its width with
+        // every letter.
+        const mark = on && <motion.i className="soc__chosen" {...chosenMark("post-text")} layoutDependency={tab} />;
+        if (t === "all") return <button key={t} {...common}>{mark}All platforms</button>;
         const { name, icon, threads } = PLATFORMS[t];
         const { count, limit, over, posts } = measure(t, textFor(post, t));
         const own = post.own[t] !== undefined;
@@ -398,6 +403,7 @@ function TabStrip({ tab, post, onChoose }: { tab: Tab; post: Post; onChoose: (ta
         return (
           <button key={t} {...common} title={own ? `${name} has its own text` : name}
             aria-label={`${name}, ${n(count)} of ${n(limit)} characters${posts.length > 1 ? `, thread of ${posts.length}` : over ? ", over the limit" : ""}${own ? ", own text" : ""}`}>
+            {mark}
             <Icon name={icon} size={14} />
             <span className="soc-tab__name">{name}</span>
             {own && <Icon name="pencil" size={12} className="soc-tab__own" />}

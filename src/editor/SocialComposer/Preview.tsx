@@ -56,7 +56,7 @@ export function Preview(props: Props) {
         <div className="pv__actions">
           {done && post.status !== "posted" && (
             // This button goes away once pressed, so hand the keyboard on.
-            <Button variant="ghost" icon="done" onClick={() => { copy.current?.focus(); onPosted(); }}>Mark as posted</Button>
+            <Button className="pv__posted" variant="ghost" icon="done" onClick={() => { copy.current?.focus(); onPosted(); }}>Mark as posted</Button>
           )}
           <Button variant="ghost" iconRight="external" onClick={onOpen}
             title={compose.fills
@@ -64,7 +64,7 @@ export function Preview(props: Props) {
               : `Copies the text and opens ${name}. Paste it there.`}>
             Open {name}
           </Button>
-          <Button ref={copy} variant={inView ? "primary" : "secondary"} icon={done ? "check" : "copy"} disabled={nothing}
+          <Button ref={copy} variant={inView ? "primary" : "secondary"} icon={done ? "check" : "copy"} data-copied={done || undefined} disabled={nothing}
             title={nothing ? "There is no text to copy yet" : undefined} onClick={() => onCopy()}>
             {label}
           </Button>
