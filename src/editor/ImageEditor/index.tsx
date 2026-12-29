@@ -41,7 +41,7 @@ import {
 } from "./session";
 import { ColorField } from "../SvgEditor/ColorField";
 import { NumberField } from "../SvgEditor/NumberField";
-import { refuse } from "../SvgEditor/motion";
+import { arrive, refuse, useGlide } from "../SvgEditor/motion";
 import { useRoom } from "../SvgEditor/room";
 import { takesText, undoWay, undoesItself } from "../SvgEditor/undoKeys";
 import "./ImageEditor.css";
@@ -180,6 +180,8 @@ export function ImageEditor({ docId }: { docId: string }) {
   imageRef.current = image;
 
   const activeLayer = image?.layers.find((l) => l.id === activeId) ?? null;
+  const layersRef = useRef<HTMLUListElement>(null);
+  useGlide(layersRef, image?.layers.map((l) => l.id).join(" ") ?? "");
 
   /* Hand the layers to the document (session.ts). */
   const scheduleSync = useCallback(() => queueCommit(docId), [docId]);
@@ -238,7 +240,9 @@ export function ImageEditor({ docId }: { docId: string }) {
         const h = img.naturalHeight || 1;
         show(startSession(docId, { width: w, height: h, layers: [layerFromImage(img, w, h, "Background")] }, now, fileName));
       } catch {
-        if (!cancelled) setLoadError("These bytes could not be decoded as an image.");
+        if (!cancelled) setLoadError(imageMime(fileName) === "image/avif"
+          ? "This picture is an AVIF, which the web engine on this computer may not be able to show."
+          : "These bytes could not be decoded as an image.");
       } finally {
         if (url) URL.revokeObjectURL(url);
       }
@@ -393,7 +397,7 @@ export function ImageEditor({ docId }: { docId: string }) {
     return () => ro.disconnect();
   }, [fit, computeFit]);
 
-  useEffect(() => { if (fit) setZoom(computeFit()); }, [fit, computeFit, image?.width, image?.height]);
+  useLayoutEffect(() => { if (fit) setZoom(computeFit()); }, [fit, computeFit, image?.width, image?.height]);
 
   /** What to keep in place when the zoom changes: a point of the picture, and
       where on screen it is. `rest` is where the pane was left with it. */
@@ -401,10 +405,15 @@ export function ImageEditor({ docId }: { docId: string }) {
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
   const restOf = (wrap: HTMLElement) => `${wrap.scrollLeft} ${wrap.scrollTop} ${zoomRef.current}`;
+  /** Where what a button did to the view starts from, until it is on screen. */
+  const fromRef = useRef<Keyframe | null>(null);
   /** Zoom to `next` around a point on screen, or the middle of the pane. */
   const zoomTo = useCallback((next: (z: number) => number, at?: { x: number; y: number }) => {
     const pane = stageWrapRef.current;
+    // Where it is going, if it is still on the way.
+    overlayRef.current?.parentElement?.getAnimations?.().forEach((a) => a.finish());
     const stage = overlayRef.current?.getBoundingClientRect();
+    if (!at) fromRef.current = {};
     if (pane && stage?.width) {
       const wrap = pane.getBoundingClientRect();
       const left = at?.x ?? wrap.left + wrap.width / 2, top = at?.y ?? wrap.top + wrap.height / 2;
@@ -427,6 +436,22 @@ export function ImageEditor({ docId }: { docId: string }) {
     wrap.scrollTop += stage.top + hold.y * stage.height - hold.top;
     hold.rest = restOf(wrap);
   }, [zoom]);
+  const drawnZoom = useRef(zoom);
+  useLayoutEffect(() => {
+    const from = fromRef.current;
+    // A turned picture is fitted before it is shown.
+    if (from && fit && zoom !== computeFit()) return;
+    fromRef.current = null;
+    const stage = overlayRef.current?.parentElement;
+    const hold = holdRef.current;
+    if (from && stage) {
+      // A zoom is around the point that stays where it is, a turn in place.
+      const zooms = Object.keys(from).length === 0;
+      stage.style.transformOrigin = hold && zooms && !fit ? `${hold.x * 100}% ${hold.y * 100}%` : "";
+      arrive(stage, { scale: String(drawnZoom.current / zoom), ...from });
+    }
+    drawnZoom.current = zoom;
+  }, [zoom, image, fit, computeFit]);
 
   /* React listens for the wheel without the right to stop it, and the pane
      would scroll as well as zoom. */
@@ -447,8 +472,11 @@ export function ImageEditor({ docId }: { docId: string }) {
      ============================================================== */
   const toDoc = useCallback((e: React.PointerEvent | React.MouseEvent) => {
     const r = overlayRef.current?.getBoundingClientRect();
-    if (!r) return { x: 0, y: 0 };
-    return { x: (e.clientX - r.left) / zoom, y: (e.clientY - r.top) / zoom };
+    const cur = imageRef.current;
+    if (!r || !cur) return { x: 0, y: 0 };
+    // By its size on screen, which is not that of `zoom` until it gets there.
+    const unit = r.width ? cur.width / r.width : 1 / zoom;
+    return { x: (e.clientX - r.left) * unit, y: (e.clientY - r.top) * unit };
   }, [zoom]);
 
   /** The pixels of `cur` that tools may touch: the selection, or all. */
@@ -480,7 +508,11 @@ export function ImageEditor({ docId }: { docId: string }) {
     if (tool === "eyedropper") {
       const view = viewRef.current;
       const hex = view ? pickColor(view, p.x * view.width / image.width, p.y * view.height / image.height) : null;
-      if (hex) (e.altKey ? setAltColor : setColor)(hex);
+      if (hex) {
+        (e.altKey ? setAltColor : setColor)(hex);
+        const swatches = rootRef.current?.querySelectorAll(".imged__optionbar .colorfield input[type=color]");
+        arrive(swatches?.[e.altKey ? 1 : 0] ?? null, { scale: "1.3" });
+      }
       return;
     }
 
@@ -720,10 +752,14 @@ export function ImageEditor({ docId }: { docId: string }) {
 
   const applyRotate = useCallback((dir: 1 | -1) => {
     edit((cur) => rotateDoc(cur, dir));
+    fromRef.current = { rotate: `${dir * -90}deg` };
     dropMarks();
   }, [edit, dropMarks]);
 
-  const applyFlip = useCallback((axis: "x" | "y") => edit((cur) => flipDoc(cur, axis)), [edit]);
+  const applyFlip = useCallback((axis: "x" | "y") => {
+    edit((cur) => flipDoc(cur, axis));
+    fromRef.current = { scale: axis === "x" ? "-1 1" : "1 -1" };
+  }, [edit]);
 
   const applyResize = useCallback(() => {
     edit((cur) => (cur.width === resizeW && cur.height === resizeH ? cur : resizeDoc(cur, resizeW, resizeH)));
@@ -835,7 +871,7 @@ export function ImageEditor({ docId }: { docId: string }) {
           <span className="imged__zoom">{Math.round(zoom * 100)}%</span>
           <Button size="sm" variant="ghost" icon="plus" aria-label="Zoom in"
             onClick={() => zoomTo((z) => z * 1.25)} />
-          <Button size="sm" variant={fit ? "secondary" : "ghost"} onClick={() => setFit(true)}>Fit</Button>
+          <Button size="sm" variant={fit ? "secondary" : "ghost"} onClick={() => { fromRef.current = {}; setFit(true); }}>Fit</Button>
           <Button size="sm" variant={!fit && zoom === 1 ? "secondary" : "ghost"}
             onClick={() => zoomTo(() => 1)}>1:1</Button>
         </div>
@@ -1087,7 +1123,7 @@ export function ImageEditor({ docId }: { docId: string }) {
                   onClick={deleteLayer} disabled={(image?.layers.length ?? 0) <= 1} />
               </div>
             </header>
-            <ul className="imged__layers">
+            <ul ref={layersRef} className="imged__layers">
               {[...(image?.layers ?? [])].reverse().map((l) => (
                 <li
                   key={l.id}
@@ -1101,7 +1137,7 @@ export function ImageEditor({ docId }: { docId: string }) {
                     title={l.visible ? "Hide layer" : "Show layer"}
                     onClick={(e) => { e.stopPropagation(); patchLayer(l.id, { visible: !l.visible }); }}
                   >
-                    <Icon name={l.visible ? "eye" : "eye-slash"} size={14} />
+                    <Icon key={String(l.visible)} name={l.visible ? "eye" : "eye-slash"} size={14} />
                   </button>
                   <button
                     type="button"
@@ -1111,7 +1147,7 @@ export function ImageEditor({ docId }: { docId: string }) {
                     title={l.locked ? "Unlock layer" : "Lock layer"}
                     onClick={(e) => { e.stopPropagation(); labelLayer(l.id, { locked: !l.locked }); }}
                   >
-                    <Icon name={l.locked ? "lock" : "unlock"} size={14} />
+                    <Icon key={String(l.locked)} name={l.locked ? "lock" : "unlock"} size={14} />
                   </button>
                   <input
                     className="imged__layername"
