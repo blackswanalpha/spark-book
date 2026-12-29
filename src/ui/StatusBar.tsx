@@ -4,7 +4,7 @@
    long the piece is when it is prose. Surfaces without a cursor have
    their own footers, so nothing shows for them.
    ============================================================ */
-import { useDeferredValue, useMemo } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DocMode, OpenDoc } from "@store/documents";
 import "./StatusBar.css";
 
@@ -34,10 +34,23 @@ export function countWords(text: string): number {
   return body.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’-]*/gu)?.length ?? 0;
 }
 
+/** Characters that are counted at once, in a millisecond or two. */
+const SHORT = 50_000;
+
 function Words({ text }: { text: string }) {
-  // Counting a long manuscript must not hold up the key that changed it.
-  const settled = useDeferredValue(text);
-  const words = useMemo(() => countWords(settled), [settled]);
+  const [words, setWords] = useState(() => countWords(text));
+  const counted = useRef(text);
+  useEffect(() => {
+    if (counted.current === text) return;
+    const count = () => {
+      counted.current = text;
+      setWords(countWords(text));
+    };
+    if (text.length <= SHORT) return count();
+    // A long manuscript takes longer than a key may, so it waits for a pause.
+    const timer = setTimeout(count, 300);
+    return () => clearTimeout(timer);
+  }, [text]);
   if (words === 0) return null;
   return (
     <span className="status__seg">
