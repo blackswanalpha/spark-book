@@ -28,6 +28,7 @@ export function ViewSwitch({ doc }: { doc: OpenDoc }) {
           <button
             key={mode}
             type="button"
+            data-opens-file
             aria-pressed={mode === doc.mode}
             title={label}
             onClick={() => useDocs.getState().setMode(doc.id, mode)}

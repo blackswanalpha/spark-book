@@ -183,8 +183,8 @@ export function ImageViewer({ docId }: { docId: string }) {
           <Button size="sm" variant="ghost" icon="plus" aria-label="Zoom in"
             title="Zoom in (+)"
             onClick={() => { setFitMode(false); setZoom((z) => stepZoom(z, 1)); }} />
-          <Button size="sm" variant={fitMode ? "primary" : "ghost"} onClick={applyFit} title="Fit to window (F)">Fit</Button>
-          <Button size="sm" variant={!fitMode && zoom === 1 ? "primary" : "ghost"} onClick={applyActual} title="Actual size (0)">1:1</Button>
+          <Button size="sm" variant={fitMode ? "secondary" : "ghost"} onClick={applyFit} title="Fit to window (F)">Fit</Button>
+          <Button size="sm" variant={!fitMode && zoom === 1 ? "secondary" : "ghost"} onClick={applyActual} title="Actual size (0)">1:1</Button>
         </div>
 
         <div className="img-view__sep" aria-hidden />
@@ -194,9 +194,9 @@ export function ImageViewer({ docId }: { docId: string }) {
             title="Rotate left (Shift+R)" onClick={() => rotate(-1)} />
           <Button size="sm" variant="ghost" icon="refresh" aria-label="Rotate right"
             title="Rotate right (R)" onClick={() => rotate(1)} />
-          <Button size="sm" variant={flipX ? "primary" : "ghost"} icon="flip-h" aria-label="Flip horizontal" aria-pressed={flipX}
+          <Button size="sm" variant={flipX ? "secondary" : "ghost"} icon="flip-h" aria-label="Flip horizontal" aria-pressed={flipX}
             onClick={() => setFlipX((v) => !v)} title="Flip horizontal (H)" />
-          <Button size="sm" variant={flipY ? "primary" : "ghost"} icon="flip-v" aria-label="Flip vertical" aria-pressed={flipY}
+          <Button size="sm" variant={flipY ? "secondary" : "ghost"} icon="flip-v" aria-label="Flip vertical" aria-pressed={flipY}
             onClick={() => setFlipY((v) => !v)} title="Flip vertical (V)" />
           <Button size="sm" variant="ghost" onClick={reset} title="Undo zoom, rotation and flips">Reset view</Button>
         </div>
@@ -221,6 +221,7 @@ export function ImageViewer({ docId }: { docId: string }) {
       <div
         ref={viewportRef}
         className="img-view__viewport"
+        data-takes-keys
         tabIndex={0}
         role="img"
         aria-label={`${doc.name}${natural ? `, ${natural.w} by ${natural.h} pixels` : ""}`}
@@ -243,7 +244,8 @@ export function ImageViewer({ docId }: { docId: string }) {
             src={url}
             alt={doc.name}
             draggable={false}
-            style={{ transform }}
+            // Enlarged, to look at the pixels. Made smaller that way, a photo is jagged.
+            style={{ transform, imageRendering: zoom > 1 ? "pixelated" : undefined }}
             onLoad={(e) => {
               const el = e.currentTarget;
               setNatural({ w: el.naturalWidth, h: el.naturalHeight });

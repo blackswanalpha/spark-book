@@ -236,6 +236,7 @@ function AppearancePane() {
     <Pane title="Appearance" onReset={() => reset("appearance")}>
       <Row label="Theme" hint="Navy, amber and red never follow the system setting.">
         <Segmented
+          label="Theme"
           value={theme}
           options={THEMES.map((t) => ({ value: t.id, label: t.label }))}
           onChange={(v) => setTheme(v as ThemeId)}
@@ -245,6 +246,7 @@ function AppearancePane() {
 
       <Row label="Density" hint="Compact tightens the chrome, not the text you are editing.">
         <Segmented
+          label="Density"
           value={a.density}
           options={[
             { value: "comfortable", label: "Comfortable" },
@@ -256,6 +258,7 @@ function AppearancePane() {
 
       <Row label="Interface text" hint={`${Math.round(a.uiFontScale * 100)}% of the base scale`}>
         <Slider
+          label="Interface text"
           value={a.uiFontScale}
           min={LIMITS.uiFontScale[0]}
           max={LIMITS.uiFontScale[1]}
@@ -276,6 +279,7 @@ function EditorPane() {
     <Pane title="Editor" onReset={() => reset("editor")}>
       <Row label="Font size" hint={`${e.fontSize}px`}>
         <Slider
+          label="Font size"
           value={e.fontSize}
           min={LIMITS.editorFontSize[0]}
           max={LIMITS.editorFontSize[1]}
@@ -286,6 +290,7 @@ function EditorPane() {
 
       <Row label="Tab size">
         <Segmented
+          label="Tab size"
           value={String(e.tabSize)}
           options={[
             { value: "2", label: "2" },
@@ -324,6 +329,7 @@ function TerminalPane() {
     <Pane title="Terminal" onReset={() => reset("terminal")}>
       <Row label="Font size" hint={`${t.fontSize}px — changes the column count`}>
         <Slider
+          label="Font size"
           value={t.fontSize}
           min={LIMITS.terminalFontSize[0]}
           max={LIMITS.terminalFontSize[1]}
@@ -334,6 +340,7 @@ function TerminalPane() {
 
       <Row label="Line height" hint={`${t.lineHeight.toFixed(2)}×`}>
         <Slider
+          label="Line height"
           value={t.lineHeight}
           min={LIMITS.terminalLineHeight[0]}
           max={LIMITS.terminalLineHeight[1]}
@@ -344,6 +351,7 @@ function TerminalPane() {
 
       <Row label="Cursor">
         <Segmented
+          label="Cursor"
           value={t.cursorStyle}
           options={[
             { value: "block", label: "Block" },
@@ -364,6 +372,7 @@ function TerminalPane() {
 
       <Row label="Scroll step" hint={`${t.scrollRows} rows per wheel notch`}>
         <Slider
+          label="Scroll step"
           value={t.scrollRows}
           min={LIMITS.scrollRows[0]}
           max={LIMITS.scrollRows[1]}
@@ -377,6 +386,7 @@ function TerminalPane() {
         hint="Root sessions respawn through pkexec or sudo; your OS asks for the password."
       >
         <Segmented
+          label="Open as"
           value={t.defaultPrivilege}
           options={[
             { value: "user", label: "User" },
@@ -392,6 +402,7 @@ function TerminalPane() {
       >
         <div className="settings__stack">
           <Segmented
+            label="Mobile view"
             value={activePreset?.id ?? "custom"}
             options={[
               ...MOBILE_PRESETS.map((p) => ({ value: p.id, label: p.label })),
@@ -474,18 +485,20 @@ function Row({
 }
 
 function Segmented({
+  label,
   value,
   options,
   onChange,
   wrap,
 }: {
+  label: string;
   value: string;
   options: { value: string; label: string }[];
   onChange: (v: string) => void;
   wrap?: boolean;
 }) {
   return (
-    <div className={`seg ${wrap ? "seg--wrap" : ""}`} role="group">
+    <div className={`seg ${wrap ? "seg--wrap" : ""}`} role="group" aria-label={label}>
       {options.map((o) => (
         <button
           key={o.value}
@@ -525,12 +538,14 @@ function Toggle({
 }
 
 function Slider({
+  label,
   value,
   min,
   max,
   step,
   onChange,
 }: {
+  label: string;
   value: number;
   min: number;
   max: number;
@@ -541,6 +556,7 @@ function Slider({
     <input
       type="range"
       className="settings__slider"
+      aria-label={label}
       value={value}
       min={min}
       max={max}

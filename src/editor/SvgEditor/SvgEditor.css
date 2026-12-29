@@ -78,6 +78,8 @@
 .svg-editor__layers ul { list-style: none; margin: 0; padding: 0; }
 .svg-editor__layer {
   display: flex;
+  width: 100%;
+  text-align: start;
   align-items: center;
   gap: 6px;
   min-height: 26px;

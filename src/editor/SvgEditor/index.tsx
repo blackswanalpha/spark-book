@@ -12,6 +12,7 @@
    ============================================================ */
 import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { useDocs } from "@store/documents";
+import { useKept } from "@editor/shared/kept";
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
 import {
@@ -41,8 +42,8 @@ export function SvgEditor({ docId }: { docId: string }) {
   const setRaw = useDocs((s) => s.setRaw);
   const setMode = useDocs((s) => s.setMode);
 
-  const [selectedKey, setSelectedKey] = useState<string | null>("0");
-  const [split, setSplit] = useState(false);
+  const [selectedKey, setSelectedKey] = useKept<string | null>(docId, "shape", "0");
+  const [split, setSplit] = useKept(docId, "split", false);
   const [drawing, setDrawing] = useState<Drawing | null>(null);
   const [move, setMove] = useState<Move | null>(null);
 
@@ -83,7 +84,7 @@ export function SvgEditor({ docId }: { docId: string }) {
   if (!doc) return null;
 
   return (
-    <div ref={rootRef} className="svg-editor" data-room={room} tabIndex={0}>
+    <div ref={rootRef} className="svg-editor" data-room={room} data-takes-keys={!split || undefined} tabIndex={0}>
       <div className="svg-editor__toolbar" role="toolbar" aria-label="SVG toolbar">
         <div className="svg-editor__group">
           <Button size="sm" icon="tool-cursor" aria-label="Select" aria-pressed
@@ -103,13 +104,13 @@ export function SvgEditor({ docId }: { docId: string }) {
           <span className="svg-editor__zoom">{Math.round(view.zoom * 100)}%</span>
           <Button size="sm" variant="ghost" icon="plus" aria-label="Zoom in" title="Zoom in"
             disabled={!file} onClick={() => view.step(1)} />
-          <Button size="sm" variant={view.fitted ? "primary" : "ghost"} title="Fit the drawing to the window"
+          <Button size="sm" variant={view.fitted ? "secondary" : "ghost"} title="Fit the drawing to the window"
             disabled={!file} onClick={view.fit}>Fit</Button>
-          <Button size="sm" variant={!view.fitted && view.zoom === 1 ? "primary" : "ghost"} title="Actual size"
+          <Button size="sm" variant={!view.fitted && view.zoom === 1 ? "secondary" : "ghost"} title="Actual size"
             disabled={!file || !view.hasActualSize} onClick={() => view.zoomTo(1)}>1:1</Button>
         </div>
         <div className="svg-editor__sep" aria-hidden />
-        <Button size="sm" variant={split ? "primary" : "ghost"} aria-pressed={split} disabled={!file && !split}
+        <Button size="sm" variant={split ? "secondary" : "ghost"} aria-pressed={split} disabled={!file && !split}
           title="Show the source under the drawing" onClick={() => setSplit((v) => !v)}>Split</Button>
       </div>
 
@@ -166,12 +167,15 @@ const Layers = memo(function Layers({ nodes, drawing, selectedKey, onSelect }: {
         {nodes.map((n) => {
           const el = drawing?.elements.get(n.key);
           return (
-            <li key={n.key}
-              className={`svg-editor__layer ${selectedKey === n.key ? "is-selected" : ""}`}
-              onClick={() => onSelect(n.key)}>
-              <span>{n.element.tagName}</span>
-              <small>{n.attrs.id}</small>
-              {isShape(el) && <i style={{ backgroundColor: computedPaint(el, "fill") }} aria-hidden />}
+            <li key={n.key}>
+              <button type="button"
+                className={`svg-editor__layer ${selectedKey === n.key ? "is-selected" : ""}`}
+                aria-pressed={selectedKey === n.key}
+                onClick={() => onSelect(n.key)}>
+                <span>{n.element.tagName}</span>
+                <small>{n.attrs.id}</small>
+                {isShape(el) && <i style={{ backgroundColor: computedPaint(el, "fill") }} aria-hidden />}
+              </button>
             </li>
           );
         })}

@@ -167,8 +167,8 @@ Download the installer for your platform from the
 | Linux | `.AppImage`, `.deb` or `.rpm` |
 
 Updates arrive on their own. When a new version is published the app notices it shortly after
-launch, downloads and installs it in the background, and restarts into the new version. You can
-also check whenever you like from **Help → Check for Updates**.
+launch, downloads and installs it in the background, and waits for you to restart. You can also
+check whenever you like from **Help → Check for Updates**.
 
 ---
 

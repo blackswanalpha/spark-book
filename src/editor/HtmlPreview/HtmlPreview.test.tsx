@@ -82,3 +82,18 @@ it("zooms, and goes back to 100% from the percentage", () => {
   expect(bar().textContent).toBe("ReloadHide codeDesktopMobile100%");
   expect(document.querySelector(".html-preview")!.textContent).not.toMatch(/bridge|\/site/);
 });
+
+it("comes back from another tab as it was left", () => {
+  const id = openDoc({ name: "p.html", raw: "<p>one</p>\n<p>two</p>", mode: "html" });
+  const view = mount(<HtmlPreview docId={id} />);
+  act(() => cmView().dispatch({ selection: { anchor: 14 } }));
+  fireEvent.click(screen.getByRole("button", { name: "Mobile" }));
+  fireEvent.click(screen.getByTitle("Zoom in"));
+  fireEvent.click(screen.getByRole("button", { name: "Hide code" }));
+  view.unmount();
+  mount(<HtmlPreview docId={id} />);
+  expect(screen.getByRole("button", { name: "Mobile" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByTitle("Back to 100%").textContent).toBe("110%");
+  expect(screen.getByRole("button", { name: "Show code" })).toBeTruthy();
+  expect(cmView().state.selection.main.head).toBe(14);
+});

@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 
-const file = vi.hoisted(() => ({ rotate: 0 }));
+const file = vi.hoisted(() => ({ rotate: 0, pages: 1 }));
 
 /** pdf.js: an omitted rotation means the page's own, a given one replaces it. */
 vi.mock("pdfjs-dist", () => {
@@ -22,7 +22,7 @@ vi.mock("pdfjs-dist", () => {
     GlobalWorkerOptions: {},
     getDocument: () => ({
       promise: Promise.resolve({
-        numPages: 1,
+        numPages: file.pages,
         getPage: async () => page(),
         getOutline: async () => null,
         destroy: async () => {},
@@ -60,6 +60,7 @@ const shape = (el: HTMLElement) =>
 
 beforeEach(() => {
   cleanup();
+  file.pages = 1;
   useDocs.setState({ docs: {}, order: [], active: null, history: {} });
 });
 
@@ -77,4 +78,27 @@ describe("PdfReader page rotation", () => {
     fireEvent.click(screen.getByLabelText("Rotate"));
     await waitFor(() => expect(shape(page)).toBe("landscape"));
   });
+});
+
+it("comes back from another tab at the page and the zoom it was left at", async () => {
+  file.rotate = 0;
+  file.pages = 5;
+  // jsdom lays nothing out: every page 300 high, one under the other.
+  const top = vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) { return (Number(this.dataset.page ?? 1) - 1) * 300; });
+  const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
+  const id = useDocs.getState().open({ name: "a.pdf", path: "/a.pdf", mode: "pdf", raw: btoa("%PDF") });
+  const scroller = () => document.querySelector<HTMLElement>(".pdfv__scroll")!;
+  const { unmount } = render(<PdfReader docId={id} />);
+  await waitFor(() => expect(document.querySelectorAll(".pdfv__page")).toHaveLength(5));
+  fireEvent.click(screen.getByLabelText("Zoom in"));
+  scroller().scrollTop = 960;
+  fireEvent.scroll(scroller());
+  await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>("Page number").value).toBe("4"));
+  unmount();
+  render(<PdfReader docId={id} />);
+  await waitFor(() => expect(scroller().scrollTop).toBe(960));
+  expect(screen.getByLabelText<HTMLInputElement>("Page number").value).toBe("4");
+  expect(screen.getByText("125%")).toBeTruthy();
+  top.mockRestore();
+  height.mockRestore();
 });

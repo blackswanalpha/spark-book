@@ -477,3 +477,23 @@ describe("runsOf", () => {
     ]);
   });
 });
+
+describe("coming to a post", () => {
+  it("puts the caret after the last letter", () => {
+    render(<SocialComposer docId={open()} />);
+    expect([shared().selectionStart, shared().value.length]).toEqual([16, 16]);
+  });
+
+  it("finds the platform and the caret as they were left", () => {
+    const id = open();
+    const { unmount } = render(<SocialComposer docId={id} />);
+    fireEvent.click(tab(/^LinkedIn,/));
+    const box = () => screen.getByLabelText<HTMLTextAreaElement>("Text for LinkedIn");
+    act(() => box().focus());
+    box().setSelectionRange(4, 10);
+    unmount();
+    render(<SocialComposer docId={id} />);
+    expect(tab(/^LinkedIn,/).getAttribute("aria-selected")).toBe("true");
+    expect([box().selectionStart, box().selectionEnd]).toEqual([4, 10]);
+  });
+});

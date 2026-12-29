@@ -678,3 +678,16 @@ describe("where a dragged shot lands", () => {
     expect(dropIndex(rows, 2, 0, 10, true)).toBe(0);
   });
 });
+
+it("comes back from another tab at the shot it was left at", () => {
+  const { id, unmount } = mount();
+  const front = () => document.querySelector("[data-shot][aria-current]");
+  expect(front()?.getAttribute("data-shot")).toBe("0");
+  fireEvent.click(document.querySelector('[data-shot="2"]')!);
+  act(() => document.querySelector<HTMLElement>('[data-shot="2"]')!.focus());
+  expect(front()?.getAttribute("data-shot")).toBe("2");
+  unmount();
+  render(<Storyboard docId={id} />);
+  expect(front()?.getAttribute("data-shot")).toBe("2");
+  expect(document.activeElement).toBe(front());
+});

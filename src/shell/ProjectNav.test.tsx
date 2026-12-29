@@ -1,6 +1,7 @@
 /* sparkBook — naming a project in the sidebar, from the keyboard */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useDocs } from "@store/documents";
 import { EMPTY_WORKSPACE, useProjects } from "@store/projects";
 import { ProjectNav } from "./ProjectNav";
 
@@ -61,5 +62,21 @@ describe("renaming a project", () => {
     const add = screen.getByRole("button", { name: "Add a project" });
     act(() => add.focus());
     expect([field(), nameOf(), document.activeElement]).toEqual([null, "Third", add]);
+  });
+});
+
+describe("a project with many files open", () => {
+  const listed = () => [...document.querySelectorAll(".pnav__child")].map((e) => e.textContent);
+
+  it("never folds away the file in front or one that is not saved", () => {
+    const ids: string[] = [];
+    act(() => {
+      useDocs.setState({ project: "/demo", docs: {}, order: [], active: null, history: {} });
+      for (let i = 1; i <= 9; i++) ids.push(useDocs.getState().open({ name: `${i}.md`, path: `/demo/${i}.md`, mode: "markdown", raw: "" }));
+      useDocs.getState().setActive(ids[0]);
+    });
+    expect(listed()).toEqual(["1.md", "2.md", "3.md", "4.md", "5.md", "Show 4 more"]);
+    act(() => { useDocs.getState().setRaw(ids[6], "x"); useDocs.getState().setActive(ids[8]); });
+    expect(listed()).toEqual(["1.md", "2.md", "3.md", "4.md", "5.md", "7.md", "9.md", "Show 2 more"]);
   });
 });

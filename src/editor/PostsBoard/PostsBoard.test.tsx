@@ -260,6 +260,31 @@ describe("changes on disk", () => {
 });
 
 describe("the calendar", () => {
+  it("comes back at the month it was left at, and Today leads to today", async () => {
+    localStorage.setItem("spark.posts.view", "calendar");
+    const seen = vi.fn();
+    Element.prototype.scrollIntoView = function () { seen(this.getAttribute("aria-label")); };
+    const { unmount } = await show();
+    fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+    expect(screen.getByText("January 2027")).toBeTruthy();
+    unmount();
+    const other = await show();
+    expect(screen.getByText("January 2027")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Today" }));
+    expect(screen.getByText("December 2026")).toBeTruthy();
+    expect(seen).toHaveBeenLastCalledWith(expect.stringContaining("December 29"));
+    // The month on show already, and today further down the page.
+    fireEvent.click(screen.getByRole("button", { name: "Today" }));
+    expect(seen).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+    other.rerender(<PostsBoard root="/other" paths={PATHS} />);
+    expect(screen.getByText("December 2026")).toBeTruthy();
+    // It is remembered while the app runs. Leave it as the next test expects.
+    other.rerender(<PostsBoard root="/p" paths={PATHS} />);
+    fireEvent.click(screen.getByRole("button", { name: "Today" }));
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+
   const calendar = async (props = {}) => {
     localStorage.setItem("spark.posts.view", "calendar");
     return show(props);

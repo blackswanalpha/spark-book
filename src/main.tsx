@@ -5,6 +5,7 @@
    ============================================================ */
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { MotionConfig } from "@motion/index";
 import App from "./App";
 
 /* Coding typography: JetBrains Mono Variable (woff2-variations, normal+italic)
@@ -19,6 +20,8 @@ import "./theme/density.css";
 const root = document.getElementById("root")!;
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
-    <App />
+    <MotionConfig reducedMotion="user">
+      <App />
+    </MotionConfig>
   </React.StrictMode>,
 );

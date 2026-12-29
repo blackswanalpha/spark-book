@@ -76,7 +76,10 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  /* One cell the size of the pane. Left to itself the cell takes the size of
+     the picture, and a picture larger than the pane is off centre. */
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   cursor: grab;
   outline: none;
@@ -103,8 +106,6 @@
   max-width: none;
   max-height: none;
   transform-origin: center center;
-  /* Crisp at high zoom so the user inspects real pixels, not a blur. */
-  image-rendering: pixelated;
   user-select: none;
   -webkit-user-drag: none;
   will-change: transform;

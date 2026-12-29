@@ -27,6 +27,7 @@ const frameProps = (p: ShotProps) => ({
   "data-shot": p.index,
   "aria-label": label(p),
   "aria-current": p.selected || undefined,
+  "data-takes-keys": p.selected || undefined,
   "data-over": p.dropping || undefined,
 });
 

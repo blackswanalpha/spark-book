@@ -835,13 +835,13 @@ export function ImageEditor({ docId }: { docId: string }) {
         title="Flip canvas horizontally" onClick={() => applyFlip("x")} />
       <Button size="sm" variant="ghost" icon="flip-v" aria-label="Flip vertical"
         title="Flip canvas vertically" onClick={() => applyFlip("y")} />
-      <Button size="sm" variant={showResize ? "primary" : "ghost"}
+      <Button size="sm" variant={showResize ? "secondary" : "ghost"}
         onClick={() => setShowResize((v) => !v)}>Resize…</Button>
     </div>
   );
 
   return (
-    <div ref={rootRef} className="imged" data-room={room} tabIndex={0} onKeyDown={onKeyDown}>
+    <div ref={rootRef} className="imged" data-room={room} data-takes-keys tabIndex={0} onKeyDown={onKeyDown}>
       {/* ---------- Top bar ---------- */}
       <div className="imged__topbar">
         <div className="imged__group">
@@ -859,8 +859,8 @@ export function ImageEditor({ docId }: { docId: string }) {
           <span className="imged__zoom">{Math.round(zoom * 100)}%</span>
           <Button size="sm" variant="ghost" icon="plus" aria-label="Zoom in"
             onClick={() => { setFit(false); setZoom((z) => Math.min(ZOOM_MAX, z * 1.25)); }} />
-          <Button size="sm" variant={fit ? "primary" : "ghost"} onClick={() => setFit(true)}>Fit</Button>
-          <Button size="sm" variant={!fit && zoom === 1 ? "primary" : "ghost"}
+          <Button size="sm" variant={fit ? "secondary" : "ghost"} onClick={() => setFit(true)}>Fit</Button>
+          <Button size="sm" variant={!fit && zoom === 1 ? "secondary" : "ghost"}
             onClick={() => { setFit(false); setZoom(1); }}>1:1</Button>
         </div>
 
@@ -1003,9 +1003,9 @@ export function ImageEditor({ docId }: { docId: string }) {
                 {FONTS.map((f) => <option key={f} value={f}>{f.split(",")[0]}</option>)}
               </select>
             </label>
-            <Button size="sm" variant={fontBold ? "primary" : "ghost"} icon="bold"
+            <Button size="sm" variant={fontBold ? "secondary" : "ghost"} icon="bold"
               aria-label="Bold" onClick={() => setFontBold((v) => !v)} />
-            <Button size="sm" variant={fontItalic ? "primary" : "ghost"} icon="italic"
+            <Button size="sm" variant={fontItalic ? "secondary" : "ghost"} icon="italic"
               aria-label="Italic" onClick={() => setFontItalic((v) => !v)} />
           </>
         )}

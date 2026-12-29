@@ -73,6 +73,12 @@ One window with every open project beside the others, and three new surfaces: so
 - **Renaming a project from its menu works.** The name field closed as soon as it opened.
 - **Menus, the search box and Settings stay inside the window** when it is narrow or zoomed in.
 - **A new project's terminal opens at 300 pixels, not 440**, so the file above it stays readable.
+- **A picture larger than the window opens in the middle of it.** Half of it was outside the view. Made smaller to fit, a photo is smooth.
+- **After a click on a tab, a view or a file in the sidebar, the next key goes into the file.** It went to the tab, where an arrow key switched files and Delete closed one. PDF, image, SVG and animation keys work without a click inside first.
+- **Coming back to a tab finds it as it was left:** the shot, the platform and the caret of a post, the page and zoom of a PDF, the view of a web page, the playhead of an animation, the month of the calendar.
+- **The file in front and unsaved files are never behind "Show more"** in the sidebar.
+- **Today in the calendar leads to today**, also when its month is already on show.
+- **Menus and dialogs are there at once**, and what still moves follows the system's reduced motion setting.
 - **Post cards on the board are as tall as what is in them.** On Linux the platform icons could hang out below the card.
 - **A storyboard reads `image:` and `picture:` as the frame of a shot**, and shows the whole word in the size field.
 - **Layouts fit at every text size on Linux.** With larger desktop text a narrow window got the wide layout and cut controls off.

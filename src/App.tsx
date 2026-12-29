@@ -64,6 +64,10 @@ const MediaPlayer = lazy(() => import("@editor/MediaPlayer").then((m) => ({ defa
 const SocialComposer = lazy(() => import("@editor/SocialComposer").then((m) => ({ default: m.SocialComposer })));
 const Storyboard = lazy(() => import("@editor/Storyboard").then((m) => ({ default: m.Storyboard })));
 
+/** What brings a file to the front when it is clicked: a tab, a view, a file
+    or project in the sidebar. */
+const OPENERS = "[data-opens-file]";
+
 const SURFACES: Record<DocMode, ComponentType<{ docId: string }>> = {
   markdown: MarkdownEditor,
   rich: RichEditor,
@@ -316,29 +320,52 @@ function Shell() {
 
   /* A file that comes to the front, or is shown another way, takes the
      keyboard, unless something else has it: the shell being typed in, a
-     dialog, the file tree. */
+     dialog, the file tree. A click on what brings a file to the front
+     leaves the keyboard there, where the next key would switch or close a
+     tab, so that does not count. Going along the tabs by key does. */
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const shown = activeDoc && `${activeDoc.id} ${activeDoc.mode}`;
   const shellOpen = useTerminal((s) => s.isOpen);
-  const front = useRef({ shown, shellOpen });
+  // Counted, because the file in front can be clicked again: nothing changes
+  // then but the keyboard.
+  const [clicks, setClicks] = useState(0);
+  const byMouse = useRef(false);
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (!e.detail || !(e.target instanceof Element) || !e.target.closest(OPENERS)) return;
+      byMouse.current = true;
+      setClicks((n) => n + 1);
+    };
+    const onKey = () => { byMouse.current = false; };
+    document.addEventListener("click", onClick, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("click", onClick, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, []);
+  const front = useRef({ shown, shellOpen, clicks });
   useEffect(() => {
     const was = front.current;
-    front.current = { shown, shellOpen };
+    front.current = { shown, shellOpen, clicks };
     // Hiding the shell gives the keyboard back too. Showing it does not.
-    if (!shown || (shown === was.shown && !(was.shellOpen && !shellOpen))) return;
+    if (!shown || (shown === was.shown && clicks === was.clicks && !(was.shellOpen && !shellOpen))) return;
     // Surfaces are split into chunks, so the first of a kind mounts late.
     let tries = 30;
     let timer: ReturnType<typeof setTimeout>;
     const take = () => {
       const has = document.activeElement;
-      if (has && has !== document.body && (shellOpen || !has.closest(".term"))) return;
-      const field = surfaceRef.current?.querySelector<HTMLElement>(".cm-content, .ProseMirror, textarea");
+      const clicked = byMouse.current && has?.closest(OPENERS);
+      if (has && has !== document.body && !clicked && (shellOpen || !has.closest(".term"))) return;
+      const surface = surfaceRef.current;
+      const field = surface?.querySelector<HTMLElement>("[data-takes-keys]")
+        ?? surface?.querySelector<HTMLElement>(".cm-content, .ProseMirror, textarea");
       if (field) field.focus({ preventScroll: true });
       else if (--tries > 0) timer = setTimeout(take, 50);
     };
     timer = setTimeout(take);
     return () => clearTimeout(timer);
-  }, [shown, shellOpen]);
+  }, [shown, shellOpen, clicks]);
 
   /* ---------- View ---------- */
 

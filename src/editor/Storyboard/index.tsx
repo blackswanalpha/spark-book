@@ -20,6 +20,7 @@ import { isTauri, openFileDialog, openUrl } from "@bridge/commands";
 import { onFileChanged } from "@bridge/events";
 import { openPath } from "@shell/openDocument";
 import { useDocs, basename } from "@store/documents";
+import { useKept } from "@editor/shared/kept";
 import { describeError, useExplorer } from "@store/explorer";
 import {
   duplicateShot, insertShot, moveShot, parseShots, patchBoard, patchShot, removeShot,
@@ -81,7 +82,7 @@ function Shots({ docId, raw }: { docId: string; raw: string }) {
   const { shots, aspect } = board;
 
   const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === "list" ? "list" : "board"));
-  const [picked, select] = useState(0);
+  const [picked, select] = useKept(docId, "shot", 0);
   const selected = Math.max(0, Math.min(picked, shots.length - 1));
   const [mode, setMode] = useState<"edit" | "play" | "prompt">("edit");
   const [preview, setPreview] = useState<LengthPreview | null>(null);
@@ -121,7 +122,7 @@ function Shots({ docId, raw }: { docId: string; raw: string }) {
   const go = useCallback((request: FocusRequest) => {
     if (request.index !== undefined) select(request.index);
     wanted.current = request;
-  }, []);
+  }, [select]);
 
   const focusShot = useCallback(({ index, field, caret }: FocusRequest): boolean => {
     const place = rootRef.current?.querySelector<HTMLElement>(
@@ -152,7 +153,9 @@ function Shots({ docId, raw }: { docId: string; raw: string }) {
   });
 
   useEffect(() => {
-    if (document.activeElement === document.body) (rootRef.current?.querySelector<HTMLElement>("[data-shot]") ?? rootRef.current)?.focus({ preventScroll: true });
+    const shot = rootRef.current?.querySelector<HTMLElement>('[data-shot][aria-current]');
+    shot?.scrollIntoView?.({ block: "nearest" });
+    if (document.activeElement === document.body) (shot ?? rootRef.current)?.focus({ preventScroll: true });
   }, []);
 
   /* ---------- Undo ---------- */

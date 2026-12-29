@@ -24,6 +24,8 @@ import { html as htmlLang } from "@codemirror/lang-html";
 import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, HighlightStyle } from "@codemirror/language";
 import { tagExtension } from "../CodeEditor/highlightBridge";
 import { useDocs } from "@store/documents";
+import { restoreViewState } from "@editor/CodeEditor/viewState";
+import { useKept } from "@editor/shared/kept";
 import { useTheme } from "@theme/ThemeProvider";
 import { Button } from "@ui/Button";
 import { bundleHtml } from "./bundle";
@@ -44,9 +46,9 @@ export function HtmlPreview({ docId }: { docId: string }) {
 
   const [srcDoc, setSrcDoc] = useState<string>(doc?.raw ?? "");
   const [warnings, setWarnings] = useState<string[]>([]);
-  const [showCode, setShowCode] = useState(true);
-  const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
-  const [zoom, setZoom] = useState(1);
+  const [showCode, setShowCode] = useKept(docId, "code", true);
+  const [device, setDevice] = useKept<"desktop" | "mobile">(docId, "device", "desktop");
+  const [zoom, setZoom] = useKept(docId, "zoom", 1);
   const zoomBy = (step: number) => setZoom((z) => Math.min(2, Math.max(0.5, Math.round((z + step) * 10) / 10)));
 
   const rootRef = useRef<HTMLDivElement>(null);
@@ -84,7 +86,19 @@ export function HtmlPreview({ docId }: { docId: string }) {
     });
     const v = new EditorView({ state, parent: ref.current });
     viewRef.current = v;
-    return () => { v.destroy(); viewRef.current = null; };
+    const cancelRestore = restoreViewState(v, doc.cursor, doc.scrollTop);
+    return () => {
+      cancelRestore();
+      // An inactive tab is unmounted, so this is the only chance to record
+      // where it was left.
+      const { head } = v.state.selection.main;
+      const line = v.state.doc.lineAt(head);
+      const { setCursor, setScroll } = useDocs.getState();
+      setCursor(docId, { line: line.number, col: head - line.from + 1 });
+      setScroll(docId, Math.round(v.scrollDOM.scrollTop));
+      v.destroy();
+      viewRef.current = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docId]);
 

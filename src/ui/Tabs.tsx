@@ -82,6 +82,7 @@ export function Tabs({
             <div
               key={t.id}
               data-id={t.id}
+              data-opens-file
               role="tab"
               tabIndex={active ? 0 : -1}
               aria-selected={active}

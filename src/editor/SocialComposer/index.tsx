@@ -6,6 +6,7 @@
    ============================================================ */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDocs } from "@store/documents";
+import { keep, recall, useKept } from "@editor/shared/kept";
 import { Button } from "@ui/Button";
 import { useWidthSteps } from "@ui/useWidthSteps";
 import { DropdownContent, DropdownRoot, DropdownTrigger } from "@ui/Dropdown";
@@ -72,7 +73,7 @@ function Composer({ docId }: { docId: string }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const title = useRef<HTMLInputElement>(null);
 
-  const [picked, setPicked] = useState<Tab>("all");
+  const [picked, setPicked] = useKept<Tab>(docId, "platform", "all");
   const [looked, setLooked] = useState<PlatformId | null>(null);
   const [showAll, setShowAll] = useState(() => localStorage.getItem(SHOW_KEY) === "all");
   const [sizes, setSizes] = useState<Record<string, Size>>({});
@@ -83,10 +84,15 @@ function Composer({ docId }: { docId: string }) {
   const tab = picked !== "all" && chosen.includes(picked) ? picked : "all";
   const inView = tab !== "all" ? tab : looked && chosen.includes(looked) ? looked : chosen[0] ?? null;
 
-  // A new post opens ready to be written.
-  useEffect(() => {
-    if (!box.current?.value && document.activeElement === document.body) box.current?.focus({ preventScroll: true });
-  }, []);
+  // A post opens ready to go on writing: at the end, or where the caret was.
+  useLayoutEffect(() => {
+    const text = box.current;
+    if (!text) return;
+    const [from, to] = recall<[number, number]>(docId, "caret") ?? [text.value.length, text.value.length];
+    text.setSelectionRange(from, to);
+    if (!text.value && document.activeElement === document.body) text.focus({ preventScroll: true });
+    return () => keep(docId, "caret", [text.selectionStart, text.selectionEnd]);
+  }, [docId]);
 
   const media = useMemo<MediaFacts[]>(() => post.media.flatMap((p) => {
     const kind = mediaKind(p);

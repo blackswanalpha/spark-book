@@ -129,7 +129,10 @@ function ProjectGroup({ project, index, count, branch, front, folded, onFold }: 
   const mainRef = useRef<HTMLButtonElement | null>(null);
 
   const total = shells.length + files.length;
-  const shown = all ? files : files.slice(0, Math.max(0, MAX_CHILDREN - shells.length));
+  // The file in front and what is not saved are never behind "Show more".
+  const shown = all ? files : files.filter((f, i) => (
+    i < MAX_CHILDREN - shells.length || f.dirty || (f.id !== null && f.id === activeFile)
+  ));
   const open = total > 0 && !folded;
   const unsaved = files.filter((f) => f.dirty).length;
   const ringing = shells.some((s) => bells.has(s.id));
@@ -227,6 +230,7 @@ function ProjectGroup({ project, index, count, branch, front, folded, onFold }: 
           <button
             ref={mainRef}
             type="button"
+            data-opens-file
             className="pnav__main"
             aria-current={front ? "true" : undefined}
             title={[rootPath ?? "Files opened without a folder", index < 9 && `Ctrl+${index + 1}`].filter(Boolean).join("\n")}
@@ -290,6 +294,7 @@ function ProjectGroup({ project, index, count, branch, front, folded, onFold }: 
             <li key={f.id ?? f.path}>
               <button
                 type="button"
+                data-opens-file
                 className={`pnav__child ${activeFile !== null && activeFile === f.id ? "is-active" : ""}`}
                 title={f.path ?? "Not saved yet"}
                 onClick={() => void showFile(f)}
@@ -300,7 +305,7 @@ function ProjectGroup({ project, index, count, branch, front, folded, onFold }: 
               </button>
             </li>
           ))}
-          {(shown.length < files.length || all) && files.length + shells.length > MAX_CHILDREN && (
+          {(shown.length < files.length || (all && files.length + shells.length > MAX_CHILDREN)) && (
             <li>
               <button type="button" className="pnav__child pnav__child--more" onClick={() => setAll((v) => !v)}>
                 {all ? "Show less" : `Show ${files.length - shown.length} more`}

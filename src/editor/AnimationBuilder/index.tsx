@@ -17,6 +17,7 @@
    ============================================================ */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDocs } from "@store/documents";
+import { useKept } from "@editor/shared/kept";
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/Popover";
@@ -75,8 +76,8 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
   /** An edit that is still being dragged. */
   const [gesture, setGesture] = useState<Edit | null>(null);
   const scene = useMemo(() => (gesture ? gesture(file) : file), [file, gesture]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [time, setTime] = useState(0);
+  const [selectedId, setSelectedId] = useKept<string | null>(docId, "layer", null);
+  const [time, setTime] = useKept(docId, "time", 0);
   const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(true);
   const [autoKey, setAutoKey] = useState(true);
@@ -467,7 +468,7 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
   );
 
   return (
-    <div ref={rootRef} className="anim" data-room={room} tabIndex={0} onKeyDown={onKeyDown}>
+    <div ref={rootRef} className="anim" data-room={room} data-takes-keys tabIndex={0} onKeyDown={onKeyDown}>
       {/* ---------- Transport ---------- */}
       <div className="anim__topbar">
         <div className="anim__group">
@@ -478,7 +479,7 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
             title="Play / pause (Space)" onClick={() => setPlaying((p) => !p)} />
           <Button size="sm" variant="ghost" icon="skip-forward" aria-label="Go to end"
             title="Go to end (End)" onClick={() => { setPlaying(false); setTime(scene.duration); }} />
-          <Button size="sm" variant={loop ? "primary" : "ghost"} icon="loop"
+          <Button size="sm" variant={loop ? "secondary" : "ghost"} icon="loop"
             aria-label="Loop" aria-pressed={loop} title="Loop playback" onClick={() => setLoop((v) => !v)} />
           <span className="anim__time">{(time / 1000).toFixed(2)}s / {(scene.duration / 1000).toFixed(2)}s</span>
         </div>
@@ -550,6 +551,7 @@ function Builder({ docId, raw, file }: { docId: string; raw: string; file: AnimS
                 <input className="anim__layername" value={l.name}
                   aria-label={`Name of ${l.name}`}
                   onClick={(e) => e.stopPropagation()}
+                  onFocus={() => setSelectedId(l.id)}
                   onChange={(e) => patchLayer(l.id, (x) => ({ ...x, name: e.target.value }))} />
                 {!isDrawn(l) && <small className="anim__layerkind">{l.kind}, not drawn</small>}
               </li>

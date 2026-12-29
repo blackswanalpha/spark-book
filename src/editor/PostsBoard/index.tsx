@@ -4,7 +4,8 @@
    The `*.post.md` files of a project, by status or by day. Moving a post
    changes that one field of its file.
    ============================================================ */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
 import { useWidthSteps } from "@ui/useWidthSteps";
@@ -39,6 +40,9 @@ const byDate = (a: Entry, b: Entry) =>
 const latestFirst = (a: Entry, b: Entry) =>
   (b.post.date ?? "0").localeCompare(a.post.date ?? "0") || titleOf(a.path, a.post).localeCompare(titleOf(b.path, b.post));
 
+/** The month on show when the board was last there, and whose. */
+let lastLooked: { root: string; month: string } | null = null;
+
 export function PostsBoard({ root, paths, onCreate }: PostsBoardProps) {
   const { entries, loaded, failed, reload, change } = usePosts(paths);
   const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === "calendar" ? "calendar" : "board"));
@@ -47,9 +51,14 @@ export function PostsBoard({ root, paths, onCreate }: PostsBoardProps) {
   useWidthSteps(el, WIDTHS);
   const refocus = useRef<string | null>(null);
 
-  const [month, setMonth] = useState(() => todayIs().slice(0, 7));
-  // Another project starts at this month again.
-  useEffect(() => setMonth(todayIs().slice(0, 7)), [root]);
+  // Opening a post unmounts the board. Another project starts at this month.
+  const [looked, setLooked] = useState(lastLooked);
+  const month = looked?.root === root ? looked.month : todayIs().slice(0, 7);
+  const setMonth = useCallback((to: string) => setLooked(lastLooked = { root, month: to }), [root]);
+  const toToday = () => {
+    flushSync(() => setMonth(todayIs().slice(0, 7)));
+    el.current?.querySelector("[data-today]")?.scrollIntoView?.({ block: "nearest" });
+  };
 
   // A card that moves is drawn anew in its new place, without the focus.
   useLayoutEffect(() => {
@@ -104,8 +113,9 @@ export function PostsBoard({ root, paths, onCreate }: PostsBoardProps) {
   };
 
   const show = (next: View) => {
-    setView(next);
+    flushSync(() => setView(next));
     localStorage.setItem(VIEW_KEY, next);
+    if (next === "calendar") el.current?.querySelector("[data-today]")?.scrollIntoView?.({ block: "nearest" });
   };
 
   const card = ({ path, post }: Entry, on: "board" | "day") => (
@@ -164,7 +174,7 @@ export function PostsBoard({ root, paths, onCreate }: PostsBoardProps) {
 
       {view === "board"
         ? <Board {...{ entries, loaded, card, dropProps, onCreate }} />
-        : <Month {...{ entries, loaded, card, dropProps, onCreate, month, setMonth }} />}
+        : <Month {...{ entries, loaded, card, dropProps, onCreate, month, setMonth, toToday }} />}
 
       <div className="visually-hidden" role="status">{said}</div>
     </div>
@@ -210,7 +220,9 @@ function Board({ entries, loaded, card, dropProps, onCreate }: ViewProps) {
 
 const STEPS: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
 
-function Month({ entries, loaded, card, dropProps, onCreate, month, setMonth }: ViewProps & { month: string; setMonth: (month: string) => void }) {
+function Month({ entries, loaded, card, dropProps, onCreate, month, setMonth, toToday }: ViewProps & {
+  month: string; setMonth: (month: string) => void; toToday: () => void;
+}) {
   const today = todayIs();
   const days = monthDays(month);
   const [cursor, setCursor] = useState(today);
@@ -252,7 +264,7 @@ function Month({ entries, loaded, card, dropProps, onCreate, month, setMonth }: 
       <div className="pb-cal">
         <div className="pb-cal__head">
           <h3 aria-live="polite">{monthLabel(month)}</h3>
-          <Button size="sm" variant="ghost" disabled={month === today.slice(0, 7)} onClick={() => setMonth(today.slice(0, 7))}>Today</Button>
+          <Button size="sm" variant="ghost" onClick={toToday}>Today</Button>
           <Button size="sm" variant="icon" icon="chevron-left" aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))} />
           <Button size="sm" variant="icon" icon="chevron-right" aria-label="Next month" onClick={() => setMonth(shiftMonth(month, 1))} />
         </div>
