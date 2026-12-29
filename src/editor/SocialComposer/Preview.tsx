@@ -15,8 +15,9 @@ import { mediaKind, pathOnDisk, useMediaSource } from "./media";
 import type { Size } from "./MediaRow";
 import { runsOf, type Layer } from "./runs";
 
-/** Which post of a thread was copied last, and whether that was the last one. */
-export interface CopyState { last: number; done: boolean }
+/** Which posts of a thread were copied, and the one whose turn it is: null
+    when none is left. */
+export interface CopyState { parts: number[]; next: number | null }
 
 interface Props {
   platform: PlatformId;
@@ -24,6 +25,7 @@ interface Props {
   postPath: string | null;
   sizes: Record<string, Size>;
   copied: CopyState | null;
+  titleCopied: boolean;
   /** The one that Ctrl+Enter copies. */
   inView: boolean;
   onCopy: (index?: number) => void;
@@ -39,8 +41,8 @@ export function Preview(props: Props) {
   const { posts, count, limit, over } = measure(platform, textFor(post, platform));
   const copy = useRef<HTMLButtonElement>(null);
   const many = posts.length > 1;
-  const next = copied && !copied.done ? copied.last + 1 : 0;
-  const label = copied?.done ? "Copied" : many ? `Copy ${next + 1} of ${posts.length}` : "Copy";
+  const done = copied?.next === null;
+  const label = done ? "Copied" : many ? `Copy ${(copied?.next ?? 0) + 1} of ${posts.length}` : "Copy";
   const nothing = !posts[0];
 
   return (
@@ -52,7 +54,7 @@ export function Preview(props: Props) {
           {many ? `${posts.length} posts` : `${count.toLocaleString("en-US")} / ${limit.toLocaleString("en-US")}`}
         </span>
         <div className="pv__actions">
-          {copied?.done && post.status !== "posted" && (
+          {done && post.status !== "posted" && (
             // This button goes away once pressed, so hand the keyboard on.
             <Button variant="ghost" icon="done" onClick={() => { copy.current?.focus(); onPosted(); }}>Mark as posted</Button>
           )}
@@ -62,7 +64,7 @@ export function Preview(props: Props) {
               : `Copies the text and opens ${name}. Paste it there.`}>
             Open {name}
           </Button>
-          <Button ref={copy} variant={inView ? "primary" : "secondary"} icon={copied?.done ? "check" : "copy"} disabled={nothing}
+          <Button ref={copy} variant={inView ? "primary" : "secondary"} icon={done ? "check" : "copy"} disabled={nothing}
             title={nothing ? "There is no text to copy yet" : undefined} onClick={() => onCopy()}>
             {label}
           </Button>
@@ -74,7 +76,7 @@ export function Preview(props: Props) {
   );
 }
 
-function Body({ platform, post, posts, copied, onCopy, onCopyTitle, ...rest }: Props & { posts: string[] }) {
+function Body({ platform, post, posts, copied, titleCopied, onCopy, onCopyTitle, ...rest }: Props & { posts: string[] }) {
   const media = <Media platform={platform} media={post.media} {...rest} />;
   const [first, ...more] = posts;
   const text = <Text platform={platform} text={first} />;
@@ -89,7 +91,8 @@ function Body({ platform, post, posts, copied, onCopy, onCopyTitle, ...rest }: P
         {media}
         <div className="pv__title">
           <p dir="auto">{post.title || "No title yet"}</p>
-          {post.title && <Button size="sm" variant="icon" icon="copy" aria-label="Copy the title" title="Copy the title" onClick={onCopyTitle} />}
+          {post.title && <Button size="sm" variant="icon" icon={titleCopied ? "check" : "copy"} data-copied={titleCopied || undefined}
+            aria-label="Copy the title" title="Copy the title" onClick={onCopyTitle} />}
         </div>
         <div className="pv__desc">{text}</div>
       </div>
@@ -98,16 +101,19 @@ function Body({ platform, post, posts, copied, onCopy, onCopyTitle, ...rest }: P
   if (!more.length) return <div className="pv__post">{text}{media}</div>;
   return (
     <ol className="pv__thread">
-      {posts.map((part, i) => (
-        <li key={i} className="pv__post">
-          <div className="pv__part">
-            <Text platform={platform} text={part} />
-            <Button size="sm" variant="icon" icon={copied && copied.last >= i ? "check" : "copy"}
-              aria-label={`Copy post ${i + 1} of ${posts.length}`} title={`Copy post ${i + 1}`} onClick={() => onCopy(i)} />
-          </div>
-          {i === 0 && media}
-        </li>
-      ))}
+      {posts.map((part, i) => {
+        const ticked = copied?.parts.includes(i);
+        return (
+          <li key={i} className="pv__post">
+            <div className="pv__part">
+              <Text platform={platform} text={part} />
+              <Button size="sm" variant="icon" icon={ticked ? "check" : "copy"} data-copied={ticked || undefined}
+                aria-label={`Copy post ${i + 1} of ${posts.length}`} title={`Copy post ${i + 1}`} onClick={() => onCopy(i)} />
+            </div>
+            {i === 0 && media}
+          </li>
+        );
+      })}
     </ol>
   );
 }

@@ -78,6 +78,7 @@ function Composer({ docId }: { docId: string }) {
   const [showAll, setShowAll] = useState(() => localStorage.getItem(SHOW_KEY) === "all");
   const [sizes, setSizes] = useState<Record<string, Size>>({});
   const [copied, setCopied] = useState<(CopyState & { platform: PlatformId; text: string }) | null>(null);
+  const [copiedTitle, setCopiedTitle] = useState<string | null>(null);
   const [said, setSaid] = useState("");
 
   const chosen = post.platforms;
@@ -114,31 +115,36 @@ function Composer({ docId }: { docId: string }) {
     const text = textFor(post, platform);
     const { posts } = measure(platform, text);
     const was = copyState(platform);
-    const at = index ?? (was && !was.done ? was.last + 1 : 0);
+    const at = index ?? was?.next ?? 0;
     if (!posts[at]) return null;
     if (!(await writeClipboardText(posts[at]))) {
       toast("error", "The text could not be copied", "The clipboard did not take it. Select the text and copy it by hand.");
       return null;
     }
     const { name } = PLATFORMS[platform];
-    setCopied({ platform, text, last: at, done: at === posts.length - 1 });
+    // After the last one it starts over.
+    const parts = was && (index !== undefined || was.next !== null) ? [...was.parts, at] : [at];
+    const left = posts.map((_, i) => i).filter((i) => !parts.includes(i));
+    setCopied({ platform, text, parts, next: left.find((i) => i > at) ?? left[0] ?? null });
     setSaid(posts.length > 1 ? `Copied post ${at + 1} of ${posts.length} for ${name}.` : `Copied the text for ${name}.`);
     return posts[at];
   };
 
   const openPage = async (platform: PlatformId) => {
     const { posts } = measure(platform, textFor(post, platform));
-    if (posts[0]) await copy(platform, 0);
+    const text = posts[0] ? await copy(platform, 0) : null;
     try {
       await openUrl(composeUrl(platform, posts[0]));
     } catch {
-      toast("error", `${PLATFORMS[platform].name} could not be opened`, "The text is on the clipboard, ready to paste.");
+      toast("error", `${PLATFORMS[platform].name} could not be opened`, text ? "The text is on the clipboard, ready to paste." : undefined);
     }
   };
 
   const copyTitle = async () => {
-    if (await writeClipboardText(post.title)) setSaid("Copied the title.");
-    else toast("error", "The title could not be copied");
+    if (await writeClipboardText(post.title)) {
+      setCopiedTitle(post.title);
+      setSaid("Copied the title.");
+    } else toast("error", "The title could not be copied");
   };
 
   const latest = useRef({ copy, inView });
@@ -243,6 +249,7 @@ function Composer({ docId }: { docId: string }) {
       postPath={path}
       sizes={sizes}
       copied={copyState(platform)}
+      titleCopied={copiedTitle === post.title}
       inView={platform === inView}
       onCopy={(i) => { setLooked(platform); void copy(platform, i); }}
       onCopyTitle={() => void copyTitle()}
