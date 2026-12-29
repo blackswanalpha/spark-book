@@ -14,7 +14,8 @@ import {
 } from "./subtitles";
 import { dirOf, sibling } from "./paths";
 import { useViewState } from "./session";
-import { estimateFps, lastMoment } from "./time";
+import type { VideoInfo } from "./probe";
+import { estimateFps, evenStart, frameIndex, lastMoment } from "./time";
 
 /* ---------- Subtitles ---------- */
 
@@ -221,13 +222,21 @@ export interface Frames {
  * The frame on screen and the way to the next one. `currentTime` says
  * where playback is, which is anywhere inside a frame, and a seek to the
  * very edge of a frame may land on either side of it. So steps aim at the
- * middle of a frame, and look at which one came up: where frames differ in
+ * middle of a frame.
+ *
+ * What the engine says of a frame is when it starts, except in WebKitGTK
+ * after a seek: there it is the time that was asked for. So where a frame
+ * starts comes from the file's own list, or from its rate. Without a list
+ * a step looks at which frame came up, because where frames differ in
  * length the middle of the next can still be this one.
  */
-export function useFrames(video: HTMLVideoElement | null, stated: number | null): Frames {
+export function useFrames(video: HTMLVideoElement | null, file: Pick<VideoInfo, "fps" | "starts"> | null): Frames {
   const [measured, setMeasured] = useState<number | null>(null);
-  const fps = stated ?? measured;
+  const fps = file?.fps ?? measured;
+  const starts = file?.starts;
   const shown = useRef<number | null>(null);
+  /** What `shown` holds is only the time of a seek. */
+  const sought = useRef(false);
   const onShown = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -237,8 +246,11 @@ export function useFrames(video: HTMLVideoElement | null, stated: number | null)
     if (!v || typeof v.requestVideoFrameCallback !== "function") return;
     let handle = 0;
     let times: number[] = [];
+    let seeked = false;
     const onFrame = (_: number, meta: FrameMeta) => {
       shown.current = meta.mediaTime;
+      sought.current = seeked && Math.abs(meta.mediaTime - v.currentTime) < 0.001;
+      seeked = v.seeking;
       onShown.current?.();
       if (v.paused || v.seeking) times = [];
       else if (times.length < MEASURE) {
@@ -249,8 +261,14 @@ export function useFrames(video: HTMLVideoElement | null, stated: number | null)
     };
     handle = v.requestVideoFrameCallback(onFrame);
     const forget = () => { shown.current = null; };
+    const onSeek = () => { seeked = true; };
     v.addEventListener("emptied", forget);
-    return () => { v.cancelVideoFrameCallback?.(handle); v.removeEventListener("emptied", forget); };
+    v.addEventListener("seeking", onSeek);
+    return () => {
+      v.cancelVideoFrameCallback?.(handle);
+      v.removeEventListener("emptied", forget);
+      v.removeEventListener("seeking", onSeek);
+    };
   }, [video]);
 
   const length = 1 / (fps ?? 30);
@@ -258,9 +276,13 @@ export function useFrames(video: HTMLVideoElement | null, stated: number | null)
     if (!video) return 0;
     const at = video.currentTime;
     const start = shown.current;
-    // Mid-seek the frame on screen is still the old one.
-    return start != null && at >= start - 0.002 && at - start < 1.1 && !video.seeking ? start : at;
-  }, [video]);
+    // Mid-seek the frame on screen is still the old one. The clock can stop
+    // a little before the frame that came up last.
+    const known = start != null && at > start - 0.1 && at - start < 1.1 && !video.seeking;
+    const t = known ? start : at;
+    if (starts) return starts[frameIndex(starts, t)];
+    return fps && (!known || sought.current) ? evenStart(t, fps) : t;
+  }, [video, starts, fps]);
 
   const queue = useRef(0);
   const stepping = useRef(false);
@@ -283,7 +305,13 @@ export function useFrames(video: HTMLVideoElement | null, stated: number | null)
     });
     const one = async (way: number) => {
       const from = shown.current;
-      const base = from ?? video.currentTime;
+      const base = now();
+      if (starts) {
+        const next = frameIndex(starts, base) + way;
+        const end = starts[next + 1] ?? video.duration;
+        await land(next < 0 ? 0 : next < starts.length ? (starts[next] + end) / 2 : lastMoment(video.duration));
+        return;
+      }
       for (let tries = 0; tries < 8; tries++) {
         const t = way > 0 ? base + (tries + 1.5) * length : base - (tries + 0.5) * length;
         if (t < 0 || t > video.duration) {
@@ -303,7 +331,7 @@ export function useFrames(video: HTMLVideoElement | null, stated: number | null)
       queue.current = 0;
       stepping.current = false;
     })();
-  }, [video, length]);
+  }, [video, starts, length, now]);
 
   return useMemo(() => ({ fps, now, step }), [fps, now, step]);
 }

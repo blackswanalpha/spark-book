@@ -28,7 +28,7 @@ vi.mock("@bridge/commands", async (importOriginal) => {
 import { useDocs, type DocMode } from "@store/documents";
 import { fake, key, load, media, pause, play, ready, root } from "./fakeMedia";
 import { MediaPlayer } from "./index";
-import { usePictureInPicture } from "./videoHooks";
+import { useFrames, usePictureInPicture } from "./videoHooks";
 
 function open(name: string, mode: DocMode = "video", raw = "AAAA") {
   return useDocs.getState().open({ name, path: `/media/${name}`, mode, raw });
@@ -297,6 +297,41 @@ describe("a streamed file", () => {
     const made = create.mock.results.map((r) => r.value as HTMLElement).filter((el) => el.tagName === "VIDEO") as HTMLVideoElement[];
     create.mockRestore();
     expect(made.map((v) => v.preload)).toEqual(["metadata"]);
+  });
+});
+
+describe("stepping through frames", () => {
+  /** Paused, and as WebKitGTK does it: after a seek, the frame that comes up
+      is said to start at the time that was asked for. */
+  class Engine extends EventTarget {
+    paused = true; ended = false; seeking = false; readyState = 4; duration = 1; isConnected = true;
+    private at = 0;
+    private next: ((now: number, meta: { mediaTime: number }) => void) | null = null;
+    pause() {}
+    requestVideoFrameCallback(cb: Engine["next"]) { this.next = cb; return 1; }
+    cancelVideoFrameCallback() {}
+    get currentTime() { return this.at; }
+    set currentTime(t: number) {
+      this.at = t;
+      this.dispatchEvent(new Event("seeking"));
+      queueMicrotask(() => { const cb = this.next; this.next = null; cb?.(0, { mediaTime: t }); });
+    }
+  }
+  const even = Float64Array.from({ length: 25 }, (_, i) => i / 25);
+  const uneven = Float64Array.of(0, 0.04, 0.24, 0.28, 0.6, 0.64);
+  it.each([
+    ["listed, of one length", { fps: 25, starts: even }, [40, 80, 120, 80, 40, 0, 0]],
+    ["listed, of different lengths", { fps: 6, starts: uneven }, [40, 240, 280, 240, 40, 0, 0]],
+    ["known by their rate", { fps: 25 }, [40, 80, 120, 80, 40, 0, 0]],
+  ])("comes to every one of them, there and back, when they are %s", async (_, file, want) => {
+    const engine = new Engine();
+    const { result } = renderHook(() => useFrames(engine as unknown as HTMLVideoElement, file));
+    const seen: number[] = [];
+    for (const dir of [1, 1, 1, -1, -1, -1, -1] as const) {
+      await act(async () => { result.current.step(dir); });
+      seen.push(Math.round(result.current.now() * 1000));
+    }
+    expect(seen).toEqual(want);
   });
 });
 

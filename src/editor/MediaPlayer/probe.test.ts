@@ -38,11 +38,33 @@ describe("MP4 and MOV", () => {
       ...box("moov", track("vide", "apch", { width: 1920, height: 1080, frames: 100 }), track("soun", "lpcm")),
     ]);
     expect(info).toEqual({
-      video: { codec: "prores", name: "ProRes 422 HQ", width: 1920, height: 1080, fps: 25, reorders: false },
+      video: { codec: "prores", name: "ProRes 422 HQ", width: 1920, height: 1080, fps: 25, reorders: false, starts: Float64Array.from({ length: 100 }, (_, i) => i / 25) },
       audio: { codec: "pcm", name: "PCM" },
     });
     // The picture data is stepped over, not read.
     expect(reads.reduce((n, [a, b]) => n + b - a, 0)).toBeLessThan(2000);
+  });
+  it("lists when each frame starts: of different lengths, stored out of order, and with part of the track left out", async () => {
+    const film = (...parts: number[][]) => [...box("ftyp", text("isom"), zeros(8)), ...box("moov", box("mvhd", zeros(12), u32(600), zeros(8)), box("trak",
+      box("tkhd", zeros(40), u32(0x10000), u32(0), zeros(36)),
+      box("edts", box("elst", zeros(4), u32(parts.length), ...parts.map((part) => [...part.flatMap(u32), ...u32(0x10000)]))),
+      box("mdia",
+        box("mdhd", zeros(12), u32(1000), zeros(8)),
+        box("hdlr", zeros(8), text("vide"), zeros(12)),
+        box("minf", box("stbl",
+          box("stsd", zeros(4), u32(1), box("avc1", [...zeros(24), ...u16(64), ...u16(64), ...zeros(50)])),
+          box("stts", zeros(4), u32(2), u32(3), u32(100), u32(2), u32(250)),
+          box("ctts", zeros(4), u32(4), u32(1), u32(200), u32(1), u32(300), u32(1), u32(100), u32(2), u32(200)))))))];
+    const starts = async (...parts: number[][]) => {
+      const { info } = await probe(film(...parts));
+      return info!.video!.starts && [...info!.video!.starts].map((t) => Math.round(t * 1000));
+    };
+    expect(await starts([500, 200])).toEqual([0, 100, 200, 300, 550]);
+    // Half a second of nothing first, by the clock of the whole movie.
+    expect(await starts([300, 0xffffffff], [500, 200])).toEqual([500, 600, 700, 800, 1050]);
+    // It begins in the middle of the second frame.
+    expect(await starts([500, 350])).toEqual([0, 50, 150, 400]);
+    expect(await starts([100, 200], [100, 500])).toBeUndefined();
   });
   it("turns the size of a clip filmed upright, and sees frames out of order", async () => {
     const { info } = await probe([...box("ftyp", text("isom"), zeros(8)), ...box("moov", track("vide", "hvc1", { width: 1920, height: 1080, turned: true, frames: 10, reorders: true }))]);

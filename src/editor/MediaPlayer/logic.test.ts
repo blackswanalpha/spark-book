@@ -2,7 +2,7 @@
    Pure pieces of the media players: clock formatting, key map, peaks,
    tag reading and the remembered state. */
 import { describe, it, expect, beforeEach } from "vitest";
-import { formatTime, formatRate, formatRemaining, stepRate, snapFps, estimateFps } from "./time";
+import { formatTime, formatRate, formatRemaining, stepRate, snapFps, estimateFps, evenStart, frameIndex } from "./time";
 import { keyToAction, repeats } from "./keymap";
 import { moveMark } from "./useTransport";
 import { computePeaks, resamplePeaks } from "./peaks";
@@ -51,6 +51,21 @@ describe("estimateFps", () => {
   });
   it("waits for enough frames", () => {
     expect(estimateFps(times(25, 5))).toBeNull();
+  });
+});
+
+describe("the frame at a time", () => {
+  it("is the one that started last, also when its start was rounded down", () => {
+    const starts = Float64Array.of(0, 0.041708, 0.2, 0.241708);
+    expect([0, 0.0416, 0.042, 0.1, 0.1994, 0.2, 9].map((t) => frameIndex(starts, t))).toEqual([0, 1, 1, 1, 1, 2, 3]);
+  });
+  it("is found by the rate alone, to the end of a long film", () => {
+    expect(evenStart(10.06, 25)).toBeCloseTo(10.04, 6);
+    expect(evenStart(10.04, 25)).toBeCloseTo(10.04, 6);
+    // 23.976 as stated is 24000/1001 as filmed.
+    const start = (170_000 * 1001) / 24000;
+    expect(evenStart(start, 23.976)).toBeCloseTo(start, 6);
+    expect(evenStart(start + 0.02, 23.976)).toBeCloseTo(start, 6);
   });
 });
 

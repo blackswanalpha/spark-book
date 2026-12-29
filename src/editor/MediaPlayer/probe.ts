@@ -25,6 +25,8 @@ export interface VideoInfo extends CodecInfo {
   fps: number | null;
   /** Frames may be stored in another order than they are shown in. */
   reorders: boolean;
+  /** When each frame starts, in seconds and in order, where the index says. */
+  starts?: Float64Array;
 }
 
 export interface MediaInfo {
@@ -39,6 +41,8 @@ export type ReadRange = (start: number, end: number) => Promise<Uint8Array>;
 
 /** Largest index read. Covers a feature-length film. */
 const MOOV_LIMIT = 24 << 20;
+/** Most frames listed. Nine hours at 120 a second. */
+const FRAMES_LIMIT = 4e6;
 const HEAD = 1 << 20;
 
 const FOURCC: Record<string, [string, string]> = {
@@ -155,6 +159,7 @@ async function readMp4(read: ReadRange, size: number): Promise<MediaInfo | null>
 
 function readMoov(moov: Bytes): MediaInfo {
   const info: MediaInfo = { video: null, audio: null };
+  const clock = scaleOf(find(moov, "mvhd"));
   for (const { type, body } of boxes(moov)) {
     if (type !== "trak") continue;
     const kind = find(body, "mdia", "hdlr")?.text(8, 4);
@@ -174,6 +179,8 @@ function readMoov(moov: Bytes): MediaInfo {
         fps: rateOf(find(body, "mdia", "mdhd"), find(stbl!, "stts")),
         reorders: find(stbl!, "ctts") !== null,
       };
+      const starts = startsOf(body, stbl!, clock);
+      if (starts) info.video.starts = starts;
     }
   }
   return info;
@@ -186,9 +193,58 @@ function turned(tkhd: Bytes | null): boolean {
   return tkhd.u32(matrix) === 0 && tkhd.u32(matrix + 4) !== 0;
 }
 
+/** Ticks a second of a movie's or a track's own clock. */
+const scaleOf = (head: Bytes | null) => (head ? head.u32(head.u8(0) === 1 ? 20 : 12) : 0);
+
+/** Null when the index does not list the frames, or puts them together from
+    several parts of the track. */
+function startsOf(trak: Bytes, stbl: Bytes, clock: number): Float64Array | null {
+  const scale = scaleOf(find(trak, "mdia", "mdhd"));
+  const stts = find(stbl, "stts");
+  const ctts = find(stbl, "ctts");
+  const elst = find(trak, "edts", "elst");
+  if (!scale || !stts) return null;
+  let frames = 0;
+  for (let at = 8; at + 8 <= stts.length; at += 8) frames += stts.u32(at);
+  if (!frames || frames > FRAMES_LIMIT) return null;
+
+  // An empty part comes before the film, the other says where it begins.
+  let first = 0;
+  let parts = 0;
+  if (elst) {
+    const long = elst.u8(0) === 1;
+    for (let at = 8; at + (long ? 20 : 12) <= elst.length; at += long ? 20 : 12) {
+      const from = (long ? elst.u32(at + 12) : elst.u32(at + 4)) | 0;
+      if (from !== -1) { first += (long ? elst.u64(at + 8) : from) / scale; parts++; }
+      else if (clock) first -= (long ? elst.u64(at) : elst.u32(at)) / clock;
+    }
+    if (parts > 1) return null;
+  }
+
+  const starts = new Float64Array(frames);
+  let n = 0;
+  let ticks = 0;
+  for (let at = 8; at + 8 <= stts.length; at += 8) {
+    const long = stts.u32(at + 4);
+    for (let i = stts.u32(at); i > 0; i--) { starts[n++] = ticks; ticks += long; }
+  }
+  n = 0;
+  for (let at = 8; ctts && at + 8 <= ctts.length; at += 8) {
+    const later = ctts.u32(at + 4) | 0;
+    for (let i = ctts.u32(at); i > 0 && n < frames; i--) starts[n++] += later;
+  }
+  for (let i = 0; i < frames; i++) starts[i] = starts[i] / scale - first;
+  starts.sort();
+  // Of what is over before the film begins only the last can still be up.
+  let skip = 0;
+  while (skip + 1 < frames && starts[skip + 1] <= 1e-6) skip++;
+  if (starts[skip] < 0) starts[skip] = 0;
+  return starts.subarray(skip);
+}
+
 function rateOf(mdhd: Bytes | null, stts: Bytes | null): number | null {
   if (!mdhd || !stts) return null;
-  const scale = mdhd.u32(mdhd.u8(0) === 1 ? 20 : 12);
+  const scale = scaleOf(mdhd);
   let frames = 0;
   let ticks = 0;
   for (let i = 0; i < stts.u32(4) && 16 + i * 8 <= stts.length; i++) {

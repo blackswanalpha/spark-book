@@ -48,7 +48,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
   // ffmpeg reads much that the engine cannot play, so exports work for both.
   const playable = useMediaInfo(snap.ready ? src.bytes : null);
   const info = playable ?? unplayable;
-  const frames = useFrames(video, info?.video?.fps ?? null);
+  const frames = useFrames(video, info?.video ?? null);
   const meta = useMemo(() => ({ title: doc.name }), [doc.name]);
   // At the very end the last frame is still up. Out goes after it.
   const markTime = useCallback((edge: "in" | "out") => (
