@@ -27,6 +27,7 @@ import { decodePeaks } from "./peaks";
 import { Waveform } from "./Waveform";
 import {
   Seekbar, VolumeControl, MenuPanel, SpeedList, BezelView, ErrorPanel, ShortcutSheet,
+  StateIcon, useChanged,
   actionFor, keepFocusOnPlayer, useKeepFocus, usePlayerWidths, useTabbedRing,
 } from "./parts";
 
@@ -128,6 +129,7 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
   }), [doc.name, duration, t.range]);
   const position = useCallback(() => audio?.currentTime ?? 0, [audio]);
   const desk = useDesk({ doc, kind: "audio", el: audio, t, frame: position, root: rootRef, fullscreen: false, request });
+  const deskMoved = useChanged(desk.open);
   const current = desk.notes.reduce((last, n, i) => (n.time <= snap.time ? i : last), -1);
 
   const openExternal = doc.path && isTauri ? () => { void openWithOS(doc.path!); } : undefined;
@@ -215,7 +217,7 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
           </button>
           <button type="button" className="mp-btn mp-btn--hero" onClick={t.toggle}
             aria-label={moving ? "Pause" : "Play"} title={moving ? "Pause (Space)" : "Play (Space)"}>
-            <Icon name={moving ? "pause" : "play"} size={26} weight="fill" />
+            <StateIcon name={moving ? "pause" : "play"} size={26} weight="fill" />
           </button>
           <button type="button" className="mp-btn" onClick={() => t.seekBy(10)} aria-label="Forward 10 seconds" title="Forward 10 s">
             <Icon name="clock-clockwise" size={20} />
@@ -227,7 +229,7 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
           <span className="mp__spacer" />
           <button type="button" className={`mp-btn ${t.loop ? "is-on" : ""}`} onClick={t.toggleLoop}
             aria-label="Loop" aria-pressed={t.loop} title="Loop (R)">
-            <Icon name="repeat" size={19} />
+            <StateIcon name="repeat" state={t.loop} size={19} />
           </button>
           <div className="mp-anchor">
             <button type="button" className={`mp-btn mp-btn--text ${speedOpen ? "is-on" : ""}`}
@@ -258,7 +260,7 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
       )}
       </div>
       {desk.open && (
-        <Desk desk={desk} t={t} el={audio} kind="audio" duration={snap.duration} current={current} request={request} />
+        <Desk desk={desk} t={t} el={audio} kind="audio" duration={snap.duration} current={current} request={request} arrives={deskMoved} />
       )}
       </div>
       {help && <ShortcutSheet kind="audio" onClose={() => setHelp(false)} />}

@@ -30,7 +30,7 @@ import { Desk, type CropSettings } from "./Desk";
 import { CropGuide } from "./CropGuide";
 import {
   Seekbar, VolumeControl, MenuPanel, MenuItem, SpeedList, BezelView, ErrorPanel,
-  ShortcutSheet, actionFor, keepFocusOnPlayer, useKeepFocus, usePlayerWidths, useTabbedRing,
+  ShortcutSheet, StateIcon, useChanged, actionFor, keepFocusOnPlayer, useKeepFocus, usePlayerWidths, useTabbedRing,
 } from "./parts";
 
 type Menu = "speed" | "subs" | "settings";
@@ -39,6 +39,10 @@ type Menu = "speed" | "subs" | "settings";
 const IDLE_MS = 2500;
 /** Caption height as a share of the picture height. */
 const SUB_SCALE: Record<SubtitleSize, number> = { s: 0.04, m: 0.052, l: 0.068 };
+/** Where captions stand: this share of the height from the bottom, or as
+    many pixels while the controls are under them. */
+const SUB_REST = 0.06;
+const SUB_CLEAR = 74;
 
 export function VideoPlayer({ doc }: { doc: OpenDoc }) {
   const src = useMediaSource(doc);
@@ -105,6 +109,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
     } : null,
   }), [doc.name, doc.path, duration, width, height, info, t.range, framing, cropAt, subs.active, subs.delay, subs.encoding]);
   const desk = useDesk({ doc, kind: "video", el: video, t, frame: frames.now, root: rootRef, fullscreen: fs.active, request });
+  const deskMoved = useChanged(desk.open);
   const current = desk.notes.reduce((last, n, i) => (n.time <= snap.time ? i : last), -1);
   const guided = desk.open && desk.tab === "export" && framing === "crop" ? guide : null;
 
@@ -189,6 +194,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
   /* ---------- Derived view state ---------- */
   const shownCues = subs.active ? cuesAt(subs.cues, snap.time - subs.delay) : [];
   const subPx = Math.max(13, Math.min(56, stage.height * SUB_SCALE[subSize]));
+  const subRest = stage.height * SUB_REST;
   const timeLabel = remaining && Number.isFinite(snap.duration)
     ? formatRemaining(snap.time, snap.duration)
     : formatTime(snap.time, snap.duration);
@@ -233,7 +239,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
         {shownCues.length > 0 && (
           <div
             className="mp-captions"
-            style={{ fontSize: `${subPx}px`, bottom: controlsShown ? "calc(var(--mp-bar-h) + 14px)" : "6%" }}
+            style={{ fontSize: `${subPx}px`, bottom: subRest, translate: `0 ${controlsShown ? subRest - SUB_CLEAR : 0}px` }}
             aria-live="off"
           >
             {shownCues.map((c, ci) =>
@@ -314,7 +320,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
         <div className="mp__bar">
           <button type="button" className="mp-btn mp-btn--play" onClick={t.toggle}
             aria-label={moving ? "Pause" : "Play"} title={moving ? "Pause (Space)" : "Play (Space)"}>
-            <Icon name={moving ? "pause" : "play"} size={20} weight="fill" />
+            <StateIcon name={moving ? "pause" : "play"} size={20} weight="fill" />
           </button>
           <button type="button" className="mp-btn mp-btn--skip" onClick={() => t.seekBy(-10)} aria-label="Back 10 seconds" title="Back 10 s">
             <Icon name="clock-counter-clockwise" size={18} />
@@ -354,7 +360,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
             <button type="button" className={`mp-btn ${subs.active ? "is-on" : ""}`}
               onClick={() => setMenu(menu === "subs" ? null : "subs")}
               aria-label="Subtitles" aria-haspopup="dialog" aria-expanded={menu === "subs"} title="Subtitles (V)">
-              <Icon name="closed-captioning" size={19} weight={subs.active ? "fill" : "regular"} />
+              <StateIcon name="closed-captioning" state={!!subs.active} size={19} weight={subs.active ? "fill" : "regular"} />
             </button>
             {menu === "subs" && (
               <MenuPanel title="Subtitles" onClose={() => setMenu(null)}>
@@ -424,13 +430,13 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
           )}
           <button type="button" className="mp-btn" onClick={() => void fs.toggle()}
             aria-label={fs.active ? "Exit fullscreen" : "Fullscreen"} title={fs.active ? "Exit fullscreen (F)" : "Fullscreen (F)"}>
-            <Icon name={fs.active ? "corners-in" : "corners-out"} size={19} />
+            <StateIcon name={fs.active ? "corners-in" : "corners-out"} size={19} />
           </button>
         </div>
       </div>
       </div>
       {desk.open && (
-        <Desk desk={desk} t={t} el={video} kind="video" duration={snap.duration} current={current} request={request} crop={crop} />
+        <Desk desk={desk} t={t} el={video} kind="video" duration={snap.duration} current={current} request={request} crop={crop} arrives={deskMoved} />
       )}
       </div>
 
