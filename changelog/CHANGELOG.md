@@ -8,6 +8,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop mode, next to Terminal mode.** Talk to Claude Code or Codex in threads instead of a terminal, with one list over all your projects that says which thread works and which one needs you. Edits, commands, plans and questions are answered in the thread, and each answer lists the files it changed with their diffs. A thread comes back after a restart and goes on with your next message, or moves to a terminal with **Open in terminal**. Switch with the control at the top of the sidebar, `Ctrl+Shift+D` or Settings. Your choice is kept, and open shells run on. `Ctrl+Shift+A` goes to the next thread that needs you. Gemini CLI and OpenCode open in a terminal.
+
+### Changed
+
+- **A click on an icon draws only what it changes.** It drew the whole window again, every open shell and file row included, which made the app feel slow with several projects open.
+
+### Fixed
+
+- **The Maximize button works again.** The app lacked the permission to maximize its own window, and nothing said so.
+
 ---
 
 ## [0.13.0] — 2026-12-29
