@@ -12,7 +12,7 @@ import { linkTarget, resolveFrom } from "@editor/shared/text/links";
 import { forgetPictures, isPicture, showPicture } from "@editor/shared/text/pictures";
 import { undoWay, type UndoWay } from "@editor/SvgEditor/undoKeys";
 import { Colours } from "./fences";
-import { renderBlocks, type Block } from "./renderMd";
+import { render, type Block, type Rendered } from "./renderMd";
 import "@editor/shared/text/tasks.css";
 import "./Preview.css";
 
@@ -56,6 +56,7 @@ export function Preview({ raw, docPath, onTick, onUndo }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   useState(forgetPictures);
   const shown = useRef<{ blocks: Block[]; docPath: string | null }>({ blocks: [], docPath });
+  const rendered = useRef<Rendered | null>(null);
   /** Shows text that is still waiting for a pause in the typing. */
   const catchUp = useRef<(() => void) | null>(null);
 
@@ -72,7 +73,8 @@ export function Preview({ raw, docPath, onTick, onUndo }: Props) {
       // Pictures are found from the document's folder.
       if (shown.current.docPath !== docPath) page.replaceChildren();
       const was = shown.current.docPath === docPath ? shown.current.blocks : [];
-      const now = renderBlocks(raw);
+      rendered.current = render(raw, rendered.current);
+      const now = rendered.current.blocks;
       shown.current = { blocks: now, docPath };
       const most = Math.min(was.length, now.length);
       let head = 0;

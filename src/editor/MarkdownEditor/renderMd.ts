@@ -389,21 +389,69 @@ function referencesIn(lines: string[]): References {
   return found;
 }
 
-/** The document as HTML, block by block. */
-export function renderBlocks(src: string, tables = true): Block[] {
+/** A document that has been rendered, kept so that the next one, which
+    mostly differs in one line, takes its blocks from it. */
+export interface Rendered {
+  /** The blocks that show something. */
+  blocks: Block[];
+  lines: string[];
+  /** Every block, and how many of its lines are front matter. */
+  all: Block[];
+  front: number;
+  references: References;
+}
+
+const sameReferences = (a: References, b: References) => a.size === b.size
+  && [...a].every(([key, to]) => b.get(key)?.href === to.href && b.get(key)?.title === to.title);
+
+/** The document as HTML, block by block. `was` is the document before an
+    edit: only the blocks the edit can have changed are read again. */
+export function render(src: string, was: Rendered | null = null, tables = true): Rendered {
   const lines = toEditorText(src).split("\n");
   const shown = { references: referencesIn(lines), tables };
-  const out: Block[] = [];
   const front = frontMatter(lines);
-  if (front) out.push({ html: `<pre data-lang="yaml"><code>${esc(lines.slice(1, front - 1).join("\n"))}</code></pre>`, line: 0 });
-  for (let i = front; i < lines.length;) {
+  const all: Block[] = [];
+  let i = front;
+
+  // The lines at either end that are as they were.
+  let head = 0;
+  let tail = 0;
+  if (was && was.front === front && sameReferences(was.references, shown.references)) {
+    const most = Math.min(lines.length, was.lines.length);
+    while (head < most && lines[head] === was.lines[head]) head++;
+    while (tail < most - head && lines[lines.length - 1 - tail] === was.lines[was.lines.length - 1 - tail]) tail++;
+    // A block ends where the next one begins, which it finds by reading that
+    // one's first line, and the one below in case a table begins there.
+    for (let k = 0; k + 1 < was.all.length && was.all[k + 1].line + 1 < head; k++) {
+      all.push(was.all[k]);
+      i = was.all[k + 1].line;
+    }
+  }
+  if (front && all.length === 0) {
+    all.push({ html: `<pre data-lang="yaml"><code>${esc(lines.slice(1, front - 1).join("\n"))}</code></pre>`, line: 0 });
+  }
+
+  const moved = lines.length - (was?.lines.length ?? 0);
+  /** The first of the old blocks that may begin where one begins now. */
+  let old = all.length;
+  while (i < lines.length) {
     if (isBlank(lines[i])) { i++; continue; }
+    if (tail && i >= lines.length - tail) {
+      while (old < was!.all.length && was!.all[old].line + moved < i) old++;
+      // From here on it is the same text, read from the same place.
+      if (was!.all[old]?.line + moved === i) {
+        for (const block of was!.all.slice(old)) all.push(moved ? { html: block.html, line: block.line + moved } : block);
+        break;
+      }
+    }
     const { html, end } = partAt(lines, i, -i, 0, false, shown);
-    if (html) out.push({ html, line: i });
+    all.push({ html, line: i });
     i = end;
   }
-  return out;
+  return { blocks: all.filter((b) => b.html), lines, all, front, references: shown.references };
 }
+
+export const renderBlocks = (src: string, tables = true): Block[] => render(src, null, tables).blocks;
 
 /** How many lines the front matter takes. */
 function frontMatter(lines: string[]): number {
