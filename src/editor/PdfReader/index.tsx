@@ -113,6 +113,9 @@ export function PdfReader({ docId }: { docId: string }) {
           cMapUrl: bundled("cmaps"),
           cMapPacked: true,
           standardFontDataUrl: bundled("standard_fonts"),
+          // Left to itself pdf.js reads these over http alone, and the
+          // installed app is served from tauri://.
+          useWorkerFetch: true,
         });
         const handle = await task.promise;
         if (cancelled) return;

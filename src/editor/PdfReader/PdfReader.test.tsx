@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { act, render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 
-const file = vi.hoisted(() => ({ rotate: 0, pages: 1, drawn: 0, text: "" }));
+const file = vi.hoisted(() => ({ rotate: 0, pages: 1, drawn: 0, text: "", asked: {} as Record<string, unknown> }));
 
 /** pdf.js: an omitted rotation means the page's own, a given one replaces it. */
 vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => {
@@ -31,14 +31,17 @@ vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => {
         }
       }
     },
-    getDocument: () => ({
-      promise: Promise.resolve({
-        numPages: file.pages,
-        getPage: async () => page(),
-        getOutline: () => new Promise((done) => setTimeout(() => done(null), 60)),
-      }),
-      destroy: async () => {},
-    }),
+    getDocument: (asked: Record<string, unknown>) => {
+      file.asked = asked;
+      return {
+        promise: Promise.resolve({
+          numPages: file.pages,
+          getPage: async () => page(),
+          getOutline: () => new Promise((done) => setTimeout(() => done(null), 60)),
+        }),
+        destroy: async () => {},
+      };
+    },
   };
 });
 vi.mock("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url", () => ({ default: "" }));
@@ -96,6 +99,13 @@ describe("PdfReader page rotation", () => {
     fireEvent.click(screen.getByLabelText("Rotate"));
     await waitFor(() => expect(shape(page)).toBe("landscape"));
   });
+});
+
+/* pdf.js decides by the address, and says no to the installed app's
+   tauri://. Print colours were then guessed at, there and nowhere else. */
+it("has the print profile loaded whatever address the app is served from", async () => {
+  await shownPage(0);
+  expect(file.asked).toMatchObject({ useWorkerFetch: true, iccUrl: expect.stringMatching(/pdfjs\/iccs\/$/), wasmUrl: expect.stringMatching(/pdfjs\/wasm\/$/) });
 });
 
 it("comes back from another tab at the page and the zoom it was left at", async () => {
