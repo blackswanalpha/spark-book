@@ -179,6 +179,22 @@ describe("a thread", () => {
     expect(asked(id)).toEqual(["One", "Two"]);
   });
 
+  it("leaves plan mode when the plan is agreed to, and only then", async () => {
+    const id = await rt.newThread({ ...NEW, access: "plan" }, "Plan it");
+    await settle();
+    const plan = (request_id: string) => add(id, "out", { type: "control_request", request_id, request: { subtype: "can_use_tool", tool_name: "ExitPlanMode", input: { plan: "1. Do it" } } });
+    plan("p-1");
+    rt.reply(id, talk(id).thread.asks[0], { allow: false, message: "Smaller." });
+    expect(info(id).access).toBe("plan");
+    plan("p-2");
+    rt.reply(id, talk(id).thread.asks[0], { allow: true });
+    expect(info(id).access).toBe("ask");
+    const told = bookOf(id).lines.filter((l) => l.way === "in").map((l) => l.text);
+    expect(told[told.length - 1]).toContain('"mode":"default"');
+    // The next new thread is planned first, as this one was.
+    expect(store.useThreads.getState().last.access).toBe("plan");
+  });
+
   it("ends the agent before a terminal goes on with the conversation", async () => {
     const id = await rt.newThread(NEW, "One");
     await settle();

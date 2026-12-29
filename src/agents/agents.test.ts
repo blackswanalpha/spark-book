@@ -89,6 +89,15 @@ describe("Claude", () => {
     expect((only(t).items[0] as Step).status).toBe("declined");
   });
 
+  it("does not count the file Claude keeps its plan in as a change", () => {
+    const wrote = (id: string, filePath: string): [Line["way"], unknown][] => [
+      ["out", spoken(id, { type: "tool_use", id, name: "Write", input: { file_path: filePath } })],
+      ["out", toolResult(id, "ok", { tool_use_result: { type: "create", filePath, content: "one", structuredPatch: [] } })],
+    ];
+    const t = turn(...wrote("a", "/home/me/.claude/plans/plan-a-queue.md"), ...wrote("b", "/home/me/harbor/queue.ts"));
+    expect(filesOf(only(t)).map((f) => f.path)).toEqual(["/home/me/harbor/queue.ts"]);
+  });
+
   it("shows what an edit would change, and not the lines it only quotes", () => {
     const would = (old_string: string, new_string: string) => {
       const ask = turn(["out", { type: "control_request", request_id: "r-3", request: {

@@ -57,7 +57,8 @@ function resultText(content: unknown): string {
 
 function filesIn(result: Json): FileChange[] {
   const path = str(result.filePath);
-  if (!path) return [];
+  // It keeps a plan in a file of its own, which is no change to the project.
+  if (!path || /[\\/]\.claude[\\/]plans[\\/]/.test(path)) return [];
   const hunks = list(result.structuredPatch);
   if (hunks.length) {
     const diff = hunks.map((h) => {

@@ -311,7 +311,10 @@ export async function newThread(of: NewThread & { root: string }, text: string):
 
 export function reply(id: string, ask: Ask, answer: Reply) {
   const info = useThreads.getState().get(id);
-  if (info) for (const line of ADAPTERS[info.agent].answer(ask, answer)) hand(id, line);
+  if (!info) return;
+  for (const line of ADAPTERS[info.agent].answer(ask, answer)) hand(id, line);
+  // Agreeing to a plan ends plan mode, or it would plan again after a restart.
+  if (ask.kind === "plan" && "allow" in answer && answer.allow && info.access === "plan") fit(id, { access: "ask" });
 }
 
 /** Stop the turn in work. The conversation stays. */
@@ -338,11 +341,17 @@ export function stopThread(id: string) {
   }, STOP_WAIT);
 }
 
+type Fit = Partial<Pick<ThreadInfo, "model" | "access">>;
 /** Change the model or what it may do, from the next step on if it can. */
-export function adjustThread(id: string, to: Partial<Pick<ThreadInfo, "model" | "access">>) {
-  const { change, setLast, get } = useThreads.getState();
+export function adjustThread(id: string, to: Fit) {
+  useThreads.getState().setLast(to);
+  fit(id, to);
+}
+
+/** The same for this thread alone: new ones start as they would have. */
+function fit(id: string, to: Fit) {
+  const { change, get } = useThreads.getState();
   change(id, to);
-  setLast(to);
   const info = get(id);
   const b = behindOf(id);
   if (!info || !b.has || !talk(id).running) return;
