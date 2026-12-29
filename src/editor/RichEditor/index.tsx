@@ -162,9 +162,6 @@ export function RichEditor({ docId }: { docId: string }) {
     return () => {
       cancelRestore();
       stopTracking();
-      // Last read before this surface unmounts — an inactive tab is not
-      // rendered, so there is no later chance.
-      setScroll(docId, Math.round(el.scrollTop));
     };
   }, [editor, docId, setScroll]);
 

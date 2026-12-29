@@ -128,7 +128,13 @@ export class RichSession {
       // A read-only page takes the focus too, or no key reaches it.
       editorProps: {
         attributes: { tabindex: "0" },
-        handleDOMEvents: { paste: refusesPicture, drop: refusesPicture },
+        handleDOMEvents: {
+          paste: refusesPicture,
+          drop: refusesPicture,
+          // The browser puts the caret of a page that is given the focus at
+          // its start. ProseMirror puts that right later, and scrolls there.
+          focus: (view) => { view.focus(); },
+        },
         // HTML has no task lists. A file with a box in it opens read-only.
         transformPastedHTML: (html) => (this.load.format === "html" ? html.replace(/<input\b[^>]*>/gi, "") : html),
       },

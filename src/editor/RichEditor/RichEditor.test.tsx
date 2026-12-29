@@ -87,6 +87,17 @@ describe("changes made in the store", () => {
   });
 });
 
+it("has the caret in its place as soon as the page is given the focus", () => {
+  show("a.md", "one\n\ntwo\n");
+  act(() => { editor().commands.setTextSelection(8); });
+  // Read during the event. A browser leaves a caret that is in the page by
+  // then alone, and jsdom moves it all the same.
+  let caret: unknown;
+  surface().addEventListener("focus", () => { caret = [getSelection()!.anchorNode?.textContent, getSelection()!.anchorOffset]; });
+  surface().focus();
+  expect(caret).toEqual(["two", 2]);
+});
+
 it("an edit keeps the file's line endings", () => {
   const id = show("a.md", "one\r\n\r\ntwo\r\n");
   type("!");

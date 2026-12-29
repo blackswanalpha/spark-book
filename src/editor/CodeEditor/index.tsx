@@ -60,7 +60,7 @@ import { Button } from "@ui/Button";
 import { LangLogo } from "@ui/LangLogo";
 import "../editor.css";
 import "./CodeEditor.css";
-import { onRevealRequest, restoreViewState, trackScroll } from "./viewState";
+import { caretStays, onRevealRequest, restoreViewState, trackScroll } from "./viewState";
 import { bindEditEvents, findKeymap, findPanels } from "./editEvents";
 import { documentText } from "@editor/shared/text/documentText";
 import { withKey } from "@editor/shared/text/keys";
@@ -197,6 +197,7 @@ export function CodeEditor({ docId, onCursor }: Props) {
         editorSettings(docId),
         text.extensions,
         findPanels,
+        caretStays,
         highlightActiveLine(),
         highlightSelectionMatches(),
         bracketMatching(),
@@ -235,16 +236,13 @@ export function CodeEditor({ docId, onCursor }: Props) {
     });
     const v = new EditorView({ state, parent: ref.current });
     viewRef.current = v;
-    const cancelRestore = restoreViewState(v, restoreRef.current.cursor, restoreRef.current.scrollTop);
-    const stopTracking = trackScroll(v, (top) => setScroll(docId, top));
+    const cancelRestore = restoreViewState(v, restoreRef.current.cursor, restoreRef.current.scrollTop, docId);
+    const stopTracking = trackScroll(v, docId, (top) => setScroll(docId, top));
     const stopReveal = onRevealRequest(docId, () => viewRef.current);
     return () => {
       cancelRestore();
       stopTracking();
       stopReveal();
-      // One last read before the view goes: an inactive tab is unmounted,
-      // so this is the only chance to record where it was left.
-      setScroll(docId, Math.round(v.scrollDOM.scrollTop));
       v.destroy();
       viewRef.current = null;
     };

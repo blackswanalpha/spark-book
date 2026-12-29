@@ -66,6 +66,17 @@ describe.each([["Code", CodeEditor], ["Markdown", MarkdownEditor], ["HTML", Html
   });
 });
 
+it.each([["Code", CodeEditor], ["Markdown", MarkdownEditor]])("%s has the caret in its place as soon as it is given the focus", (_name, Surface) => {
+  mount(<Surface docId={openDoc({ raw: "one\ntwo\nthree" })} />);
+  act(() => cmView().dispatch({ selection: { anchor: 6 } }));
+  // Read during the event. A browser leaves a caret that is in the page by
+  // then alone, and jsdom moves it all the same.
+  let caret: unknown;
+  cmView().contentDOM.addEventListener("focus", () => { caret = [getSelection()!.anchorNode?.textContent, getSelection()!.anchorOffset]; });
+  cmView().contentDOM.focus();
+  expect(caret).toEqual(["two", 2]);
+});
+
 describe("Go to Line", () => {
   const field = () => document.querySelector<HTMLInputElement>(".code-editor__goto input");
   beforeEach(() => { mount(<CodeEditor docId={openDoc({ raw: "one\ntwo\nthree" })} />); });

@@ -26,11 +26,12 @@ import "../editor.css";
 import "./MarkdownEditor.css";
 import { useWidthSteps } from "@ui/useWidthSteps";
 import { LINK_TITLE, withKey } from "@editor/shared/text/keys";
-import { onRevealRequest, restoreViewState, trackScroll } from "@editor/CodeEditor/viewState";
+import { caretStays, onRevealRequest, restoreViewState, trackScroll } from "@editor/CodeEditor/viewState";
 import { bindEditEvents, findKeymap, findPanels } from "@editor/CodeEditor/editEvents";
 import { documentText } from "@editor/shared/text/documentText";
 import { editorSettings, toggleWordWrap } from "@editor/shared/text/editorSettings";
 import { useFileDrop } from "@editor/shared/text/fileDrop";
+import { useKept } from "@editor/shared/kept";
 import { followLink } from "@editor/shared/text/followLink";
 import { isPicture } from "@editor/shared/text/pictures";
 import type { UndoWay } from "@editor/SvgEditor/undoKeys";
@@ -73,7 +74,7 @@ export function MarkdownEditor({ docId }: { docId: string }) {
     bring.addFile(viewRef.current, path, at);
     return true;
   });
-  const [preview, setPreview] = useState(true);
+  const [preview, setPreview] = useKept(docId, "preview", true);
   /** What the caret is in, as `standsIn` says it. */
   const [caretIn, setCaretIn] = useState("");
   const { isDark } = useTheme();
@@ -93,6 +94,7 @@ export function MarkdownEditor({ docId }: { docId: string }) {
         editorSettings(docId),
         text.extensions,
         findPanels,
+        caretStays,
         bring.extension,
         highlightActiveLine(),
         bracketMatching(),
@@ -133,14 +135,13 @@ export function MarkdownEditor({ docId }: { docId: string }) {
     const v = new EditorView({ state, parent: ref.current });
     viewRef.current = v;
     setCaretIn(standsIn(v.state));
-    const cancelRestore = restoreViewState(v, restoreRef.current.cursor, restoreRef.current.scrollTop);
-    const stopTracking = trackScroll(v, (top) => setScroll(docId, top));
+    const cancelRestore = restoreViewState(v, restoreRef.current.cursor, restoreRef.current.scrollTop, docId);
+    const stopTracking = trackScroll(v, docId, (top) => setScroll(docId, top));
     const stopReveal = onRevealRequest(docId, () => viewRef.current);
     return () => {
       cancelRestore();
       stopTracking();
       stopReveal();
-      setScroll(docId, Math.round(v.scrollDOM.scrollTop));
       v.destroy();
       viewRef.current = null;
     };
@@ -307,7 +308,7 @@ export function MarkdownEditor({ docId }: { docId: string }) {
             onClick={(e) => followLink(e, doc?.path ?? null)}
             onAuxClick={(e) => followLink(e, doc?.path ?? null)}
           >
-            <Preview raw={doc?.raw ?? ""} docPath={doc?.path ?? null} onTick={tick} onUndo={undoTick} />
+            <Preview docId={docId} raw={doc?.raw ?? ""} docPath={doc?.path ?? null} onTick={tick} onUndo={undoTick} />
           </motion.div>
         )}
       </div>
