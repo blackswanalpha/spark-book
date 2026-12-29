@@ -548,6 +548,14 @@ describe("pictures", () => {
     expect(steps(id)).toBe(1);
   });
 
+  it.each(["Play", "Teleprompter"])("does not give a shot a picture that is pasted over it in %s", async (name) => {
+    const { id } = mount(FILE, "/over/teaser.shots.md");
+    fireEvent.click(screen.getByRole("button", { name }));
+    paste(document.activeElement!, new File([new Uint8Array([1])], "image.png", { type: "image/png" }));
+    await act(async () => { await new Promise((r) => setTimeout(r)); });
+    expect(doc(id).raw).toBe(FILE);
+  });
+
   it("asks for a saved storyboard before keeping pictures", async () => {
     const told = vi.fn();
     window.addEventListener("spark:toast:info", told, { once: true });

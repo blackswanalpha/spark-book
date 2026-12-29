@@ -328,7 +328,7 @@ function Shots({ docId, raw }: { docId: string; raw: string }) {
     else if (path) void linkFrame(over, path);
   };
   const onPaste = (e: ClipboardEvent) => {
-    if (!rootRef.current?.contains(e.target as Node) || !shots.length) return;
+    if (mode !== "edit" || !rootRef.current?.contains(e.target as Node) || !shots.length) return;
     const index = shotAt(e.target as Element) ?? selected;
     const file = [...e.clipboardData.files].find((f) => f.type.startsWith("image/"));
     const hasText = e.clipboardData.types.includes("text/plain");
