@@ -3,8 +3,8 @@
    What a project holds, for its home page: the posts, storyboards and
    clips among its files, and the tasks it declares.
    ============================================================ */
-import { useEffect, useMemo, useState } from "react";
-import { listProjectFiles, readFile } from "@bridge/commands";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { listProjectFiles, readFile, stat } from "@bridge/commands";
 import { onFileChanged } from "@bridge/events";
 import { parseShots, totalSeconds } from "@/content/shots";
 import { isUnder } from "@store/explorer";
@@ -44,18 +44,20 @@ export function sortTasks(tasks: readonly ProjectTask[]): ProjectTask[] {
   return [...tasks].sort((a, b) => rank(a) - rank(b));
 }
 
-export function useContents(root: string | null): Contents | null {
-  const [found, setFound] = useState<{ root: string; contents: Contents } | null>(null);
+export function useContents(root: string): { contents: Contents | null; gone: boolean; again: () => void } {
+  const [found, setFound] = useState<{ root: string; contents: Contents | null } | null>(null);
+  const [looks, setLooks] = useState(0);
+  const again = useCallback(() => setLooks((n) => n + 1), []);
   useEffect(() => {
-    if (!root) return;
-    let gone = false;
+    let left = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async () => {
-      const [files, tasks] = await Promise.all([
+      const gone = await stat(root).then(() => false, (e) => (e as { kind?: string } | null)?.kind === "NotFound");
+      const [files, tasks] = gone ? [[], []] : await Promise.all([
         listProjectFiles(root).then((r) => r.files, () => []),
         detectTasks(root),
       ]);
-      if (!gone) setFound({ root, contents: { ...sortFiles(root, files), tasks: sortTasks(tasks) } });
+      if (!left) setFound({ root, contents: gone ? null : { ...sortFiles(root, files), tasks: sortTasks(tasks) } });
     };
     void read();
     let off: (() => void) | undefined;
@@ -64,10 +66,11 @@ export function useContents(root: string | null): Contents | null {
       if (e.kind === "modified" || !isUnder(e.path, root)) return;
       clearTimeout(timer);
       timer = setTimeout(() => void read(), SETTLE);
-    }).then((un) => { if (gone) un(); else off = un; });
-    return () => { gone = true; clearTimeout(timer); off?.(); };
-  }, [root]);
-  return found && found.root === root ? found.contents : null;
+    }).then((un) => { if (left) un(); else off = un; });
+    return () => { left = true; clearTimeout(timer); off?.(); };
+  }, [root, looks]);
+  const mine = found?.root === root ? found : null;
+  return { contents: mine?.contents ?? null, gone: mine !== null && mine.contents === null, again };
 }
 
 export interface BoardInfo { path: string; title: string; shots: number; seconds: number }

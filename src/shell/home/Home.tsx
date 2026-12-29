@@ -14,7 +14,7 @@ import { hostErrorMessage } from "@bridge/checkpoint";
 import { formatLength } from "@/content/shots";
 import { useMediaSource } from "@editor/MediaPlayer/source";
 import type { OpenDoc } from "@store/documents";
-import { isUnder } from "@store/explorer";
+import { isUnder, useExplorer } from "@store/explorer";
 import { useProjects, type Project } from "@store/projects";
 import { useRecents } from "@store/recents";
 import { AGENTS, newShell, startAgent } from "@shell/agents";
@@ -111,7 +111,7 @@ function AgentButton() {
 }
 
 function ProjectHome({ project, root }: { project: Project; root: string }) {
-  const contents = useContents(root);
+  const { contents, gone, again } = useContents(root);
   const short = useShortPath();
   const recents = useRecents((s) => s.paths).filter((p) => isUnder(p, root)).slice(0, MAX.recents);
   return (
@@ -123,12 +123,26 @@ function ProjectHome({ project, root }: { project: Project; root: string }) {
             <h1>{project.name}</h1>
             <p title={root}><bdi>{short(root)}</bdi></p>
           </div>
-          <button type="button" className="home__button" onClick={newShell}>
-            <Icon name="terminal" size={15} />Terminal
-          </button>
-          <AgentButton />
+          {!gone && (
+            <>
+              <button type="button" className="home__button" onClick={newShell}>
+                <Icon name="terminal" size={15} />Terminal
+              </button>
+              <AgentButton />
+            </>
+          )}
         </header>
-        <CreateRow />
+        {gone ? (
+          <div className="home__start" role="status">
+            <p>This folder is not there. It may have been moved, renamed or deleted, or it is on a drive that is not connected.</p>
+            <div className="home__buttons">
+              <button type="button" className="home__button home__button--primary" onClick={() => { again(); void useExplorer.getState().refresh(); }}>
+                <Icon name="refresh" size={15} />Look again
+              </button>
+              <button type="button" className="home__button" onClick={() => run("project.close")}>Close project</button>
+            </div>
+          </div>
+        ) : <CreateRow />}
         {contents && <Holds contents={contents} root={root} recents={recents} />}
       </div>
     </div>

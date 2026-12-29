@@ -79,6 +79,7 @@ One window with every open project beside the others, and three new surfaces: so
 - **The file in front and unsaved files are never behind "Show more"** in the sidebar.
 - **Today in the calendar leads to today**, also when its month is already on show.
 - **Menus and dialogs are there at once**, and what still moves follows the system's reduced motion setting.
+- **A project whose folder is gone says so.** Starting a file in it made the whole folder anew, for example in place of a drive that was not connected.
 - **Post cards on the board are as tall as what is in them.** On Linux the platform icons could hang out below the card.
 - **A storyboard reads `image:` and `picture:` as the frame of a shot**, and shows the whole word in the size field.
 - **Layouts fit at every text size on Linux.** With larger desktop text a narrow window got the wide layout and cut controls off.

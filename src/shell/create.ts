@@ -6,7 +6,7 @@
    no name to invent and no Save As to answer first. Without one it is
    an untitled buffer.
    ============================================================ */
-import { createFile, mkdir } from "@bridge/commands";
+import { createFile, mkdir, stat } from "@bridge/commands";
 import { hostErrorMessage } from "@bridge/checkpoint";
 import { newPost, postSlug, type PostStatus } from "@/content/post";
 import { newStoryboard } from "@/content/shots";
@@ -112,6 +112,7 @@ export async function create(kind: CreateKind, title = "", init: Init = {}, now 
   const base = name ? postSlug(name) : "untitled";
   const folder = spec.folder ? `${project}/${spec.folder}` : project;
   try {
+    await stat(project); // see createNamed
     if (spec.folder) await mkdir(folder);
     const path = await writeNew(folder, kind === "post" ? `${init.date?.slice(0, 10) ?? today(now)}-${base}` : base, spec.ending, text);
     return (await openPath(path)).id;
@@ -129,6 +130,9 @@ export async function createNamed(name: string): Promise<string | null> {
   if (!project) return useDocs.getState().open({ name: file, raw: "" });
   const path = `${project}/${rel}`;
   try {
+    // `mkdir` makes every folder on the way. For a project on a drive that is
+    // not connected it would make a new, empty project in its place.
+    await stat(project);
     if (file !== rel) await mkdir(path.slice(0, -file.length - 1));
     await createFile(path, "");
     return (await openPath(path)).id;
