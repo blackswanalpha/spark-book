@@ -1,11 +1,42 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
+import fs from "node:fs";
+import type { Plugin } from "vite";
 
 const host = process.env.TAURI_DEV_HOST;
 
+/** What pdf.js reads by name while it opens a document: the print profile and
+    colour engine, the picture decoders, and the fonts and character maps a
+    PDF may leave out. Served from the app at /pdfjs, so a PDF opens offline. */
+function pdfjsFiles(): Plugin {
+  const root = path.resolve(__dirname, "node_modules/pdfjs-dist");
+  const names = ["iccs", "wasm", "cmaps", "standard_fonts"].flatMap((dir) =>
+    fs.readdirSync(path.join(root, dir))
+      // The script engine: the reader runs no scripts from a document.
+      .filter((name) => !name.startsWith("quickjs"))
+      .map((name) => `${dir}/${name}`));
+  const known = new Set(names);
+  return {
+    name: "pdfjs-files",
+    configureServer(server) {
+      server.middlewares.use("/pdfjs/", (req, res, next) => {
+        const name = (req.url ?? "").replace(/^\//, "").split("?")[0];
+        if (!known.has(name)) { next(); return; }
+        if (name.endsWith(".wasm")) res.setHeader("Content-Type", "application/wasm");
+        fs.createReadStream(path.join(root, name)).pipe(res);
+      });
+    },
+    generateBundle() {
+      for (const name of names) {
+        this.emitFile({ type: "asset", fileName: `pdfjs/${name}`, source: fs.readFileSync(path.join(root, name)) });
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), pdfjsFiles()],
   resolve: {
     alias: {
       "@":           path.resolve(__dirname, "./src"),

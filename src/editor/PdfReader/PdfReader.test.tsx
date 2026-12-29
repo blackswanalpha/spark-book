@@ -3,12 +3,12 @@
    faked down to the geometry it reports; painting is checked in a real
    browser, since jsdom has no canvas. */
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 
-const file = vi.hoisted(() => ({ rotate: 0, pages: 1 }));
+const file = vi.hoisted(() => ({ rotate: 0, pages: 1, drawn: 0, text: "" }));
 
 /** pdf.js: an omitted rotation means the page's own, a given one replaces it. */
-vi.mock("pdfjs-dist", () => {
+vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => {
   const page = () => ({
     rotate: file.rotate,
     getViewport: ({ scale, rotation = file.rotate }: { scale: number; rotation?: number }) => (
@@ -16,21 +16,32 @@ vi.mock("pdfjs-dist", () => {
         ? { width: 400 * scale, height: 300 * scale }
         : { width: 300 * scale, height: 400 * scale }
     ),
-    getTextContent: async () => ({ items: [] }),
+    getTextContent: async () => ({ items: [{ str: file.text }] }),
+    render: () => { file.drawn++; return { promise: Promise.resolve(), cancel() {} }; },
   });
   return {
     GlobalWorkerOptions: {},
+    TextLayer: class {
+      constructor(private at: { container: HTMLElement; textContentSource: { items: { str: string }[] } }) {}
+      async render() {
+        for (const { str } of this.at.textContentSource.items) {
+          const span = document.createElement("span");
+          span.textContent = str;
+          this.at.container.append(span);
+        }
+      }
+    },
     getDocument: () => ({
       promise: Promise.resolve({
         numPages: file.pages,
         getPage: async () => page(),
         getOutline: () => new Promise((done) => setTimeout(() => done(null), 60)),
-        destroy: async () => {},
       }),
+      destroy: async () => {},
     }),
   };
 });
-vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "" }));
+vi.mock("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url", () => ({ default: "" }));
 
 class NoopObserver {
   observe() {}
@@ -38,7 +49,14 @@ class NoopObserver {
   disconnect() {}
 }
 vi.stubGlobal("ResizeObserver", NoopObserver);
-vi.stubGlobal("IntersectionObserver", NoopObserver);
+/** Every observer that is looking, so a test can say what is in sight. */
+const lookers = new Map<Element, (e: { isIntersecting: boolean }[]) => void>();
+vi.stubGlobal("IntersectionObserver", class {
+  constructor(private tell: (e: { isIntersecting: boolean }[]) => void) {}
+  observe(el: Element) { lookers.set(el, this.tell); }
+  disconnect() { for (const [el, tell] of lookers) if (tell === this.tell) lookers.delete(el); }
+});
+const inSight = (el: Element, isIntersecting: boolean) => act(async () => lookers.get(el)?.([{ isIntersecting }]));
 
 import { useDocs } from "@store/documents";
 import { PdfReader } from "./index";
@@ -60,7 +78,7 @@ const shape = (el: HTMLElement) =>
 
 beforeEach(() => {
   cleanup();
-  file.pages = 1;
+  Object.assign(file, { pages: 1, drawn: 0, text: "" });
   useDocs.setState({ docs: {}, order: [], active: null, history: {} });
 });
 
@@ -103,4 +121,47 @@ it("comes back from another tab at the page and the zoom it was left at", async 
   expect(screen.getByText("125%")).toBeTruthy();
   top.mockRestore();
   height.mockRestore();
+});
+
+describe("PdfReader pages in sight", () => {
+  it("gives a page's drawing back when it goes out of sight", async () => {
+    const page = await shownPage(0);
+    const canvas = page.querySelector("canvas")!;
+    await inSight(page, true);
+    await waitFor(() => expect(page.dataset.painted).toBe("true"));
+    expect(canvas.width).toBe(400);
+    await inSight(page, false);
+    expect(canvas.width).toBe(0);
+    expect(page.dataset.painted).toBeUndefined();
+  });
+
+  it("marks the words looked for, and leaves the drawing alone while the next ones are typed", async () => {
+    file.text = "a red kite";
+    const page = await shownPage(0);
+    await inSight(page, true);
+    await waitFor(() => expect(page.dataset.painted).toBe("true"));
+    const field = screen.getByLabelText("Search the document");
+    fireEvent.change(field, { target: { value: "red" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(page.querySelector(".is-hit")?.textContent).toBe("a red kite"));
+    const drawn = file.drawn;
+    fireEvent.change(field, { target: { value: "red k" } });
+    fireEvent.change(field, { target: { value: "blue" } });
+    await act(async () => {});
+    expect(file.drawn).toBe(drawn);
+    expect(page.querySelector(".is-hit")).not.toBeNull();
+  });
+
+  it("lists the matches beside the pages, and says so when there are none", async () => {
+    file.text = "a red kite";
+    await shownPage(0);
+    const field = screen.getByLabelText("Search the document");
+    fireEvent.change(field, { target: { value: "kite" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect((await screen.findByRole("list", { name: "Matches" })).closest(".pdfv__side")).not.toBeNull();
+    fireEvent.change(field, { target: { value: "heron" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await screen.findByText("No matches");
+    expect(screen.queryByRole("list", { name: "Matches" })).toBeNull();
+  });
 });

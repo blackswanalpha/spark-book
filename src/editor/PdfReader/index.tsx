@@ -8,15 +8,19 @@
      this surface is read-only by design.
    • Pages render lazily. A 400-page report would otherwise rasterise
      400 canvases on open; an IntersectionObserver keeps only what
-     is near the viewport painted.
+     is near the viewport painted, and gives the rest back.
+   • Print colours go through a print profile. Without `iccUrl` and
+     `wasmUrl` pdf.js guesses at CMYK: magenta is pink, black is slate.
    • A real text layer is rendered over each page, so selection,
      copy and search work on the document's own text rather than on
      an image of it.
    ============================================================ */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import * as pdfjs from "pdfjs-dist";
-import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+// The legacy build carries its own copies of the newest JavaScript built-ins,
+// which the webview of an older system does not have.
+import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
+import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import { useDocs } from "@store/documents";
 import { keep, recall, useKept } from "@editor/shared/kept";
 import { Button } from "@ui/Button";
@@ -29,7 +33,10 @@ import "../editor.css";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
-type SideMode = "none" | "thumbs" | "outline";
+/** The files vite.config.ts serves next to the app. */
+const bundled = (dir: string) => new URL(`${import.meta.env.BASE_URL}pdfjs/${dir}/`, document.baseURI).href;
+
+type SideMode = "none" | "thumbs" | "outline" | "matches";
 type ZoomMode = "fit-width" | "fit-page" | "custom";
 
 interface OutlineNode {
@@ -47,6 +54,7 @@ interface SearchHit {
 /** A page, and how far into it the top of the window is, as a part of its height. */
 interface Spot { page: number; into: number }
 
+const THUMB_WIDTH = 118;
 const ZOOM_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
 export function PdfReader({ docId }: { docId: string }) {
@@ -66,7 +74,9 @@ export function PdfReader({ docId }: { docId: string }) {
   const [loading, setLoading] = useState(true);
 
   const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<SearchHit[] | null>(null);
+  /** The words last looked for, and where they are. */
+  const [found, setFound] = useState<{ words: string; hits: SearchHit[] } | null>(null);
+  const hits = found?.hits ?? null;
   const [searching, setSearching] = useState(false);
 
   const rootRef = useRef<HTMLDivElement>(null);
@@ -82,12 +92,12 @@ export function PdfReader({ docId }: { docId: string }) {
      ============================================================== */
   useEffect(() => {
     let cancelled = false;
-    let handle: PDFDocumentProxy | null = null;
+    let task: PDFDocumentLoadingTask | null = null;
     setLoading(true);
     setError(null);
     setPdf(null);
     setOutline([]);
-    setHits(null);
+    setFound(null);
     textCacheRef.current = null;
     pageRefs.current.clear();
 
@@ -95,14 +105,17 @@ export function PdfReader({ docId }: { docId: string }) {
       try {
         if (!raw) throw new Error("empty");
         const bytes = base64ToBytes(raw);
-        const task = pdfjs.getDocument({
+        task = pdfjs.getDocument({
           data: bytes,
-          // The viewer runs offline: never reach out for a CMap or a font.
-          isEvalSupported: false,
           useSystemFonts: true,
+          iccUrl: bundled("iccs"),
+          wasmUrl: bundled("wasm"),
+          cMapUrl: bundled("cmaps"),
+          cMapPacked: true,
+          standardFontDataUrl: bundled("standard_fonts"),
         });
-        handle = await task.promise;
-        if (cancelled) { await handle.destroy(); return; }
+        const handle = await task.promise;
+        if (cancelled) return;
         setPdf(handle);
         setPageCount(handle.numPages);
         const at = Math.min(recall<Spot>(docId, "spot")?.page ?? 1, handle.numPages);
@@ -132,7 +145,7 @@ export function PdfReader({ docId }: { docId: string }) {
       cancelled = true;
       // Destroying tears down the worker; leaking one per tab switch would
       // pile up background threads for the life of the session.
-      handle?.destroy().catch(() => {});
+      task?.destroy().catch(() => {});
     };
   }, [raw, docId]);
 
@@ -180,7 +193,7 @@ export function PdfReader({ docId }: { docId: string }) {
     const el = pageRefs.current.get(target);
     const scroller = scrollRef.current;
     if (el && scroller) {
-      scroller.scrollTo({ top: el.offsetTop - 12 });
+      scroller.scrollTop = el.offsetTop - 12;
     }
     setCurrent(target);
     setPageInput(String(target));
@@ -230,12 +243,24 @@ export function PdfReader({ docId }: { docId: string }) {
     return () => cancelAnimationFrame(frame);
   }, [docId, pdf, loading, pageCount]);
 
+  /* The pages get another height when the zoom, the turn or the room for them
+     changes. What was at the top of the window stays there. */
+  useLayoutEffect(() => {
+    const spot = recall<Spot>(docId, "spot");
+    const el = spot && pageRefs.current.get(spot.page);
+    if (el && scrollRef.current) scrollRef.current.scrollTop = el.offsetTop + spot.into * el.offsetHeight;
+  }, [docId, scale, rotation]);
+
   /* ==============================================================
      Search
      ============================================================== */
   const runSearch = useCallback(async () => {
     const q = query.trim();
-    if (!pdf || q.length < 2) { setHits(null); return; }
+    if (!pdf || q.length < 2) {
+      setFound(null);
+      setSide((s) => (s === "matches" ? "none" : s));
+      return;
+    }
     setSearching(true);
     try {
       if (!textCacheRef.current) {
@@ -250,7 +275,7 @@ export function PdfReader({ docId }: { docId: string }) {
         textCacheRef.current = cache;
       }
       const needle = q.toLowerCase();
-      const found: SearchHit[] = [];
+      const hits: SearchHit[] = [];
       for (const [n, text] of textCacheRef.current) {
         const hay = text.toLowerCase();
         let count = 0;
@@ -259,19 +284,20 @@ export function PdfReader({ docId }: { docId: string }) {
         while (at !== -1) { count++; at = hay.indexOf(needle, at + needle.length); }
         if (count > 0) {
           const from = Math.max(0, firstAt - 40);
-          found.push({
+          hits.push({
             page: n,
             count,
             snippet: `${from > 0 ? "…" : ""}${text.slice(from, firstAt + needle.length + 60).trim()}…`,
           });
         }
       }
-      setHits(found);
-      if (found.length) goToPage(found[0].page);
+      setFound({ words: q, hits });
+      setSide((s) => (hits.length ? "matches" : s === "matches" ? "none" : s));
+      if (hits.length) goToPage(hits[0].page);
     } finally {
       setSearching(false);
     }
-  }, [pdf, query, goToPage]);
+  }, [pdf, query, goToPage, setSide]);
 
   const totalMatches = useMemo(
     () => (hits ? hits.reduce((n, h) => n + h.count, 0) : 0),
@@ -298,6 +324,9 @@ export function PdfReader({ docId }: { docId: string }) {
 
   if (!doc) return null;
 
+  // The list of matches is not kept with the tab, but the open side is.
+  const shownSide = side === "matches" && !hits?.length ? "none" : side;
+
   const search = (
     <div className="pdfv__search">
       <Icon name="search" size={13} />
@@ -310,7 +339,7 @@ export function PdfReader({ docId }: { docId: string }) {
       />
       {hits && (
         <span className="pdfv__hitcount">
-          {totalMatches} in {hits.length} page{hits.length === 1 ? "" : "s"}
+          {hits.length === 0 ? "No matches" : `${totalMatches} in ${hits.length} page${hits.length === 1 ? "" : "s"}`}
         </span>
       )}
       <Button size="sm" variant="secondary" loading={searching} onClick={() => void runSearch()}>Find</Button>
@@ -376,8 +405,8 @@ export function PdfReader({ docId }: { docId: string }) {
       </div>
 
       {/* ---------- Body ---------- */}
-      <div className="pdfv__body" data-side={side}>
-        {side !== "none" && (
+      <div className="pdfv__body" data-side={shownSide}>
+        {shownSide !== "none" && (
           <aside className="pdfv__side">
             {side === "thumbs" && pdf && (
               <ul className="pdfv__thumbs">
@@ -409,6 +438,18 @@ export function PdfReader({ docId }: { docId: string }) {
                 ))}
               </ul>
             )}
+            {side === "matches" && hits && (
+              <ul className="pdfv__results" aria-label="Matches">
+                {hits.map((h) => (
+                  <li key={h.page}>
+                    <button type="button" onClick={() => goToPage(h.page)} aria-current={h.page === current}>
+                      <span className="pdfv__resulthead"><b>p.{h.page}</b>{h.count > 1 && <em>×{h.count}</em>}</span>
+                      <span>{h.snippet}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </aside>
         )}
 
@@ -428,29 +469,10 @@ export function PdfReader({ docId }: { docId: string }) {
               scale={scale}
               rotation={rotation}
               scrollRef={scrollRef}
-              highlight={query.trim().length >= 2 && !!hits?.some((h) => h.page === n) ? query.trim() : ""}
+              highlight={hits?.some((h) => h.page === n) ? found!.words : ""}
               pageRefs={pageRefs}
             />
           ))}
-
-          {hits && hits.length > 0 && (
-            <div className="pdfv__results">
-              <h4>Matches</h4>
-              <ul>
-                {hits.map((h) => (
-                  <li key={h.page}>
-                    <button type="button" onClick={() => goToPage(h.page)}>
-                      <b>p.{h.page}</b> <span>{h.snippet}</span>
-                      {h.count > 1 && <em>×{h.count}</em>}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {hits && hits.length === 0 && (
-            <div className="pdfv__state">No matches for “{query.trim()}”.</div>
-          )}
         </div>
       </div>
 
@@ -486,20 +508,30 @@ function PdfPage({
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
-  const taskRef = useRef<RenderTask | null>(null);
   const [near, setNear] = useState(false);
-  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const [painted, setPainted] = useState(false);
+  const [textReady, setTextReady] = useState(0);
+  /** The page as the file shows it, at 100%, and the size of its unit. */
+  const [upright, setUpright] = useState<{ width: number; height: number; unit: number } | null>(null);
 
   /* Placeholder geometry so the scrollbar is correct before a page paints. */
   useEffect(() => {
     let cancelled = false;
     pdf.getPage(pageNumber).then((page: PDFPageProxy) => {
       if (cancelled) return;
-      const vp = turnedViewport(page, scale, rotation);
-      setSize({ w: vp.width, h: vp.height });
+      const { width, height } = turnedViewport(page, 1, 0);
+      setUpright({ width, height, unit: page.userUnit || 1 });
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [pdf, pageNumber, scale, rotation]);
+  }, [pdf, pageNumber]);
+  const onSide = rotation % 180 !== 0;
+  const size = upright && {
+    width: (onSide ? upright.height : upright.width) * scale,
+    height: (onSide ? upright.width : upright.height) * scale,
+    // The text is laid out in parts of this, so it is over its words at
+    // every step of the zoom without being laid out again.
+    "--total-scale-factor": scale * upright.unit,
+  } as React.CSSProperties;
 
   useEffect(() => {
     const el = rootRef.current;
@@ -515,69 +547,67 @@ function PdfPage({
     return () => { io.disconnect(); map.delete(pageNumber); };
   }, [pageNumber, pageRefs, scrollRef]);
 
+  /* The picture of the page. It is drawn aside and put in place when it is
+     whole: sizing a canvas empties it, so drawing in place showed a white
+     page at every step of the zoom. Until then the last one is stretched. */
   useEffect(() => {
-    if (!near) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (!near) {
+      canvas.width = canvas.height = 0;
+      setPainted(false);
+      return;
+    }
     let cancelled = false;
-
+    let task: RenderTask | null = null;
     (async () => {
       const page = await pdf.getPage(pageNumber);
       if (cancelled) return;
-      const viewport = turnedViewport(page, scale, rotation);
-      const canvas = canvasRef.current;
-      const textEl = textRef.current;
-      if (!canvas) return;
-
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      canvas.width = Math.floor(viewport.width * dpr);
-      canvas.height = Math.floor(viewport.height * dpr);
-      canvas.style.width = `${viewport.width}px`;
-      canvas.style.height = `${viewport.height}px`;
-
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-
-      taskRef.current?.cancel();
-      const task = page.render({
-        canvasContext: ctx,
-        viewport,
-        transform: dpr === 1 ? undefined : [dpr, 0, 0, dpr, 0, 0],
-      } as Parameters<PDFPageProxy["render"]>[0]);
-      taskRef.current = task;
-      try {
-        await task.promise;
-      } catch {
-        return;   // superseded by a newer scale/rotation, or unmounted
-      }
-      if (cancelled || !textEl) return;
-
-      // pdf.js positions text spans with calc(var(--scale-factor) * …).
-      textEl.replaceChildren();
-      textEl.style.setProperty("--scale-factor", String(scale));
-      const content = await page.getTextContent();
+      const next = await paint(page, turnedViewport(page, scale * dpr, rotation), (t) => { task = t; });
       if (cancelled) return;
-      const layer = new pdfjs.TextLayer({
-        textContentSource: content,
-        container: textEl,
-        viewport,
-      });
-      await layer.render();
-      if (cancelled) return;
-      if (highlight) applyHighlight(textEl, highlight);
-    })();
+      canvas.width = next.width;
+      canvas.height = next.height;
+      canvas.getContext("2d")?.drawImage(next, 0, 0);
+      next.width = next.height = 0;
+      setPainted(true);
+    })().catch(() => { /* superseded by a newer scale or rotation, or unmounted */ });
+    return () => { cancelled = true; task?.cancel(); };
+  }, [pdf, pageNumber, scale, rotation, near]);
 
-    return () => { cancelled = true; taskRef.current?.cancel(); };
-  }, [pdf, pageNumber, scale, rotation, near, highlight]);
+  /* The text to select. It stays when the page is out of sight, or a
+     selection over many pages would lose its beginning. */
+  useEffect(() => {
+    const host = textRef.current;
+    if (!near || !host) return;
+    let cancelled = false;
+    (async () => {
+      const page = await pdf.getPage(pageNumber);
+      const textContentSource = await page.getTextContent();
+      if (cancelled) return;
+      const viewport = turnedViewport(page, 1, rotation);
+      host.replaceChildren();
+      await new pdfjs.TextLayer({ textContentSource, container: host, viewport }).render();
+      if (!cancelled) setTextReady((n) => n + 1);
+    })().catch(() => {});
+    return () => { cancelled = true; };
+  }, [pdf, pageNumber, rotation, near]);
+
+  useEffect(() => {
+    if (textRef.current) applyHighlight(textRef.current, highlight);
+  }, [highlight, textReady]);
 
   return (
     <div
       ref={rootRef}
       className="pdfv__page"
       data-page={pageNumber}
-      style={size ? { width: size.w, height: size.h } : undefined}
+      data-painted={painted || undefined}
+      style={size ?? undefined}
     >
       <canvas ref={canvasRef} className="pdfv__canvas" />
       <div ref={textRef} className="textLayer" />
-      {!near && <div className="pdfv__pagehint">Page {pageNumber}</div>}
+      {!painted && <div className="pdfv__pagehint">Page {pageNumber}</div>}
     </div>
   );
 }
@@ -587,31 +617,53 @@ function PdfPage({
    ================================================================== */
 function Thumbnail({ pdf, pageNumber, rotation }: { pdf: PDFDocumentProxy; pageNumber: number; rotation: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const [near, setNear] = useState(false);
+
   useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const io = new IntersectionObserver((entries) => setNear(entries.some((e) => e.isIntersecting)),
+      { root: el.closest(".pdfv__side"), rootMargin: "400px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!near) return;
     let cancelled = false;
     let task: RenderTask | null = null;
     (async () => {
       const page = await pdf.getPage(pageNumber);
       if (cancelled) return;
-      const base = turnedViewport(page, 1, rotation);
-      const viewport = turnedViewport(page, 118 / base.width, rotation);
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const wide = turnedViewport(page, 1, rotation).width;
+      const next = await paint(page, turnedViewport(page, (THUMB_WIDTH * dpr) / wide, rotation), (t) => { task = t; });
       const canvas = ref.current;
-      if (!canvas) return;
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      task = page.render({ canvasContext: ctx, viewport } as Parameters<PDFPageProxy["render"]>[0]);
-      await task.promise.catch(() => {});
-    })();
+      if (cancelled || !canvas) return;
+      canvas.width = next.width;
+      canvas.height = next.height;
+      canvas.getContext("2d")?.drawImage(next, 0, 0);
+    })().catch(() => {});
     return () => { cancelled = true; task?.cancel(); };
-  }, [pdf, pageNumber, rotation]);
-  return <canvas ref={ref} />;
+  }, [pdf, pageNumber, rotation, near]);
+  return <canvas ref={ref} width={THUMB_WIDTH} height={153} style={{ width: THUMB_WIDTH }} />;
 }
 
 /* ==================================================================
    Helpers
    ================================================================== */
+
+/** The page at `viewport`, on a canvas of its own. `started` gets the task,
+    so the caller can stop it. */
+async function paint(page: PDFPageProxy, viewport: ReturnType<PDFPageProxy["getViewport"]>, started: (task: RenderTask) => void) {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.floor(viewport.width);
+  canvas.height = Math.floor(viewport.height);
+  const task = page.render({ canvas, viewport });
+  started(task);
+  await task.promise;
+  return canvas;
+}
 
 /** The page turned `turn` degrees from the way the file shows it. pdf.js
     reads `rotation` as absolute, so passing the reader's own angle alone
@@ -625,7 +677,7 @@ function turnedViewport(page: PDFPageProxy, scale: number, turn: number) {
 function applyHighlight(container: HTMLElement, needle: string) {
   const q = needle.toLowerCase();
   for (const span of Array.from(container.querySelectorAll("span"))) {
-    span.classList.toggle("is-hit", (span.textContent ?? "").toLowerCase().includes(q));
+    span.classList.toggle("is-hit", q !== "" && (span.textContent ?? "").toLowerCase().includes(q));
   }
 }
 
