@@ -88,7 +88,7 @@ function Body({ platform, post, posts, copied, onCopy, onCopyTitle, ...rest }: P
       <div className="pv__post">
         {media}
         <div className="pv__title">
-          <p>{post.title || "No title yet"}</p>
+          <p dir="auto">{post.title || "No title yet"}</p>
           {post.title && <Button size="sm" variant="icon" icon="copy" aria-label="Copy the title" title="Copy the title" onClick={onCopyTitle} />}
         </div>
         <div className="pv__desc">{text}</div>
@@ -130,7 +130,7 @@ function Text({ platform, text }: { platform: PlatformId; text: string }) {
   ].map((l) => ({ ...l, to: Math.min(l.to, shown.length) })).filter((l) => l.from < l.to);
 
   return (
-    <p className="pv__text">
+    <p className="pv__text" dir="auto">
       {runsOf(shown.length, layers).map((r) => {
         const part = shown.slice(r.from, r.to);
         if (r.tone === "over") return <mark key={r.from} className="is-over">{part}</mark>;

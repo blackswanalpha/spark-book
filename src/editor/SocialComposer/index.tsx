@@ -4,7 +4,7 @@
    Writes one post for several platforms, over a `*.post.md` file. It
    ends at the clipboard: posting is done on the platform's own page.
    ============================================================ */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDocs } from "@store/documents";
 import { Button } from "@ui/Button";
 import { useWidthSteps } from "@ui/useWidthSteps";
@@ -13,9 +13,9 @@ import { Icon } from "@ui/Icon";
 import { isTauri, openFileDialog, openUrl } from "@bridge/commands";
 import { writeClipboardText } from "@bridge/clipboard";
 import { openPath } from "@shell/openDocument";
-import { useUndoKeys } from "@editor/SvgEditor/undoKeys";
+import { useUndoKeys, type UndoWay } from "@editor/SvgEditor/undoKeys";
 import { composeUrl, measure, PLATFORM_IDS, PLATFORMS, type PlatformId } from "@/content/platforms";
-import { textFor, type Post, type PostStatus } from "@/content/post";
+import { parsePost, textFor, type Post, type PostStatus } from "@/content/post";
 import { notesFor, type MediaFacts, type Note } from "./checks";
 import { DateField } from "./DateField";
 import { usePostDraft } from "./draft";
@@ -24,7 +24,7 @@ import { MediaRow, type Size } from "./MediaRow";
 import { Preview, type CopyState } from "./Preview";
 import type { Layer } from "./runs";
 import { STATUS_ICON, STATUS_LABEL, statusEntries } from "./statuses";
-import { LineInput, TextBox } from "./TextBox";
+import { changeEnd, LineInput, TextBox } from "./TextBox";
 import { toast } from "./toast";
 import { nowIs } from "./when";
 import "./SocialComposer.css";
@@ -59,6 +59,8 @@ function dateNote(post: Post): Note | null {
   return null;
 }
 
+const textIn = (tab: Tab, post: Post) => (tab === "all" ? post.shared : textFor(post, tab));
+
 const list = (names: string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
@@ -68,6 +70,7 @@ function Composer({ docId }: { docId: string }) {
   const root = useRef<HTMLDivElement>(null);
   useWidthSteps(root, WIDTHS);
   const box = useRef<HTMLTextAreaElement>(null);
+  const title = useRef<HTMLInputElement>(null);
 
   const [picked, setPicked] = useState<Tab>("all");
   const [looked, setLooked] = useState<PlatformId | null>(null);
@@ -79,8 +82,6 @@ function Composer({ docId }: { docId: string }) {
   const chosen = post.platforms;
   const tab = picked !== "all" && chosen.includes(picked) ? picked : "all";
   const inView = tab !== "all" ? tab : looked && chosen.includes(looked) ? looked : chosen[0] ?? null;
-
-  useUndoKeys(root, docId);
 
   // A new post opens ready to be written.
   useEffect(() => {
@@ -164,15 +165,59 @@ function Composer({ docId }: { docId: string }) {
 
   const { dropping, dropProps } = useFileDrop(root, addFiles);
 
-  /* ---------- Render ---------- */
+  /* ---------- Undo ---------- */
 
-  const toggle = (p: PlatformId) =>
-    commit({ platforms: chosen.includes(p) ? chosen.filter((id) => id !== p) : [...chosen, p] });
   const choose = (next: Tab) => {
     flush();
     setPicked(next);
     if (next !== "all") setLooked(next);
   };
+
+  /** The field that an undo was asked from, and its caret afterwards. */
+  const land = useRef<{ field: React.RefObject<HTMLInputElement | HTMLTextAreaElement>; at: number } | null>(null);
+  const go = (way: UndoWay) => {
+    flush();
+    const read = () => parsePost(useDocs.getState().docs[docId]?.raw ?? "");
+    const was = read();
+    useDocs.getState()[way](docId);
+    const now = read();
+    const changed = (t: Tab) => textIn(t, was) !== textIn(t, now);
+    // A change to a text that is not in view would go unseen.
+    const to = changed(tab) ? tab : (["all", ...now.platforms] as Tab[]).find(changed) ?? tab;
+    if (to !== tab) choose(to);
+    if (document.activeElement === box.current && changed(to)) land.current = { field: box, at: changeEnd(textIn(to, was), textIn(to, now)) };
+    if (document.activeElement === title.current && was.title !== now.title) land.current = { field: title, at: changeEnd(was.title, now.title) };
+  };
+  useUndoKeys(root, docId, go);
+
+  useLayoutEffect(() => {
+    if (!land.current) return;
+    const { field, at } = land.current;
+    land.current = null;
+    field.current?.setSelectionRange(at, at);
+  }, [post, tab]);
+
+  const latestGo = useRef(go);
+  latestGo.current = go;
+  useEffect(() => {
+    const take = (way: UndoWay) => (e: Event) => {
+      if ((e as CustomEvent<{ docId?: string }>).detail?.docId !== docId) return;
+      e.preventDefault();
+      latestGo.current(way);
+    };
+    const [onUndo, onRedo] = [take("undo"), take("redo")];
+    window.addEventListener("spark:surface:undo", onUndo);
+    window.addEventListener("spark:surface:redo", onRedo);
+    return () => {
+      window.removeEventListener("spark:surface:undo", onUndo);
+      window.removeEventListener("spark:surface:redo", onRedo);
+    };
+  }, [docId]);
+
+  /* ---------- Render ---------- */
+
+  const toggle = (p: PlatformId) =>
+    commit({ platforms: chosen.includes(p) ? chosen.filter((id) => id !== p) : [...chosen, p] });
   const show = (all: boolean) => {
     setShowAll(all);
     localStorage.setItem(SHOW_KEY, all ? "all" : "one");
@@ -205,7 +250,8 @@ function Composer({ docId }: { docId: string }) {
     <div className="soc" ref={root} onBlur={flush} {...dropProps}>
       <div className="soc__panes">
         <div className="soc__write">
-          <LineInput className="soc__title" label="Title" placeholder="Title" value={post.title} onChange={(title) => type({ title })} />
+          <LineInput ref={title} className="soc__title" label="Title" placeholder="Title" value={post.title}
+            onChange={(text) => type({ title: text })} onUndo={go} />
 
           <div className="soc__controls">
             <DropdownRoot>
@@ -230,13 +276,13 @@ function Composer({ docId }: { docId: string }) {
           <TabStrip tab={tab} post={post} onChoose={choose} />
           <div className="soc__text" role="tabpanel" id="soc-panel" aria-labelledby={`soc-tab-${tab}`}>
             <TextBox
-              key={tab}
               ref={box}
               id="soc-text"
               label={tab === "all" ? "Text for all platforms" : `Text for ${PLATFORMS[tab].name}`}
               placeholder={tab === "all" ? "Write the post" : `Nothing will be posted on ${PLATFORMS[tab].name}`}
-              value={tab === "all" ? post.shared : textFor(post, tab)}
+              value={textIn(tab, post)}
               onChange={(text) => type(tab === "all" ? { shared: text } : { own: { [tab]: text } })}
+              onUndo={go}
               marks={marksFor(tab, post)}
               describedBy="soc-notes"
             />

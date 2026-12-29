@@ -99,6 +99,9 @@
   tab-size: 4;
 }
 .soc-box__paint { color: transparent; user-select: none; pointer-events: none; }
+/* A field with dir="auto" sets each line by its own first letter. Any other
+   element goes by the first letter of the whole text, unless told. */
+.soc-box__paint { unicode-bidi: plaintext; }
 .soc-box__paint mark { color: transparent; border-radius: 2px; }
 .soc-box__text { display: block; width: 100%; height: 100%; overflow: hidden; resize: none; caret-color: var(--accent); }
 .soc-box__text::placeholder { color: var(--text-faint); }
@@ -179,7 +182,9 @@
   border-radius: var(--radius-lg);
   background: var(--surface-1);
 }
-.pv__text { padding: var(--sp-3) var(--sp-4); font-size: 15px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* `start` again here: a post of a thread is a list item, and WebKit gives those
+   the side of the list. */
+.pv__text { padding: var(--sp-3) var(--sp-4); text-align: start; font-size: 15px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pv__mark { color: var(--accent); }
 .pv__text .is-over { background: var(--danger-soft); color: var(--danger); border-radius: 2px; }
 .pv__more { padding: 0; color: var(--text-muted); cursor: pointer; }

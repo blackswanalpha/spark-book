@@ -23,7 +23,7 @@ vi.mock("@bridge/commands", async (original) => ({
 
 import { useDocs } from "@store/documents";
 import { SocialComposer } from "./index";
-import { followCaret } from "./TextBox";
+import { changeEnd, followCaret } from "./TextBox";
 import { runsOf } from "./runs";
 
 const RAW = `---
@@ -176,6 +176,125 @@ describe("following the file", () => {
     expect(doc(id).raw).toContain("All!\n<!-- platform: x -->\nJust X.");
     expect(doc(id).raw.match(/platform: x/g)).toHaveLength(1);
   });
+});
+
+describe("Ctrl+Z in a text field", () => {
+  const OWN = `${RAW}\n<!-- platform: x -->\nAn hour of work for X.\n`;
+  const inX = () => screen.getByLabelText("Text for X") as HTMLTextAreaElement;
+  const title = () => screen.getByLabelText("Title") as HTMLInputElement;
+  const undo = (el: HTMLElement) => fireEvent.keyDown(el, { key: "z", ctrlKey: true });
+  const redo = (el: HTMLElement) => fireEvent.keyDown(el, { key: "Z", ctrlKey: true, shiftKey: true });
+
+  it("goes back through typing and Use shared text in the order they were done", () => {
+    const id = open(OWN);
+    render(<SocialComposer docId={id} />);
+    fireEvent.click(tab(/^X,/));
+    typeIn(inX(), "An hour of work for X. One");
+    fireEvent.click(screen.getByRole("button", { name: "Use shared text" }));
+    expect(inX().value).toBe("The shared text.");
+    expect(document.activeElement).toBe(inX());
+    undo(inX());
+    expect(inX().value).toBe("An hour of work for X. One");
+    typeIn(inX(), "An hour of work for X. One Two");
+    pause();
+    undo(inX());
+    expect(inX().value).toBe("An hour of work for X. One");
+    undo(inX());
+    expect(inX().value).toBe("An hour of work for X.");
+    expect(doc(id).raw).toBe(OWN);
+    redo(inX());
+    expect(inX().value).toBe("An hour of work for X. One");
+    fireEvent.keyDown(inX(), { key: "y", ctrlKey: true });
+    expect(inX().value).toBe("An hour of work for X. One Two");
+  });
+
+  it("brings back the text that a change on disk replaced, and the title", () => {
+    const id = open();
+    render(<SocialComposer docId={id} />);
+    act(() => useDocs.getState().setRaw(id, RAW.replace("The shared text.", "Theirs.").replace("Launch week, day 1", "Theirs")));
+    act(() => shared().focus());
+    undo(shared());
+    expect(shared().value).toBe("The shared text.");
+    act(() => title().focus());
+    redo(title());
+    expect(title().value).toBe("Theirs");
+    undo(title());
+    expect(title().value).toBe("Launch week, day 1");
+  });
+
+  it("takes back what was typed a moment ago", () => {
+    const id = open();
+    render(<SocialComposer docId={id} />);
+    typeIn(shared(), "The shared text. More");
+    undo(shared());
+    expect(shared().value).toBe("The shared text.");
+    pause();
+    expect(doc(id).raw).toBe(RAW);
+  });
+
+  it("takes back blank lines at the end, which the file never had", () => {
+    const id = open();
+    render(<SocialComposer docId={id} />);
+    typeIn(shared(), "Written.");
+    pause();
+    typeIn(shared(), "Written.\n\n");
+    undo(shared());
+    expect(shared().value).toBe("Written.");
+    undo(shared());
+    expect(shared().value).toBe("The shared text.");
+  });
+
+  it("leaves the caret where the text changed", () => {
+    const id = open();
+    render(<SocialComposer docId={id} />);
+    typeIn(shared(), "The BIG shared text.");
+    pause();
+    shared().setSelectionRange(20, 20);
+    undo(shared());
+    expect(shared().selectionStart).toBe(4);
+    redo(shared());
+    expect([shared().selectionStart, shared().selectionEnd]).toEqual([8, 8]);
+  });
+
+  it("shows the text it changed when that is not the one in view", () => {
+    const id = open(OWN);
+    render(<SocialComposer docId={id} />);
+    fireEvent.click(tab(/^X,/));
+    typeIn(inX(), "An hour of work.");
+    fireEvent.click(tab(/^All/));
+    act(() => shared().focus());
+    undo(shared());
+    expect(inX().value).toBe("An hour of work for X.");
+    expect(document.activeElement).toBe(inX());
+  });
+
+  it("answers Undo from the menu too", () => {
+    const id = open();
+    render(<SocialComposer docId={id} />);
+    typeIn(shared(), "New.");
+    const menu = new CustomEvent("spark:surface:undo", { detail: { docId: id }, cancelable: true });
+    act(() => { window.dispatchEvent(menu); });
+    expect(menu.defaultPrevented).toBe(true);
+    expect(shared().value).toBe("The shared text.");
+  });
+
+  it("knows where a change ends", () => {
+    expect(changeEnd("one two", "one big two")).toBe(8);
+    expect(changeEnd("one big two", "one two")).toBe(4);
+    expect(changeEnd("", "one")).toBe(3);
+    // These share a full stop, not a text.
+    expect(changeEnd("Something else.", "A post.")).toBe(7);
+  });
+});
+
+it("takes the direction of each text from its own words", () => {
+  const id = open(RAW.replace("[x, linkedin]", "[x, youtube]"));
+  const { container } = render(<SocialComposer docId={id} />);
+  for (const s of [".soc__title", ".soc-box__text", ".soc-box__paint", ".pv__text"]) {
+    expect(container.querySelector(s)?.getAttribute("dir"), s).toBe("auto");
+  }
+  fireEvent.click(tab(/^YouTube,/));
+  expect(container.querySelector(".pv__title p")?.getAttribute("dir")).toBe("auto");
 });
 
 describe("a platform's own text", () => {
