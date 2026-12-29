@@ -244,8 +244,8 @@ function Shell() {
       if (!(await mayQuit("sparkBook restarts to finish the update."))) return;
       await restartToUpdate().catch((e) => toast.error("Could not restart", hostErrorMessage(e)));
     },
-    "spark:window:minimize": () => { if (isTauri) void getCurrentWindow().minimize(); },
-    "spark:window:maximize": () => { if (isTauri) void getCurrentWindow().toggleMaximize(); },
+    "spark:window:minimize": () => { if (isTauri) getCurrentWindow().minimize().catch(windowRefused); },
+    "spark:window:maximize": () => { if (isTauri) getCurrentWindow().toggleMaximize().catch(windowRefused); },
 
     "spark:help:checkForUpdates": () => void checkForUpdates({
       silent: false, onInfo: toast.info, onSuccess: toast.success, onError: toast.error,
@@ -255,6 +255,7 @@ function Shell() {
     "spark:help:releaseNotes": () => visit(`${REPO_URL}/releases`),
     "spark:help:reportIssue": () => visit(`${REPO_URL}/issues/new`),
   });
+  const windowRefused = (e: unknown) => toast.error("The window did not answer", hostErrorMessage(e));
   const visit = (url: string) => {
     if (!isTauri) window.open(url, "_blank", "noopener");
     else openUrl(url).catch((e) => toast.error("Could not open the link", hostErrorMessage(e)));
