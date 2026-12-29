@@ -14,6 +14,7 @@ import { useProjects, type Project } from "@store/projects";
 import { mirrorProject } from "@shell/checkpointManager";
 import { projectGitBranches, stat } from "@bridge/commands";
 import { activateProject } from "./projectSession";
+import { useShortPath } from "./projects/homeDir";
 import { avatarIndex, filterRows, initials } from "./projects/model";
 import "./ProjectSwitcher.css";
 
@@ -51,6 +52,7 @@ export default function ProjectSwitcher() {
   const projects = useProjects((s) => s.projects);
   const openIds = useProjects((s) => s.openIds);
   const activeId = useProjects((s) => s.activeId);
+  const short = useShortPath();
 
   useEffect(() => {
     const onOpen = () => {
@@ -190,7 +192,7 @@ export default function ProjectSwitcher() {
                           {branch && <span className="projsw__branch">{branch}</span>}
                         </span>
                         <span className="projsw__path">
-                          <bdi>{gone ? `Folder not found: ${p.rootPath}` : (p.rootPath ?? "Files opened without a folder")}</bdi>
+                          <bdi>{p.rootPath ? `${gone ? "Folder not found: " : ""}${short(p.rootPath)}` : "Files opened without a folder"}</bdi>
                         </span>
                       </span>
                       <span className="projsw__meta">

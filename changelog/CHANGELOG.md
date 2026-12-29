@@ -72,6 +72,9 @@ One window with every open project beside the others, and three new surfaces: so
 - **The keyboard stays in the text** after a menu, a dialog, a date or a switch of view. Save As followed by Escape also lost the selection.
 - **Renaming a project from its menu works.** The name field closed as soon as it opened.
 - **Menus, the search box and Settings stay inside the window** when it is narrow or zoomed in.
+- **A new project's terminal opens at 300 pixels, not 440**, so the file above it stays readable.
+- **Post cards on the board are as tall as what is in them.** On Linux the platform icons could hang out below the card.
+- **A storyboard reads `image:` and `picture:` as the frame of a shot**, and shows the whole word in the size field.
 - **Layouts fit at every text size on Linux.** With larger desktop text a narrow window got the wide layout and cut controls off.
 
 ---

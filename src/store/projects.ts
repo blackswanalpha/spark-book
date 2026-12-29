@@ -24,6 +24,7 @@ import type { DocMode } from "@store/documents";
 import type { PtyPrivilege } from "@bridge/pty";
 import { normalizeRoot } from "@store/explorer";
 import { LOOSE_ID } from "@store/projectKey";
+import { DEFAULT_PANEL } from "@store/terminal";
 
 export { LOOSE_ID };
 
@@ -125,7 +126,7 @@ export const EMPTY_WORKSPACE: Workspace = {
     activeIndex: -1,
     isOpen: false,
     nextOrdinal: 1,
-    panel: { x: 0, y: 0, w: 720, h: 440 },
+    panel: DEFAULT_PANEL,
     mobile: false,
   },
   layout: { sidebarWidth: 260, sidebarCollapsed: false, showStatus: true },
@@ -230,7 +231,9 @@ function coerceTerminal(raw: unknown): TerminalSnapshot {
       x: Math.max(0, num(panelRaw.x, d.panel.x)),
       y: Math.max(0, num(panelRaw.y, d.panel.y)),
       w: Math.max(1, num(panelRaw.w, d.panel.w)),
-      h: Math.max(1, num(panelRaw.h, d.panel.h)),
+      // 440 is what a new project got when the terminal floated over the
+      // editor. Below it, that is most of the window.
+      h: panelRaw.h === 440 ? d.panel.h : Math.max(1, num(panelRaw.h, d.panel.h)),
     },
     mobile: bool(r.mobile, d.mobile),
   };

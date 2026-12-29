@@ -101,6 +101,12 @@ describe("parseShots", () => {
     expect(parseShots(crlf(FILE))).toEqual(parseShots(FILE));
   });
 
+  it("reads and changes a picture under the name the file gives it", () => {
+    const raw = "## 1. Hook\n- image: frames/a.png\n";
+    expect(parseShots(raw).shots[0]).toMatchObject({ frame: "frames/a.png", extra: [] });
+    expect(patchShot(raw, 0, { frame: "frames/b.png" })).toBe("## 1. Hook\n- image: frames/b.png\n");
+  });
+
   it("takes the length of a shot without one from its voiceover at 150 words a minute", () => {
     const [, reveal, close] = parseShots(FILE).shots;
     expect(reveal).toMatchObject({ duration: 65.5, seconds: 65.5 });

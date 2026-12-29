@@ -108,7 +108,7 @@ const NAMES = {
   size: ["size"],
   move: ["move"],
   duration: ["duration", "length", "time"],
-  frame: ["frame"],
+  frame: ["frame", "image", "picture"],
   sound: ["sound"],
   voice: ["voice", "vo", "voiceover", "narration", "audio"],
   action: ["action", "visual", "description"],

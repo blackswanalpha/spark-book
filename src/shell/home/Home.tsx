@@ -23,6 +23,7 @@ import { openPath } from "@shell/openDocument";
 import { activateProject } from "@shell/projectSession";
 import { relativeTime } from "@shell/ProjectSwitcher";
 import { runTask } from "@shell/project/tasks";
+import { useShortPath } from "@shell/projects/homeDir";
 import { avatarIndex, initials } from "@shell/projects/model";
 import { folderIn, nameOf, useBoards, useContents, type Contents } from "./contents";
 import "./Home.css";
@@ -68,12 +69,13 @@ function CreateRow() {
 }
 
 function FileRow({ path, root }: { path: string; root: string | null }) {
+  const short = useShortPath();
   return (
     <li>
       <button type="button" className="home__row" title={path} onClick={() => openFile(path)}>
         <FileIcon name={nameOf(path)} size={15} />
         <span className="home__name">{nameOf(path)}</span>
-        <span className="home__faint"><bdi>{folderIn(path, root)}</bdi></span>
+        <span className="home__faint"><bdi>{short(folderIn(path, root))}</bdi></span>
       </button>
     </li>
   );
@@ -110,6 +112,7 @@ function AgentButton() {
 
 function ProjectHome({ project, root }: { project: Project; root: string }) {
   const contents = useContents(root);
+  const short = useShortPath();
   const recents = useRecents((s) => s.paths).filter((p) => isUnder(p, root)).slice(0, MAX.recents);
   return (
     <div className="home">
@@ -118,7 +121,7 @@ function ProjectHome({ project, root }: { project: Project; root: string }) {
           <span className="pnav__avatar home__avatar" data-color={avatarIndex(project.id)} aria-hidden>{initials(project.name)}</span>
           <div className="home__id">
             <h1>{project.name}</h1>
-            <p title={root}><bdi>{root}</bdi></p>
+            <p title={root}><bdi>{short(root)}</bdi></p>
           </div>
           <button type="button" className="home__button" onClick={newShell}>
             <Icon name="terminal" size={15} />Terminal

@@ -1,5 +1,5 @@
 /* The editable parts of a shot, shared by the board and the list. */
-import { useId, useState, type KeyboardEvent } from "react";
+import { useId, useState, type CSSProperties, type KeyboardEvent } from "react";
 import * as RP from "@radix-ui/react-popover";
 import { formatLength, parseSeconds, parseShots, patchShot, type Shot } from "@/content/shots";
 import { lengthText, useDraft, GrowingText, LineInput, type Source } from "./surface";
@@ -131,6 +131,8 @@ function Suggest({ index, field, label, value, all, tidy }: {
           data-field={field}
           className={`shots__input shots__${field}`}
           value={draft.text}
+          style={{ "--chars": draft.text.length } as CSSProperties}
+          title={draft.text}
           placeholder={label}
           aria-label={`${label} of shot ${index + 1}`}
           aria-expanded={shown}

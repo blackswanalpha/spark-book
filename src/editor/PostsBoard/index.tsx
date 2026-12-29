@@ -242,11 +242,11 @@ function Month({ entries, loaded, card, dropProps, onCreate, month, setMonth }: 
 
   return (
     <div className="pb-month">
-      <section className="pb-tray" aria-label="Unscheduled" {...dropProps("day:")}>
+      <section className="pb-tray" aria-label="Unscheduled" data-empty={undated.length === 0 || undefined} {...dropProps("day:")}>
         <h3>Unscheduled {loaded && <span className="pb-col__count">{undated.length}</span>}</h3>
         {undated.length > 0
           ? <div className="pb-tray__cards">{undated.map((e) => card(e, "day"))}</div>
-          : loaded && <p className="pb__quiet">Every post has a date. Drop one here to clear it.</p>}
+          : loaded && <p className="pb__quiet">Drop a post here to clear its date.</p>}
       </section>
 
       <div className="pb-cal">

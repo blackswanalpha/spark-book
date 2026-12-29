@@ -60,8 +60,11 @@
   touch-action: pan-y;
 }
 .pb-card[data-lifted] { opacity: 0.4; }
+/* A column of flex, not a grid: in WebKitGTK a grid row keeps the height it
+   had in a wider column, and what wraps later hangs out of the card. */
 .pb-card__open {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 4px;
   width: 100%;
   padding: var(--sp-2);
@@ -114,7 +117,9 @@
 .pb-month { display: grid; gap: var(--sp-3); }
 .pb-tray { display: grid; align-content: start; gap: 6px; padding: var(--sp-2); border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface-2); }
 .pb-tray h3 { padding-left: 4px; line-height: 24px; }
-.pb-tray .pb__quiet { padding: 0 4px 4px; }
+.pb-tray .pb__quiet { padding: 0 4px; }
+/* One line while there is nothing in it, or it pushes the month down. */
+.pb-tray[data-empty] { grid-template-columns: auto minmax(0, 1fr); align-items: center; padding-block: 4px; }
 .pb-tray__cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); align-items: start; gap: 6px; }
 
 .pb-cal { min-width: 0; }
@@ -156,6 +161,7 @@
 :where(.pb[data-from~="1060"]) .pb-month { grid-template-columns: minmax(0, 1fr) 232px; }
 :where(.pb[data-from~="1060"]) .pb-tray { order: 1; }
 :where(.pb[data-from~="1060"]) .pb-tray__cards { grid-template-columns: minmax(0, 1fr); }
+.pb[data-from~="1060"] .pb-tray[data-empty] { grid-template-columns: minmax(0, 1fr); padding-block: var(--sp-2); }
 
 @media (hover: hover) and (pointer: fine) {
   .pb__switch button:hover { background: var(--surface-3); color: var(--text); }

@@ -18,6 +18,8 @@ import {
   type ProjectsCache,
 } from "./projects";
 
+import { DEFAULT_PANEL } from "./terminal";
+
 const STORE_KEY = "spark.projects";
 
 function makeProject(id: string, lastOpened = 0) {
@@ -138,6 +140,19 @@ describe("coerceWorkspace", () => {
 
   it("refuses to report the terminal open with no tabs to show", () => {
     expect(coerceWorkspace({ terminal: { tabs: [], isOpen: true } }).terminal.isOpen).toBe(false);
+  });
+});
+
+describe("the height of the terminal", () => {
+  const heightOf = (panel: unknown) => coerceWorkspace({ terminal: { panel } }).terminal.panel.h;
+
+  it("starts at the drawer's own, also where the floating one's was saved", () => {
+    expect(EMPTY_WORKSPACE.terminal.panel.h).toBe(DEFAULT_PANEL.h);
+    expect(heightOf({ x: 0, y: 0, w: 720, h: 440 })).toBe(DEFAULT_PANEL.h);
+  });
+
+  it("is what it was dragged to", () => {
+    expect(heightOf({ x: 0, y: 0, w: 720, h: 520 })).toBe(520);
   });
 });
 

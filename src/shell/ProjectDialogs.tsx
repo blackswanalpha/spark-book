@@ -4,10 +4,9 @@
    they make opens as a project beside the ones already open.
    ============================================================ */
 import { useEffect, useState } from "react";
-import { homeDir } from "@tauri-apps/api/path";
-import { isTauri } from "@bridge/commands";
 import { useProjects } from "@store/projects";
 import { CloneDialog, NewProjectDialog } from "./projects/CreateDialogs";
+import { getHomeDir } from "./projects/homeDir";
 import { suggestedLocation } from "./projects/model";
 import { activateProject } from "./projectSession";
 
@@ -17,8 +16,7 @@ export function ProjectDialogs() {
 
   useEffect(() => {
     const show = async (which: "new" | "clone") => {
-      const home = isTauri ? await homeDir().catch(() => null) : null;
-      setLocation(suggestedLocation(useProjects.getState().projects, home));
+      setLocation(suggestedLocation(useProjects.getState().projects, await getHomeDir()));
       setOpen(which);
     };
     const onNew = () => void show("new");
