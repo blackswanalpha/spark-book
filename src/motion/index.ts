@@ -141,10 +141,12 @@ export function glide(els: HTMLElement[], change: () => void): void {
   const before = els.map((el) => el.getBoundingClientRect());
   change();
   if (still()) return;
+  // All are measured before the first one moves. In turns, each would have the
+  // page laid out again.
+  const after = els.map((el) => el.getBoundingClientRect());
   els.forEach((el, i) => {
-    const now = el.getBoundingClientRect();
-    const x = before[i].left - now.left;
-    const y = before[i].top - now.top;
+    const x = before[i].left - after[i].left;
+    const y = before[i].top - after[i].top;
     if (x || y) el.animate?.({ translate: [`${x}px ${y}px`, "0 0"] }, settle);
   });
 }

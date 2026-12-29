@@ -58,7 +58,7 @@ code, kbd, pre, samp {
 
 /* Drawn here: WebKitGTK leaves an empty box white in the dark themes, and
    ticks it in a colour of its own. */
-:where(input[type="checkbox"]) {
+input:where([type="checkbox"]) {
   -webkit-appearance: none;
   appearance: none;
   box-sizing: border-box;
@@ -69,8 +69,8 @@ code, kbd, pre, samp {
   border: 1.5px solid var(--text-muted);
   border-radius: 4px;
 }
-:where(input[type="checkbox"]:checked) { border-color: var(--accent); background: var(--accent); }
-:where(input[type="checkbox"]:checked)::before {
+input:where([type="checkbox"]:checked) { border-color: var(--accent); background: var(--accent); }
+input:where([type="checkbox"]:checked)::before {
   content: "";
   display: block;
   width: 100%;
@@ -78,7 +78,7 @@ code, kbd, pre, samp {
   background: var(--accent-fg);
   clip-path: polygon(20% 48%, 11% 58%, 41% 87%, 90% 25%, 80% 16%, 41% 67%);
 }
-:where(input[type="checkbox"]:disabled) { opacity: 0.5; }
+input:where([type="checkbox"]:disabled) { opacity: 0.5; }
 
 /* Scrollbars — subtle, themed */
 * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
