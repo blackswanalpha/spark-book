@@ -32,6 +32,8 @@ describe("the language after a fence", () => {
 describe("in the source", () => {
   it.each([["Markdown", MarkdownEditor], ["Code", CodeEditor]])("is coloured in the %s editor", (_name, Surface) => {
     mount(<Surface docId={openDoc({ name: "a.md", raw: "const x\n\n```ts\nconst y = 1;\n```\n\n```text\nconst z\n```\n" })} />);
+    // The editor parses for 20 ms before it shows a file, and does the rest after.
+    act(() => { forceParsing(cmView(), cmView().state.doc.length, 5000); });
     expect(keywords(cmView().contentDOM)).toEqual(["const"]);
   });
 
