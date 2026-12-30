@@ -54,6 +54,8 @@ export interface NewSessionOptions {
   name?: string;
   /** Typed into the shell once it starts. */
   initialInput?: string;
+  /** Instead of the one in Settings. */
+  privilege?: PtyPrivilege;
   /** Show this live host session, and start no shell. */
   adopt?: Pick<PtySessionInfo, "id" | "privilege">;
 }
@@ -265,6 +267,7 @@ export const useTerminal = create<TerminalState>((set) => ({
       ...appended(s, cwd, {
         name: cleanName(opts?.name),
         initialInput: opts?.initialInput,
+        ...(opts?.privilege && { privilege: opts.privilege }),
         ...(opts?.adopt && { adopt: opts.adopt.id, privilege: opts.adopt.privilege }),
       }),
       restoredOpen: false,
