@@ -11,6 +11,7 @@ import { isUnder } from "@store/explorer";
 import { useThreads } from "@store/threads";
 import { nameOf } from "./kinds";
 import { partsOf } from "./stage/parts";
+import { useVersion } from "./stage/version";
 
 interface Takes {
   /** Goes up when the takes of a file may have changed. */
@@ -34,13 +35,15 @@ const NONE: Take[] = [];
 /** What `path` was before, latest first. */
 export function useTakesOf(path: string | null): Take[] {
   const look = useTakes((s) => (path ? s.looks[path] ?? 0 : 0));
+  // What was the file itself is an earlier version once another is written.
+  const version = useVersion(path);
   const [found, setFound] = useState<{ path: string; takes: Take[] } | null>(null);
   useEffect(() => {
     if (!path) return;
     let gone = false;
     takeList(path).then((all) => { if (!gone) setFound({ path, takes: all.filter((t) => !t.current) }); }, () => {});
     return () => { gone = true; };
-  }, [path, look]);
+  }, [path, look, version]);
   return found && found.path === path ? found.takes : NONE;
 }
 

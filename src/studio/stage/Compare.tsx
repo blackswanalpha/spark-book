@@ -31,6 +31,13 @@ function Wipe({ now, was, film, name, onError }: { now: string; was: string; fil
   const box = useRef<HTMLDivElement>(null);
   const films = useRef<(HTMLVideoElement | null)[]>([]);
   const [playing, setPlaying] = useState(false);
+  const runs = useRef(false);
+  runs.current = playing;
+  // WebKitGTK can paint a film that has not run yet as plain green.
+  const wake = (e: React.SyntheticEvent<HTMLVideoElement>) => {
+    const v = e.currentTarget;
+    v.play().then(() => { if (!runs.current) v.pause(); }, () => {});
+  };
   const move = (e: React.PointerEvent) => {
     const r = box.current!.getBoundingClientRect();
     setAt(Math.min(100, Math.max(0, ((e.clientX - r.left) / r.width) * 100)));
@@ -43,7 +50,7 @@ function Wipe({ now, was, film, name, onError }: { now: string; was: string; fil
     setPlaying(!playing);
   }, [playing]);
   const show = (src: string, i: number, clip?: string) => (film
-    ? <video key={src} ref={(el) => { films.current[i] = el; }} src={src} muted loop playsInline preload="auto" onError={onError} style={{ clipPath: clip }} />
+    ? <video key={src} ref={(el) => { films.current[i] = el; }} src={src} muted loop playsInline preload="auto" onLoadedData={wake} onError={onError} style={{ clipPath: clip }} />
     : <img key={src} src={src} alt={i ? `${name} before` : `${name} now`} draggable={false} onError={onError} style={{ clipPath: clip }} />);
   return (
     <>

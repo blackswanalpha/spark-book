@@ -20,7 +20,8 @@ vi.mock("@bridge/commands", async (real) => ({
 }));
 
 import type { Media } from "@bridge/library";
-import { onFileChanged } from "@bridge/events";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { announceChange, onFileChanged } from "@bridge/events";
 import { useDocs } from "@store/documents";
 import { useThreads, type ThreadInfo } from "@store/threads";
 import type { Step, Turn } from "../agents/thread";
@@ -30,7 +31,7 @@ import { writtenBy } from "./results";
 import { mayChange, prepare, prepareAgain } from "./send";
 import { areaOf, markOf, pictureOf, shareAt, type Target } from "./stage/point";
 import { mapsInMtl, partsOf } from "./stage/parts";
-import { clock, goBackTo, useTakes } from "./takes";
+import { clock, goBackTo, useTakes, useTakesOf } from "./takes";
 
 describe("kinds", () => {
   it("knows media by name, and a storyboard from other Markdown", () => {
@@ -216,6 +217,17 @@ describe("going back", () => {
     expect(host.calls).toEqual([]);
     expect(said[0]).toContain("Warm it up");
   });
+});
+
+it("a version is there to compare as soon as the file is another, and not only after an answer", async () => {
+  const kept = { id: "5.mp4", path: "/t/5.mp4", at: 500, size: 1, current: true };
+  host.takes = { "/p/film.mp4": [kept] };
+  const { result } = renderHook(() => useTakesOf("/p/film.mp4"));
+  await act(async () => {});
+  expect(result.current).toEqual([]);
+  host.takes = { "/p/film.mp4": [{ ...kept, current: false }] };
+  act(() => announceChange("/p/film.mp4"));
+  await waitFor(() => expect(result.current).toHaveLength(1));
 });
 
 it("a version says its day when that is not today", () => {
