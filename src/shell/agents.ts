@@ -9,6 +9,8 @@ import { useExplorer } from "@store/explorer";
 import { useProjects } from "@store/projects";
 import { useTerminal } from "@store/terminal";
 import { dirName } from "@store/explorer";
+import { nameOf, type Machine } from "@store/environments";
+import { sshCommand } from "./ssh";
 
 export interface Agent { id: string; name: string; command: string }
 
@@ -42,4 +44,17 @@ export function startAgent(agent: Agent) {
   const t = useTerminal.getState();
   t.open();
   t.addSession(shellHome(), { name: agent.name, initialInput: `${agent.command}\r` });
+}
+
+/** A shell on another machine, or `agent` in one. As the user, whatever
+    Settings say: root has other keys and another ssh config. */
+export function openOn(machine: Machine, agent?: Agent) {
+  const t = useTerminal.getState();
+  t.open();
+  t.addSession(shellHome(), {
+    name: agent ? `${agent.name} · ${nameOf(machine)}` : nameOf(machine),
+    initialInput: `${sshCommand(machine, agent?.command)}\r`,
+    privilege: "user",
+    remote: true,
+  });
 }

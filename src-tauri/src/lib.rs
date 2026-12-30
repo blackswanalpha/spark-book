@@ -4,6 +4,7 @@ mod checkpoint;
 #[cfg(target_os = "linux")]
 mod media;
 mod drafts;
+mod environments;
 mod library;
 mod page;
 mod project;
@@ -816,6 +817,9 @@ pub fn run() {
         agent::agent_close,
         agent::agent_stop,
         agent::agent_forget,
+        environments::env_local,
+        environments::env_hosts,
+        environments::env_check,
         update_env::update_environment,
         update_env::restart_app,
         watch::watch_path,

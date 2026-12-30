@@ -8,6 +8,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+### Added
+
+- **Environments, in Settings below Appearance.** It lists the places where your shells and coding agents run. This computer shows which agents it has and where. Add a machine you reach over SSH, with the hosts of your `~/.ssh/config` as suggestions, and open a terminal or start an agent on it with one click. A check, when you add a machine or ask for one, says what runs there or why it cannot connect. Machines can be renamed, pinned and removed.
+
+### Changed
+
+- **The app starts with less to read.** It ships only the icons it draws, and the rich text editor is read after the start.
+- **A key in the editor no longer redraws the window around it.**
+
+### Fixed
+
+- **The app answers again after Settings is closed.** If you had looked at a second section, the closed sheet stayed over the window, unseen, and took every click, so the app seemed to have crashed.
+- **The window no longer freezes while you change the text size.** Every bullet, arrow and box line in a terminal made the engine search all installed fonts, again for each size, and with a few coding agents open the window stood still for seconds. Those signs now come with the app. A shell is told the size a drag stops at, so an agent does not print its conversation again for each one in between.
+
 ---
 
 ## [0.15.0] — 2026-12-30

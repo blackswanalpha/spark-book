@@ -2,10 +2,9 @@
    sparkBook · src/shell/DocSurface.tsx
    The surface of an open file, by its mode.
    ============================================================ */
-import { Suspense, lazy, memo, type ComponentType } from "react";
+import { Suspense, lazy, memo, useState, type ComponentType } from "react";
 import { CodeEditor } from "@editor/CodeEditor";
 import { MarkdownEditor } from "@editor/MarkdownEditor";
-import { RichEditor } from "@editor/RichEditor";
 import { HtmlPreview } from "@editor/HtmlPreview";
 import { SvgEditor } from "@editor/SvgEditor";
 import { SurfaceBoundary } from "@shell/SurfaceBoundary";
@@ -20,6 +19,8 @@ const PdfReader = lazy(() => import("@editor/PdfReader").then((m) => ({ default:
 const MediaPlayer = lazy(() => import("@editor/MediaPlayer").then((m) => ({ default: m.MediaPlayer })));
 const SocialComposer = lazy(() => import("@editor/SocialComposer").then((m) => ({ default: m.SocialComposer })));
 const Storyboard = lazy(() => import("@editor/Storyboard").then((m) => ({ default: m.Storyboard })));
+const readRich = () => import("@editor/RichEditor").then((m) => ({ default: m.RichEditor }));
+const RichEditor = lazy(readRich);
 const ModelSurface = lazy(() => import("@studio/stage/ModelView").then((m) => ({ default: m.ModelSurface })));
 const WordSurface = lazy(() => import("@studio/stage/WordView").then((m) => ({ default: m.WordSurface })));
 
@@ -41,9 +42,16 @@ const SURFACES: Record<DocMode, ComponentType<{ docId: string }>> = {
   docx: WordSurface,
 };
 
-/** `mode` shows it another way than its tab says. */
-export const DocSurface = memo(function DocSurface({ doc, mode = doc.mode }: { doc: OpenDoc; mode?: DocMode }) {
-  const Surface = SURFACES[mode];
+/** Reads the rich text editor before it is asked for. After that a file goes
+    from Markdown to rich text at once: `lazy` says "Opening…" for a moment
+    even when it has the code, and a key typed then is lost. */
+export const readAhead = () => readRich().then((m) => { SURFACES.rich = m.default; }, () => {});
+
+/** `mode` shows it another way than its tab says. Needs a `key` of file and
+    mode: the surface is the same one for as long as it is shown, whatever is
+    read meanwhile. */
+export const DocSurface = memo(function DocSurface({ doc, mode = doc.mode }: { doc: Pick<OpenDoc, "id" | "name" | "mode">; mode?: DocMode }) {
+  const [Surface] = useState(() => SURFACES[mode]);
   return (
     <SurfaceBoundary doc={doc}>
       <Suspense fallback={<div className="app__surface-loading">Opening {doc.name}…</div>}>

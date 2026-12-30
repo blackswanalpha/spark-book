@@ -22,6 +22,7 @@
    ============================================================ */
 import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import * as RD from "@radix-ui/react-dialog";
+import { PresenceContext } from "framer-motion";
 import { motion, AnimatePresence } from "@motion/index";
 import { chosenMark, overlayBackdropVariants, modalVariants } from "@motion/index";
 import { Icon } from "@ui/Icon";
@@ -34,9 +35,10 @@ import {
   type Density, type Mode,
   type TerminalCursorStyle,
 } from "@store/settings";
+import { EnvironmentsPane } from "./EnvironmentsPane";
 import "./SettingsDialog.css";
 
-type SectionId = "appearance" | "editor" | "terminal";
+type SectionId = "appearance" | "environments" | "editor" | "terminal";
 
 /* Preferred sheet size, and how much of a small window it may take. */
 const MAX_W = 680;
@@ -72,6 +74,7 @@ function clampToViewport(r: Rect): Rect {
 
 const SECTIONS: { id: SectionId; label: string; icon: string }[] = [
   { id: "appearance", label: "Appearance", icon: "palette" },
+  { id: "environments", label: "Environments", icon: "hard-drives" },
   { id: "editor", label: "Editor", icon: "typography" },
   { id: "terminal", label: "Terminal", icon: "terminal" },
 ];
@@ -94,6 +97,9 @@ export const SettingsDialog = memo(function SettingsDialog({
 }) {
   const [section, setSection] = useState<SectionId>("appearance");
   const returnFocus = useFocusReturn(open);
+  /* What to start once the sheet is gone. Until then it holds the keyboard,
+     and a terminal that opens would lose it. */
+  const next = useRef<() => void>();
 
   /* Survives close/reopen: a dialog you moved should be where you left
      it next time, not back in the middle. One that was not moved belongs
@@ -104,6 +110,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   useLayoutEffect(() => {
     if (!open) return;
+    next.current = undefined;
     const fit = () => setRect((r) => (moved.current ? clampToViewport(r) : centred()));
     fit();
     window.addEventListener("resize", fit);
@@ -157,9 +164,12 @@ export const SettingsDialog = memo(function SettingsDialog({
             </RD.Overlay>
             <RD.Content
               asChild
-              onCloseAutoFocus={returnFocus}
+              onCloseAutoFocus={() => (next.current ?? returnFocus)()}
               // Not the close button, which is what comes first.
               onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).focus(); }}
+              // A form in a pane puts itself away first. Radix listens on
+              // the document, so the form cannot keep the key from it.
+              onEscapeKeyDown={(e) => { if ((e.target as Element).closest("[data-escape]")) e.preventDefault(); }}
             >
               <motion.div
                 className="settings"
@@ -209,11 +219,21 @@ export const SettingsDialog = memo(function SettingsDialog({
                     ))}
                   </nav>
 
-                  <div className="settings__pane">
-                    {section === "appearance" && <AppearancePane />}
-                    {section === "editor" && <EditorPane />}
-                    {section === "terminal" && <TerminalPane />}
-                  </div>
+                  {/* The mark in a `Segmented` that has left the page is still waited
+                      for when the sheet closes, which then stays over the window,
+                      unseen, and takes every click. So the sections wait for nothing. */}
+                  <PresenceContext.Provider value={null}>
+                    <div className="settings__pane">
+                      {section === "appearance" && <AppearancePane />}
+                      {section === "environments" && (
+                        <Pane title="Environments">
+                          <EnvironmentsPane onLeave={(then) => { next.current = then; onOpenChange(false); }} />
+                        </Pane>
+                      )}
+                      {section === "editor" && <EditorPane />}
+                      {section === "terminal" && <TerminalPane />}
+                    </div>
+                  </PresenceContext.Provider>
                 </div>
               </motion.div>
             </RD.Content>
@@ -458,17 +478,19 @@ function Pane({
   children,
 }: {
   title: string;
-  onReset: () => void;
+  onReset?: () => void;
   children: ReactNode;
 }) {
   return (
     <section className="settings__section" aria-label={title}>
       <header className="settings__sectionHead">
         <h3 className="settings__sectionTitle">{title}</h3>
-        <button type="button" className="settings__reset" onClick={onReset}>
-          <Icon name="reset" size={13} />
-          <span>Reset</span>
-        </button>
+        {onReset && (
+          <button type="button" className="settings__reset" onClick={onReset}>
+            <Icon name="reset" size={13} />
+            <span>Reset</span>
+          </button>
+        )}
       </header>
       {children}
     </section>

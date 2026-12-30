@@ -121,9 +121,12 @@ export const hover = { scale: 1.02 };
 export const buttonPress = { scale: 0.96 };
 
 /** The mark behind the chosen one of a few, gliding from choice to choice.
-    `group` names the row; two rows with one name would trade their marks. */
+    `group` names the row; two rows with one name would trade their marks.
+    The mark is a new element in each choice, so it moves only by being
+    replaced. `layoutDependency` never changes, which says so: without it the
+    page is measured whenever anything around the mark is drawn again. */
 export function chosenMark(group: string) {
-  return { layoutId: `chosen-${group}`, transition: { duration: duration.med, ease: ease.out }, "aria-hidden": true };
+  return { layoutId: `chosen-${group}`, layoutDependency: group, transition: { duration: duration.med, ease: ease.out }, "aria-hidden": true };
 }
 
 const still = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;

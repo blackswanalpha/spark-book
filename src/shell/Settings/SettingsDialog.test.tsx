@@ -11,6 +11,8 @@
         was held to the limits, so "4" was already 280.
      4. It was placed at launch, so in a window made smaller since, or
         zoomed in, it opened over the edge.
+     5. After a look at a second section it stayed in the page when it
+        was closed, unseen, and took every click.
 
    jsdom does no layout, so (2) is asserted structurally — the two
    rows the grid is declared for are the header and the section
@@ -236,13 +238,14 @@ describe("the mobile view size", () => {
 });
 
 describe("closing the sheet", () => {
+  const sheetFor = (isOpen: boolean) => (
+    <ThemeProvider>
+      <textarea aria-label="editor" />
+      <SettingsDialog open={isOpen} onOpenChange={() => {}} />
+    </ThemeProvider>
+  );
+
   it("returns the keyboard to where it was", async () => {
-    const sheetFor = (isOpen: boolean) => (
-      <ThemeProvider>
-        <textarea aria-label="editor" />
-        <SettingsDialog open={isOpen} onOpenChange={() => {}} />
-      </ThemeProvider>
-    );
     const { rerender } = render(sheetFor(false));
     act(() => screen.getByLabelText("editor").focus());
     rerender(sheetFor(true));
@@ -250,5 +253,12 @@ describe("closing the sheet", () => {
     rerender(sheetFor(false));
     await waitFor(() => expect(document.querySelector(".settings")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("editor")));
+  });
+
+  it("leaves nothing behind that would take the clicks, whichever section was looked at", async () => {
+    const { rerender } = render(sheetFor(true));
+    fireEvent.click(screen.getByRole("button", { name: "Editor" }));
+    rerender(sheetFor(false));
+    await waitFor(() => expect(document.querySelector(".settings")).toBeNull());
   });
 });

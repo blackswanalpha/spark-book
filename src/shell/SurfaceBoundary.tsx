@@ -12,7 +12,7 @@ import { useDocs, viewsOf, type OpenDoc } from "@store/documents";
 import { syncDrafts } from "./drafts";
 import "./SurfaceBoundary.css";
 
-interface Props { doc: OpenDoc; children: ReactNode }
+interface Props { doc: Pick<OpenDoc, "id" | "name" | "mode">; children: ReactNode }
 
 export class SurfaceBoundary extends Component<Props, { error: unknown }> {
   state = { error: null as unknown };
@@ -30,7 +30,8 @@ export class SurfaceBoundary extends Component<Props, { error: unknown }> {
     const { error } = this.state;
     if (error === null) return this.props.children;
     const { doc } = this.props;
-    const source = doc.mode !== "code" && viewsOf(doc).includes("code");
+    const open = useDocs.getState().docs[doc.id];
+    const source = doc.mode !== "code" && open && viewsOf(open).includes("code");
     return (
       <div className="failed" role="alert">
         <Icon name="alert" size={18} />
