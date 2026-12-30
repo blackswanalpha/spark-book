@@ -135,6 +135,10 @@ The stage also shows Photoshop and TIFF files, and HDR pictures such as EXR. Mus
 look at something else. What sparkBook cannot draw, such as HEIC or slides, is in the list all the
 same, with a button that writes the request for a copy it can show.
 
+<p align="center">
+  <img src="screenshots/17-studio-music.png" alt="A poster on the stage while a song plays on in the small player at the top" width="900">
+</p>
+
 ### Everything is one keystroke away
 
 Press <kbd>Ctrl</kbd>+<kbd>K</kbd> and start typing what you want. A file, a project, a command, or
