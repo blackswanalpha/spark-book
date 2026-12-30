@@ -192,7 +192,8 @@ describe("files that cannot be played", () => {
     await mount(open("voice.webm"));
     fake(media()).videoWidth = 0;
     ready(8);
-    expect(document.querySelector(".mp__stage")!.textContent).toMatch(/no picture/i);
+    // Not at once: the size of some films comes late.
+    expect((await screen.findByText(/no picture/i, {}, { timeout: 4000 })).closest(".mp__stage")).toBeTruthy();
   });
 
   it("audio that cannot be played stops promising a waveform", async () => {
@@ -452,4 +453,48 @@ it("measures every width its stylesheet asks about, on the element it asks", asy
     unmount();
   }
   width.mockRestore();
+});
+
+describe("the media keys", () => {
+  it("stay with a song that plays on when a film beside it goes", async () => {
+    const handlers: Record<string, unknown> = {};
+    const session = { metadata: null as { title: string } | null, playbackState: "none", setActionHandler: (name: string, fn: unknown) => { handlers[name] = fn; } };
+    vi.stubGlobal("MediaMetadata", class { constructor(of: object) { Object.assign(this, of); } });
+    Object.defineProperty(navigator, "mediaSession", { value: session, configurable: true });
+    try {
+      const song = await mount(open("song.mp3", "audio"));
+      const el = document.querySelector("audio")!;
+      fake(el).paused = false;
+      fireEvent(el, new Event("play"));
+      expect(session.metadata?.title).toContain("song");
+      // A film that is only looked at does not take them from it.
+      const film = await mount(open("film.mp4"));
+      expect(session.metadata?.title).toContain("song");
+      const picture = document.querySelector("video")!;
+      fake(picture).paused = false;
+      fireEvent(picture, new Event("play"));
+      expect(session.metadata?.title).toContain("film");
+      film.unmount();
+      expect(session.metadata?.title).toContain("song");
+      expect(handlers.pause).toBeTypeOf("function");
+      song.unmount();
+      expect([session.metadata, session.playbackState, handlers.pause]).toEqual([null, "none", null]);
+    } finally {
+      delete (navigator as { mediaSession?: unknown }).mediaSession;
+    }
+  });
+});
+
+it("does not say that a film has no picture when it cannot tell", async () => {
+  await mount(open("film.mxf"));
+  fake(media()).videoWidth = 0;
+  vi.useFakeTimers();
+  try {
+    ready(3);
+    // Its size may still come.
+    expect(document.querySelector(".mp-pictureless")).toBeNull();
+    act(() => { vi.advanceTimersByTime(2600); });
+  } finally { vi.useRealTimers(); }
+  const said = document.querySelector(".mp-pictureless")!;
+  expect(said.textContent).toContain("No picture of this file can be shown here.");
 });

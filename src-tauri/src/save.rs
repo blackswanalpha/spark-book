@@ -35,6 +35,41 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<(), HostError> {
     put(&link_target(path), bytes).map_err(|e| HostError::at(path, e))
 }
 
+/// Replace the contents of `path` with those of the file `from`, by the
+/// same rules. `still` says whether `path` is yet what the caller saw.
+/// Where it can only be written in place, a failure leaves a mix, so the
+/// caller has to have the old contents somewhere.
+pub fn copy(from: &Path, path: &Path, still: &dyn Fn() -> bool) -> Result<(), HostError> {
+    let target = link_target(path);
+    let expected = || match still() {
+        true => Ok(()),
+        false => Err(io::Error::other("Another program is writing it. Try again when it is done.")),
+    };
+    let work = || {
+        let mut source = File::open(from)?;
+        let (mut file, created) = open(&target)?;
+        let done = replace(&target, &file, |temp| {
+            io::copy(&mut source, temp)?;
+            expected()
+        })
+        .and_then(|replaced| {
+            if replaced {
+                return Ok(());
+            }
+            expected()?;
+            source.rewind()?;
+            let length = io::copy(&mut source, &mut file)?;
+            file.set_len(length)?;
+            file.sync_all()
+        });
+        if done.is_err() && created {
+            let _ = fs::remove_file(&target);
+        }
+        done
+    };
+    work().map_err(|e| HostError::at(path, e))
+}
+
 /// The file behind a symlink, which the save must not turn into a plain
 /// file. The target may not exist: a link to a file yet to be made is
 /// written through like any other.
@@ -50,7 +85,8 @@ fn link_target(path: &Path) -> PathBuf {
     at
 }
 
-fn put(target: &Path, bytes: &[u8]) -> io::Result<()> {
+/// The file to write to, and whether it is new.
+fn open(target: &Path) -> io::Result<(File, bool)> {
     match fs::metadata(target) {
         Ok(meta) if meta.is_dir() => return Err(ErrorKind::IsADirectory.into()),
         Ok(meta) if !meta.is_file() => {
@@ -62,11 +98,15 @@ fn put(target: &Path, bytes: &[u8]) -> io::Result<()> {
     // would replace a read-only file without a word. For reading too: what
     // cannot be read could not be put back.
     let open = |new: bool| OpenOptions::new().read(true).write(true).create_new(new).open(target);
-    let (file, created) = match open(false) {
-        Err(e) if e.kind() == ErrorKind::NotFound => (open(true)?, true),
-        opened => (opened?, false),
-    };
-    let done = match replace(target, &file, bytes) {
+    match open(false) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok((open(true)?, true)),
+        opened => Ok((opened?, false)),
+    }
+}
+
+fn put(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    let (file, created) = open(target)?;
+    let done = match replace(target, &file, |temp| temp.write_all(bytes)) {
         Ok(true) => Ok(()),
         Ok(false) => overwrite(file, bytes),
         Err(e) => Err(e),
@@ -80,7 +120,11 @@ fn put(target: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Put a finished copy in the place of `old`. False when this file can
 /// only be written where it is: the folder takes no new files, or a new
 /// one would lose its owner, its attributes or its other names.
-fn replace(target: &Path, old: &File, bytes: &[u8]) -> io::Result<bool> {
+fn replace(
+    target: &Path,
+    old: &File,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<bool> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let meta = old.metadata()?;
     if link_count(&meta) > 1 {
@@ -93,7 +137,7 @@ fn replace(target: &Path, old: &File, bytes: &[u8]) -> io::Result<bool> {
         chrono::Utc::now().timestamp_millis(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    let swapped = fill(&temp, old, &meta, bytes).and_then(|alike| {
+    let swapped = fill(&temp, old, &meta, write).and_then(|alike| {
         if alike {
             fs::rename(&temp, target)?;
         }
@@ -121,7 +165,12 @@ fn replace(target: &Path, old: &File, bytes: &[u8]) -> io::Result<bool> {
 
 /// Write the copy. False when it cannot be made to belong to the same
 /// people, with the same rights.
-fn fill(temp: &Path, old: &File, like: &Metadata, bytes: &[u8]) -> io::Result<bool> {
+fn fill(
+    temp: &Path,
+    old: &File,
+    like: &Metadata,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<bool> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     // Nobody else's until it has the rights of the old one: where there is
@@ -134,7 +183,7 @@ fn fill(temp: &Path, old: &File, like: &Metadata, bytes: &[u8]) -> io::Result<bo
         return Ok(false);
     }
     file.set_permissions(like.permissions())?;
-    file.write_all(bytes)?;
+    write(&mut file)?;
     file.sync_all()?;
     Ok(true)
 }

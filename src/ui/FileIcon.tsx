@@ -5,16 +5,21 @@
 import { Icon } from "@ui/Icon";
 import { LangLogo } from "@ui/LangLogo";
 import { langIdOf } from "@editor/CodeEditor/languages";
+import { AUDIO_EXTENSIONS, ending, IMAGE_EXTENSIONS, MODEL_EXTENSIONS, MODEL_TEXT_EXTENSIONS, OFFICE_EXTENSIONS, VIDEO_EXTENSIONS, VIEWED_EXTENSIONS } from "@bridge/extensions";
 
 /** First match wins, so the double extensions come first. */
 const KINDS: [RegExp, string][] = [
   [/\.post\.md$/i, "mode-social"],
   [/\.shots\.md$/i, "mode-storyboard"],
   [/\.(sparkanim|anim\.json)$/i, "mode-animation"],
-  [/\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i, "mode-image"],
+  [ending(...IMAGE_EXTENSIONS, ...VIEWED_EXTENSIONS, "ai"), "mode-image"],
   [/\.pdf$/i, "mode-pdf"],
-  [/\.(mp4|m4v|mov|webm|mkv|avi|ogv)$/i, "mode-video"],
-  [/\.(mp3|wav|flac|ogg|oga|opus|m4a|aac|aiff?|wma)$/i, "mode-audio"],
+  [ending(...MODEL_EXTENSIONS, ...MODEL_TEXT_EXTENSIONS), "mode-model"],
+  [/\.(pptx?|odp)$/i, "file-slides"],
+  [/\.(xlsx?|ods)$/i, "file-sheet"],
+  [ending(...OFFICE_EXTENSIONS), "mode-docx"],
+  [ending(...VIDEO_EXTENSIONS), "mode-video"],
+  [ending(...AUDIO_EXTENSIONS), "mode-audio"],
 ];
 
 export function FileIcon({ name, size = 14 }: { name: string; size?: number }) {

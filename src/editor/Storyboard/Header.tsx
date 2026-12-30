@@ -1,10 +1,11 @@
 /* Title, format, target length, and what can be done with the whole. */
-import { memo, useId } from "react";
+import { memo, useContext, useId } from "react";
 import { chosenMark, motion } from "@motion/index";
 import { Button } from "@ui/Button";
 import { DropdownContent, DropdownRoot, DropdownTrigger } from "@ui/Dropdown";
 import { Icon } from "@ui/Icon";
 import { parseSeconds, parseShots, patchBoard, type Storyboard } from "@/content/shots";
+import { OnlyLook } from "../shared/onlyLook";
 import { exportEntries, type ExportId } from "./exports";
 import { ratioOf } from "./sizes";
 import { lengthText, LineInput, useSurface, type Source } from "./surface";
@@ -46,6 +47,7 @@ export const Header = memo(function Header({ board, fallbackTitle, view, onView,
   board: Storyboard; fallbackTitle: string; view: View; onView: (view: View) => void;
   onPlay: () => void; onPrompt: () => void; onExport: (id: ExportId) => void; onAdd: () => void;
 }) {
+  const look = useContext(OnlyLook);
   const { edit } = useSurface();
   const { aspect, target } = board;
   const id = useId();
@@ -107,7 +109,7 @@ export const Header = memo(function Header({ board, fallbackTitle, view, onView,
           </DropdownTrigger>
           <DropdownContent align="end" entries={exportEntries(board)} onSelect={(id) => onExport(id as ExportId)} />
         </DropdownRoot>
-        {board.shots.length > 0 && (
+        {board.shots.length > 0 && !look && (
           <Button variant="primary" icon="plus" title="Add a shot after this one (Ctrl+Enter)" onClick={onAdd}>Add shot</Button>
         )}
       </div>

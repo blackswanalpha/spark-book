@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/blackswanalpha/spark-book/releases"><img alt="Release" src="https://img.shields.io/badge/release-v0.14.1-5b8def"></a>
+  <a href="https://github.com/blackswanalpha/spark-book/releases"><img alt="Release" src="https://img.shields.io/badge/release-v0.15.0-5b8def"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-ready-1f2937">
   <img alt="Offline" src="https://img.shields.io/badge/works%20offline-always-2ea043">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-f2a33c">
@@ -112,6 +112,33 @@ you can see. It never writes over a file.
 
 Posts, storyboards and the notes on a clip are Markdown files, so any other editor can open them.
 
+### A studio for work that agents make
+
+Switch from **Terminal** to **Studio** at the top of the sidebar, and say what you want: a film, a
+picture, a 3D model, a document. Claude Code or Codex makes it on your machine, with the tools you
+have there, such as Blender and ffmpeg. You look at the result on the stage and say what should
+change. Several agents can work at once, and the list says which one needs you.
+
+<p align="center">
+  <img src="screenshots/15-studio.png" alt="A clip on the stage, and a message to the agent about a moment and an area marked in it" width="900">
+</p>
+
+Press **Point** and mark a moment, an area, a page or a part of a model. The agent gets the file and
+the place in words. Before each request sparkBook keeps a copy of what is on the stage, what you mark
+or name, and the newest media of the project, so you can hold the two against each other and go back.
+
+<p align="center">
+  <img src="screenshots/16-studio-compare.png" alt="A picture before and after a request, with a line to drag between them" width="900">
+</p>
+
+The stage also shows Photoshop and TIFF files, and HDR pictures such as EXR. Music plays on while you
+look at something else. What sparkBook cannot draw, such as HEIC or slides, is in the list all the
+same, with a button that writes the request for a copy it can show.
+
+<p align="center">
+  <img src="screenshots/17-studio-music.png" alt="A poster on the stage while a song plays on in the small player at the top" width="900">
+</p>
+
 ### Everything is one keystroke away
 
 Press <kbd>Ctrl</kbd>+<kbd>K</kbd> and start typing what you want. A file, a project, a command, or
@@ -219,6 +246,7 @@ check whenever you like from **Help → Check for Updates**.
 | Save | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>S</kbd> |
 | Find / replace | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>F</kbd> / <kbd>H</kbd> |
 | Show or hide the sidebar | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>B</kbd> |
+| Terminal or Studio | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd> |
 | Show or hide the terminal | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>`</kbd> |
 | Close tab / bring it back | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>W</kbd> / <kbd>Shift</kbd> + <kbd>T</kbd> |
 

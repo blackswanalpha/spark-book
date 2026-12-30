@@ -298,6 +298,8 @@ export interface MediaErrorInfo {
   detail: string;
   /** It ends by itself, so there is nothing to do about it. */
   passing?: boolean;
+  /** A copy in another format would play. */
+  format?: boolean;
 }
 
 /** Turn a MediaError code into something a person can act on. `info` is
@@ -322,6 +324,7 @@ export function describeMediaError(
       return {
         title: "The file could not be decoded.",
         detail: `It may be damaged or incomplete, or it uses an encoding feature the decoder does not handle.${inside && ` ${inside}.`}`,
+        format: true,
       };
     case 4:
       if (info?.unfinished) {
@@ -338,7 +341,7 @@ export function describeMediaError(
             : `${inside}, which can be played here, so the file itself is probably damaged or incomplete.`,
         };
       }
-      return { title: `This ${ext} file cannot be played here.`, detail: `${inside && `${inside}. `}${CODEC_HELP[platform()]}` };
+      return { title: `This ${ext} file cannot be played here.`, detail: `${inside && `${inside}. `}${CODEC_HELP[platform()]}`, format: true };
     default:
       return { title: "Playback failed.", detail: "The media engine reported an error without a reason." };
   }

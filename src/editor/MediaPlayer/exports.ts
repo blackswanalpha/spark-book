@@ -6,6 +6,7 @@ import { isTauri, readDir } from "@bridge/commands";
 import { ptyDefaultShell } from "@bridge/pty";
 import { basename } from "@store/documents";
 import { useTerminal } from "@store/terminal";
+import { mode, setMode } from "@studio/mode";
 import { commandLine, planExport, type ExportInput, type ExportKind, type Platform, type Shell } from "@/content/clips";
 import { dirOf, sibling } from "./paths";
 
@@ -62,6 +63,8 @@ export async function runExport(kind: ExportKind, path: string, request: ExportR
   if (!isTauri) return { state: "shown", command };
 
   reserved.set(sibling(path, plan.output), Date.now() + RESERVE_MS);
+  // The Studio has no terminal to show it in.
+  if (mode() === "studio") setMode("terminal");
   const terminal = useTerminal.getState();
   terminal.open();
   terminal.addSession(folder, { name: plan.title, initialInput: `${command}\r` });

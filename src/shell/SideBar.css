@@ -62,7 +62,7 @@
   .sidebar__search:hover { background: var(--surface-2); color: var(--text); }
 }
 
-/* Hidden in Desktop mode, and as it was on the way back. */
+/* Hidden in Studio mode, and as it was on the way back. */
 .sidebar__body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .sidebar__body[hidden] { display: none; }
 

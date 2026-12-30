@@ -32,6 +32,7 @@ import {
   Seekbar, VolumeControl, MenuPanel, MenuItem, SpeedList, BezelView, ErrorPanel,
   ShortcutSheet, StateIcon, useChanged, actionFor, keepFocusOnPlayer, useKeepFocus, usePlayerWidths, useTabbedRing,
 } from "./parts";
+import { AskForButton } from "../shared/AskFor";
 
 type Menu = "speed" | "subs" | "settings";
 
@@ -127,6 +128,14 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
   const error: MediaErrorInfo | null = failure ?? (src.error ? { title: "This video could not be opened.", detail: src.error } : null);
   const loading = !error && (snap.waiting || !snap.ready);
   const pictureless = snap.ready && !snap.width && !error;
+  // The size of some films (Ogg) comes a second after the rest.
+  const unsure = pictureless && !info;
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    if (!unsure) return;
+    const timer = setTimeout(() => setWaited(true), 2500);
+    return () => { clearTimeout(timer); setWaited(false); };
+  }, [unsure]);
   const controlsShown = !idle || snap.paused || !!menu || help || overControls || !!error;
 
   const openExternal = doc.path && isTauri ? () => { void openWithOS(doc.path!); } : undefined;
@@ -263,13 +272,16 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
             onAt={setCropAt} onTap={t.toggle} />
         )}
 
-        {pictureless && (
+        {pictureless && (!unsure || waited) && (
           <div className="mp-pictureless">
             <Icon name="music-notes" size={30} />
             <p>{info?.video
               ? `The picture is ${info.video.name}, which cannot be shown here. Only the sound plays.`
-              : "This file has sound but no picture."}</p>
-            {info?.video && openExternal && <Button size="sm" icon="arrow-square-out" onClick={openExternal}>Open with the system player</Button>}
+              : info ? "This file has sound but no picture."
+              // What is in it is not known.
+              : "No picture of this file can be shown here. Only the sound plays."}</p>
+            {(info?.video || !info) && <AskForButton what="an MP4" />}
+            {(info?.video || !info) && openExternal && <Button size="sm" icon="arrow-square-out" onClick={openExternal}>Open with the system player</Button>}
           </div>
         )}
 
@@ -297,7 +309,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
         )}
 
         {error && (
-          <ErrorPanel {...error} onRetry={src.reload} onOpenExternal={openExternal} />
+          <ErrorPanel {...error} into={error.format ? "an MP4" : undefined} onRetry={src.reload} onOpenExternal={openExternal} />
         )}
       </div>
 
@@ -418,10 +430,12 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
             )}
           </div>
 
-          <button type="button" className={`mp-btn ${desk.open ? "is-on" : ""}`} onClick={() => desk.setOpen(!desk.open)}
-            aria-label="Notes and export" aria-expanded={desk.open} title="Notes and export (D)">
-            <Icon name="checklist" size={19} />
-          </button>
+          {!desk.look && (
+            <button type="button" className={`mp-btn ${desk.open ? "is-on" : ""}`} onClick={() => desk.setOpen(!desk.open)}
+              aria-label="Notes and export" aria-expanded={desk.open} title="Notes and export (D)">
+              <Icon name="checklist" size={19} />
+            </button>
+          )}
           {pip.supported && (
             <button type="button" className={`mp-btn mp-btn--pip ${pip.active ? "is-on" : ""}`} onClick={() => void pip.toggle()}
               aria-label="Picture in picture" title="Picture in picture (P)">

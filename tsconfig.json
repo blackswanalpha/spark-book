@@ -24,6 +24,7 @@
       "@/*":         ["src/*"],
       "@ui/*":       ["src/ui/*"],
       "@shell/*":    ["src/shell/*"],
+      "@studio/*":   ["src/studio/*"],
       "@editor/*":   ["src/editor/*"],
       "@store/*":    ["src/store/*"],
       "@bridge/*":   ["src/bridge/*"],

@@ -10,6 +10,36 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ---
 
+## [0.15.0] — 2026-12-30
+
+Studio mode takes the place of Desktop mode.
+
+### Added
+
+- **Studio mode, for directing agents that make films, pictures, 3D, sound and documents.** You say what should change, Claude Code or Codex changes it, and you look at the result without leaving the app. Switch with the control at the top of the sidebar, `Ctrl+Shift+D` or Settings.
+- **The stage shows what the agent works on.** Video, sound, pictures, drawings, PDF, Word documents, 3D models (GLB, glTF, OBJ, STL, FBX and PLY), storyboards, web pages and text. It shows the new file when an agent changes it.
+- **Point at what you mean.** Mark a moment or a part of a film, an area of a picture or a page, a part of a 3D model, or some text. The file and the place go with your message in words the agent can use, such as "at 0:02.4, the area 512 x 430 px whose top left corner is at 460, 20".
+- **What an agent made shows in its answer.** Each film, picture, model or document is there to click, and **Compare** holds it against what was there before.
+- **Versions.** Before each request the app keeps a copy of the file on the stage, the files you mark or name, and the newest media of the project (up to 40 files and 256 MB). What the agent made is kept after its answer. Look at an old version next to the new one, and go back to it. There is room for 20 versions of a file and 6 GB in all, and a file over 2 GB is not kept.
+- **Media of the project in the sidebar**, with pictures of films, models, documents and sound, and a filter for each kind.
+- **Posters and pictures from other programs show**: Photoshop (PSD and PSB), TIFF, Targa, OpenEXR, HDR, and AVIF where the system does not show it. sparkBook never writes over the ones it only shows. The colours of a CMYK file come close to print, without its own profile.
+- **Whole posters in the media list**, from small copies, so a folder of print files stays light.
+- **Music plays on while you look at other files.** A small player at the top of Studio has its title and cover, pause, stop and the way back to it. It gives way to a film that you play with sound.
+- **More sound and film opens**, where the system can play it: M4B, MKA, MP2, AC-3, AU, WavPack, MIDI, VOB, M2TS and MXF. Titles and covers now come from M4A, Ogg, Opus, WAV and AIFF as well.
+- **More 3D opens on the stage**: USD (USDZ, USDA and USDC), 3MF and Collada.
+- **A file that cannot be shown says so, and an agent can make one that can.** HEIC, JPEG XL, JPEG 2000, camera raw, EPS, CAF, Blender projects, slides, sheets, books and older documents are in the list, with a button that writes the request for you.
+- **Word documents, 3D models and the pictures above open in Terminal mode too**, to look at.
+
+### Changed
+
+- **Threads are part of Studio mode.** The list of threads says what each agent does at the moment. Your threads and drafts are kept.
+
+### Removed
+
+- **Desktop mode.** If you had it on, the app opens in Studio mode. Terminal mode is as it was.
+
+---
+
 ## [0.14.1] — 2026-12-29
 
 The opening screen slides away.
@@ -583,7 +613,8 @@ Initial public scaffolding. Usable in Vite (browser mock FS) and via Tauri when 
 - Session restore (`app_data_dir/recents.json`, window geometry) — host commands exist, renderer boot wiring is best-effort.
 - Single window, single user, local files only — no sync, no LSP/DAP, no collaboration (by design — see `explanation.md:7`).
 
-[Unreleased]: https://github.com/blackswanalpha/spark-book/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/blackswanalpha/spark-book/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.15.0
 [0.14.1]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.14.1
 [0.14.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.14.0
 [0.13.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.13.0

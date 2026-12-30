@@ -243,10 +243,12 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
               </MenuPanel>
             )}
           </div>
-          <button type="button" className={`mp-btn ${desk.open ? "is-on" : ""}`} onClick={() => desk.setOpen(!desk.open)}
-            aria-label="Notes and export" aria-expanded={desk.open} title="Notes and export (D)">
-            <Icon name="checklist" size={19} />
-          </button>
+          {!desk.look && (
+            <button type="button" className={`mp-btn ${desk.open ? "is-on" : ""}`} onClick={() => desk.setOpen(!desk.open)}
+              aria-label="Notes and export" aria-expanded={desk.open} title="Notes and export (D)">
+              <Icon name="checklist" size={19} />
+            </button>
+          )}
           <button type="button" className="mp-btn" onClick={() => setHelp(true)} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
             <Icon name="keyboard" size={19} />
           </button>
@@ -256,7 +258,7 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
       {snap.waiting && !error && <div className="mp-spinner mp-spinner--corner" role="status" aria-label="Loading" />}
       <BezelView bezel={t.bezel} />
       {error && (
-        <ErrorPanel {...error} onRetry={src.reload} onOpenExternal={openExternal} />
+        <ErrorPanel {...error} into={error.format ? "an MP3" : undefined} onRetry={src.reload} onOpenExternal={openExternal} />
       )}
       </div>
       {desk.open && (
