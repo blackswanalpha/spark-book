@@ -8,6 +8,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+### Added
+
+- **Environments, in Settings below Appearance.** It lists the places where your shells and coding agents run. This computer shows which agents it has and where. Add a machine you reach over SSH, with the hosts of your `~/.ssh/config` as suggestions, and open a terminal or start an agent on it with one click. A check, only when you ask for it, says what runs there or why it cannot connect. Machines can be renamed, pinned and removed.
+
+### Fixed
+
+- **Closing Settings gives the window back after a look at a second section.** The closed sheet stayed over the window, unseen, and took every click.
+
 ---
 
 ## [0.14.1] — 2026-12-29
