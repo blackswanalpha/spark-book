@@ -26,7 +26,8 @@ function Film({ url, over, name }: { url: string; over: boolean; name: string })
   const video = useRef<HTMLVideoElement>(null);
   const [length, setLength] = useState<number | null>(null);
   const [ready, setReady] = useState(false);
-  const [tall, setTall] = useState(false);
+  /** Null until its size is known, which can be after it stopped. */
+  const [shape, setShape] = useState<"tall" | "wide" | null>(null);
   // Where it is to stop, while it goes there.
   const stop = useRef<number | null>(null);
   // The first frame is often black. WebKitGTK paints about every second frame
@@ -38,14 +39,16 @@ function Film({ url, over, name }: { url: string; over: boolean; name: string })
     stop.current = from + Math.min(0.1, v.duration / 4);
     v.currentTime = from;
   };
-  const arrive = () => { stop.current = null; if (video.current?.videoWidth) setReady(true); };
+  const arrive = () => { stop.current = null; setReady(true); };
   // Only let go of, it keeps its memory for a while: gigabytes, when a long list
   // is scrolled fast.
   useEffect(() => {
     const v = video.current;
     if (!v) return;
+    const measure = () => { if (v.videoWidth) setShape(v.videoHeight > v.videoWidth ? "tall" : "wide"); };
+    v.addEventListener("resize", measure);
     v.src = url;
-    return () => { v.removeAttribute("src"); v.load(); };
+    return () => { v.removeEventListener("resize", measure); v.removeAttribute("src"); v.load(); };
   }, [url]);
   useEffect(() => {
     const v = video.current;
@@ -54,10 +57,10 @@ function Film({ url, over, name }: { url: string; over: boolean; name: string })
   }, [over]);
   return (
     <>
-      {!ready && <FileIcon name={name} size={22} />}
+      {!(ready && shape) && <FileIcon name={name} size={22} />}
       <video
-        ref={video} muted loop playsInline preload="metadata" tabIndex={-1} data-tall={tall || undefined} style={ready ? undefined : { opacity: 0 }}
-        onLoadedMetadata={(e) => { setTall(e.currentTarget.videoHeight > e.currentTarget.videoWidth); if (Number.isFinite(e.currentTarget.duration)) setLength(e.currentTarget.duration); if (!over) rest(); }}
+        ref={video} muted loop playsInline preload="metadata" tabIndex={-1} data-tall={shape === "tall" || undefined} style={ready && shape ? undefined : { opacity: 0 }}
+        onLoadedMetadata={(e) => { if (Number.isFinite(e.currentTarget.duration)) setLength(e.currentTarget.duration); if (!over) rest(); }}
         onSeeked={(e) => { if (stop.current !== null) e.currentTarget.play().catch(arrive); }}
         onTimeUpdate={(e) => { if (stop.current !== null && e.currentTarget.currentTime >= stop.current) { e.currentTarget.pause(); arrive(); } }}
       />
