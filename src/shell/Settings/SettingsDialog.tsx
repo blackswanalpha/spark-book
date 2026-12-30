@@ -22,6 +22,7 @@
    ============================================================ */
 import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import * as RD from "@radix-ui/react-dialog";
+import { PresenceContext } from "framer-motion";
 import { motion, AnimatePresence } from "@motion/index";
 import { chosenMark, overlayBackdropVariants, modalVariants } from "@motion/index";
 import { Icon } from "@ui/Icon";
@@ -209,11 +210,16 @@ export const SettingsDialog = memo(function SettingsDialog({
                     ))}
                   </nav>
 
-                  <div className="settings__pane">
-                    {section === "appearance" && <AppearancePane />}
-                    {section === "editor" && <EditorPane />}
-                    {section === "terminal" && <TerminalPane />}
-                  </div>
+                  {/* The mark in a `Segmented` that has left the page is still waited
+                      for when the sheet closes, which then stays over the window,
+                      unseen, and takes every click. So the sections wait for nothing. */}
+                  <PresenceContext.Provider value={null}>
+                    <div className="settings__pane">
+                      {section === "appearance" && <AppearancePane />}
+                      {section === "editor" && <EditorPane />}
+                      {section === "terminal" && <TerminalPane />}
+                    </div>
+                  </PresenceContext.Provider>
                 </div>
               </motion.div>
             </RD.Content>
