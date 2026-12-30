@@ -1,6 +1,6 @@
 /* ============================================================
    sparkBook · src/ui/Icon.tsx
-   Icon component backed by @phosphor-icons/react.
+   Icon component that draws the Phosphor icons in iconPaths.ts.
    All previous lucide-react + first-party core SVGs are now
    replaced by Phosphor icons. Legacy names are preserved via
    an alias map so existing `name="..."` usages keep working.
@@ -9,334 +9,13 @@
    Icons inherit `currentColor` and respect the active theme.
    ============================================================ */
 import { forwardRef, type SVGProps } from "react";
-import type { IconWeight } from "@phosphor-icons/react";
-import {
-  Warning,
-  TextB,
-  Check,
-  CaretDown,
-  CaretRight,
-  X,
-  Code,
-  Command,
-  Minus,
-  Dot,
-  Browser,
-  FileCode,
-  File,
-  Folder,
-  TextHOne,
-  TextHTwo,
-  TextHThree,
-  TextItalic,
-  Link,
-  ListNumbers,
-  ListBullets,
-  CornersOut,
-  MarkdownLogo,
-  TextT,
-  FolderOpen,
-  Plus,
-  Quotes,
-  ArrowUUpRight,
-  ArrowClockwise,
-  ArrowUp,
-  CornersIn,
-  FloppyDisk,
-  MagnifyingGlass,
-  Gear,
-  Sidebar,
-  ArrowUUpLeft,
-  ArrowLeft,
-  ArrowRight,
-  Eye,
-  EyeSlash,
-  EyeClosed,
-  FilePlus,
-  FolderPlus,
-  FolderSimplePlus,
-  Scissors,
-  Copy,
-  Clipboard,
-  PencilSimple,
-  Terminal,
-  ArrowSquareOut,
-  Trash,
-  ArrowsClockwise,
-  DeviceMobile,
-  Monitor,
-  Palette,
-  TextAa,
-  SlidersHorizontal,
-  ArrowCounterClockwise,
-  Image,
-  PaintBrush,
-  Eraser,
-  PaintBucket,
-  Square,
-  Circle,
-  Eyedropper,
-  Crop,
-  ArrowsOutCardinal,
-  FilePdf,
-  FilmStrip,
-  Play,
-  Pause,
-  SkipBack,
-  SkipForward,
-  Stack,
-  Diamond,
-  Repeat,
-  LineSegment,
-  Selection,
-  MagicWand,
-  CaretLeft,
-  CaretUp,
-  FlipHorizontal,
-  FlipVertical,
-  Export,
-  Textbox,
-  Cursor,
-  GridFour,
-  Sun,
-  Drop,
-  Lock,
-  LockOpen,
-  DotsThree,
-  ArrowsInLineVertical,
-  ClipboardText,
-  House,
-  PushPin,
-  PushPinSlash,
-  SpeakerHigh,
-  SpeakerLow,
-  SpeakerX,
-  ClockClockwise,
-  ClockCounterClockwise,
-  PictureInPicture,
-  ClosedCaptioning,
-  GearSix,
-  MusicNotes,
-  VideoCamera,
-  Keyboard,
-  Info,
-  Folders,
-  GitBranch,
-  CloudArrowDown,
-  List,
-  ArrowDown,
-  AppWindow,
-  XLogo,
-  LinkedinLogo,
-  InstagramLogo,
-  ThreadsLogo,
-  TiktokLogo,
-  YoutubeLogo,
-  FacebookLogo,
-  Butterfly,
-  Megaphone,
-  FilmSlate,
-  CalendarBlank,
-  Kanban,
-  Timer,
-  PaperPlaneTilt,
-  Microphone,
-  Camera,
-  Gif,
-  Presentation,
-  Bell,
-  Scroll,
-  ListChecks,
-  CheckCircle,
-  DotsSixVertical,
-  DownloadSimple,
-  CaretUpDown,
-  Moon,
-  ArrowElbowDownLeft,
-  BracketsCurly,
-  ChatText,
-  CodeBlock,
-  Hash,
-  Paragraph,
-  SquareSplitHorizontal,
-  ShieldCheck,
-  Stop,
-  Globe,
-  Robot,
-  Wrench,
-  Archive,
-  Question,
-  WarningCircle,
-} from "@phosphor-icons/react";
 import { DartIcon } from "./DartIcon";
+import { ICON_PATHS } from "./iconPaths";
 
-type PhosphorComp = React.ComponentType<any>;
+type PhosphorName = keyof typeof ICON_PATHS.regular;
 
-const PHOSPHOR_MAP: Record<string, PhosphorComp> = {
-  Warning,
-  TextB,
-  Check,
-  CaretDown,
-  CaretRight,
-  X,
-  Code,
-  Command,
-  Minus,
-  Dot,
-  Browser,
-  FileCode,
-  File,
-  Folder,
-  TextHOne,
-  TextHTwo,
-  TextHThree,
-  TextItalic,
-  Link,
-  ListNumbers,
-  ListBullets,
-  CornersOut,
-  MarkdownLogo,
-  TextT,
-  FolderOpen,
-  Plus,
-  Quotes,
-  ArrowUUpRight,
-  ArrowClockwise,
-  ArrowUp,
-  CornersIn,
-  FloppyDisk,
-  MagnifyingGlass,
-  Gear,
-  Sidebar,
-  ArrowUUpLeft,
-  ArrowLeft,
-  ArrowRight,
-  Eye,
-  EyeSlash,
-  EyeClosed,
-  FilePlus,
-  FolderPlus,
-  FolderSimplePlus,
-  Scissors,
-  Copy,
-  Clipboard,
-  PencilSimple,
-  Terminal,
-  ArrowSquareOut,
-  Trash,
-  ArrowsClockwise,
-  DeviceMobile,
-  Monitor,
-  Palette,
-  TextAa,
-  SlidersHorizontal,
-  ArrowCounterClockwise,
-  Image,
-  PaintBrush,
-  Eraser,
-  PaintBucket,
-  Square,
-  Circle,
-  Eyedropper,
-  Crop,
-  ArrowsOutCardinal,
-  FilePdf,
-  FilmStrip,
-  Play,
-  Pause,
-  SkipBack,
-  SkipForward,
-  Stack,
-  Diamond,
-  Repeat,
-  LineSegment,
-  Selection,
-  MagicWand,
-  CaretLeft,
-  CaretUp,
-  FlipHorizontal,
-  FlipVertical,
-  Export,
-  Textbox,
-  Cursor,
-  GridFour,
-  Sun,
-  Drop,
-  Lock,
-  LockOpen,
-  DotsThree,
-  ArrowsInLineVertical,
-  ClipboardText,
-  House,
-  PushPin,
-  PushPinSlash,
-  SpeakerHigh,
-  SpeakerLow,
-  SpeakerX,
-  ClockClockwise,
-  ClockCounterClockwise,
-  PictureInPicture,
-  ClosedCaptioning,
-  GearSix,
-  MusicNotes,
-  VideoCamera,
-  Keyboard,
-  Info,
-  Folders,
-  GitBranch,
-  CloudArrowDown,
-  List,
-  ArrowDown,
-  AppWindow,
-  XLogo,
-  LinkedinLogo,
-  InstagramLogo,
-  ThreadsLogo,
-  TiktokLogo,
-  YoutubeLogo,
-  FacebookLogo,
-  Butterfly,
-  Megaphone,
-  FilmSlate,
-  CalendarBlank,
-  Kanban,
-  Timer,
-  PaperPlaneTilt,
-  Microphone,
-  Camera,
-  Gif,
-  Presentation,
-  Bell,
-  Scroll,
-  ListChecks,
-  CheckCircle,
-  DotsSixVertical,
-  DownloadSimple,
-  CaretUpDown,
-  Moon,
-  ArrowElbowDownLeft,
-  BracketsCurly,
-  ChatText,
-  CodeBlock,
-  Hash,
-  Paragraph,
-  SquareSplitHorizontal,
-  ShieldCheck,
-  Stop,
-  Globe,
-  Robot,
-  Wrench,
-  Archive,
-  Question,
-  WarningCircle,
-};
-
-const CUSTOM_MAP: Record<string, PhosphorComp> = {
-  DartIcon,
-};
-
-/** Legacy → Phosphor (or custom) component key */
-const ALIAS: Record<string, keyof typeof PHOSPHOR_MAP | keyof typeof CUSTOM_MAP> = {
+/** Legacy → Phosphor (or custom) icon */
+const ALIAS: Record<string, PhosphorName | "DartIcon"> = {
   alert: "Warning",
   bold: "TextB",
   check: "Check",
@@ -504,7 +183,8 @@ export type IconName = LegacyIconName | string;
 type IconProps = Omit<SVGProps<SVGSVGElement>, "weight"> & {
   name: string;
   size?: number | string;
-  weight?: IconWeight;
+  /** Only the icons in PHOSPHOR_WEIGHTS have another one than regular. */
+  weight?: keyof typeof ICON_PATHS;
   color?: string;
 };
 
@@ -515,32 +195,24 @@ function kebabToPascal(kebab: string): string {
     .join("");
 }
 
-/** Resolve a `name` prop to a Phosphor (or custom) component, if any. */
-function resolvePhosphor(name: string): PhosphorComp | undefined {
-  // 1) Legacy alias
-  const aliasKey = ALIAS[name];
-  if (aliasKey) return PHOSPHOR_MAP[aliasKey] ?? CUSTOM_MAP[aliasKey];
-  // 2) Direct Phosphor / custom name (kebab-case → PascalCase)
-  const pascal = kebabToPascal(name);
-  return PHOSPHOR_MAP[pascal] ?? CUSTOM_MAP[pascal];
-}
-
 /** Renders a Phosphor icon. Falls back to an empty 24×24 SVG if unresolved. */
 export const Icon = forwardRef<SVGSVGElement, IconProps>(function Icon(
   { name, size = 18, weight = "regular", color = "currentColor", className, ...rest },
   ref,
 ) {
-  const Comp = resolvePhosphor(name);
+  const px = Number(size) || 18;
+  const cls = ["icon", className].filter(Boolean).join(" ");
+  // A legacy alias, or the Phosphor name itself (kebab-case → PascalCase)
+  const key = ALIAS[name] ?? kebabToPascal(name);
+  if (key === "DartIcon") return <DartIcon size={px} className={cls} />;
 
-  if (Comp) {
+  const paths: Partial<Record<string, string>> = ICON_PATHS[weight];
+  const d = paths[key] ?? ICON_PATHS.regular[key as PhosphorName];
+  if (d) {
     return (
-      <Comp
-        size={Number(size) || 18}
-        weight={weight}
-        color={color}
-        className={["icon", className].filter(Boolean).join(" ")}
-        aria-hidden
-      />
+      <svg xmlns="http://www.w3.org/2000/svg" width={px} height={px} fill={color} viewBox="0 0 256 256" className={cls} aria-hidden>
+        <path d={d} />
+      </svg>
     );
   }
 
@@ -548,7 +220,7 @@ export const Icon = forwardRef<SVGSVGElement, IconProps>(function Icon(
   return (
     <svg
       ref={ref}
-      className={["icon", className].filter(Boolean).join(" ")}
+      className={cls}
       viewBox="0 0 24 24"
       width={size}
       height={size}
@@ -560,6 +232,6 @@ export const Icon = forwardRef<SVGSVGElement, IconProps>(function Icon(
 
 export const ICON_SET = {
   legacy: Object.keys(ALIAS),
-  phosphor: Object.keys(PHOSPHOR_MAP),
-  custom: Object.keys(CUSTOM_MAP),
+  phosphor: Object.keys(ICON_PATHS.regular),
+  custom: ["DartIcon"],
 } as const;

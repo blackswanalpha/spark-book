@@ -45,3 +45,40 @@ export const LANG_ICON_NAME: Record<string, string> = {
   md: "markdown", markdown: "markdown",
   sql: "database",
 };
+
+/** The Phosphor icons that `Icon` can draw. */
+export const PHOSPHOR_NAMES = [
+  "AppWindow", "Archive", "ArrowClockwise", "ArrowCounterClockwise", "ArrowDown",
+  "ArrowElbowDownLeft", "ArrowLeft", "ArrowRight", "ArrowSquareOut", "ArrowUUpLeft",
+  "ArrowUUpRight", "ArrowUp", "ArrowsClockwise", "ArrowsInLineVertical", "ArrowsOutCardinal",
+  "Bell", "BracketsCurly", "Browser", "Butterfly", "CalendarBlank", "Camera", "CaretDown",
+  "CaretLeft", "CaretRight", "CaretUp", "CaretUpDown", "ChatText", "Check", "CheckCircle",
+  "Circle", "Clipboard", "ClipboardText", "ClockClockwise", "ClockCounterClockwise",
+  "ClosedCaptioning", "CloudArrowDown", "Code", "CodeBlock", "Command", "Copy", "CornersIn",
+  "CornersOut", "Crop", "Cursor", "DeviceMobile", "Diamond", "Dot", "DotsSixVertical",
+  "DotsThree", "DownloadSimple", "Drop", "Eraser", "Export", "Eye", "EyeClosed", "EyeSlash",
+  "Eyedropper", "FacebookLogo", "File", "FileCode", "FilePdf", "FilePlus", "FilmSlate",
+  "FilmStrip", "FlipHorizontal", "FlipVertical", "FloppyDisk", "Folder", "FolderOpen",
+  "FolderPlus", "FolderSimplePlus", "Folders", "Gear", "GearSix", "Gif", "GitBranch", "Globe",
+  "GridFour", "Hash", "House", "Image", "Info", "InstagramLogo", "Kanban", "Keyboard",
+  "LineSegment", "Link", "LinkedinLogo", "List", "ListBullets", "ListChecks", "ListNumbers",
+  "Lock", "LockOpen", "MagicWand", "MagnifyingGlass", "MarkdownLogo", "Megaphone", "Microphone",
+  "Minus", "Monitor", "Moon", "MusicNotes", "PaintBrush", "PaintBucket", "Palette",
+  "PaperPlaneTilt", "Paragraph", "Pause", "PencilSimple", "PictureInPicture", "Play", "Plus",
+  "Presentation", "PushPin", "PushPinSlash", "Question", "Quotes", "Repeat", "Robot",
+  "Scissors", "Scroll", "Selection", "ShieldCheck", "Sidebar", "SkipBack", "SkipForward",
+  "SlidersHorizontal", "SpeakerHigh", "SpeakerLow", "SpeakerX", "Square",
+  "SquareSplitHorizontal", "Stack", "Stop", "Sun", "Terminal", "TextAa", "TextB", "TextHOne",
+  "TextHThree", "TextHTwo", "TextItalic", "TextT", "Textbox", "ThreadsLogo", "TiktokLogo",
+  "Timer", "Trash", "VideoCamera", "Warning", "WarningCircle", "Wrench", "X", "XLogo",
+  "YoutubeLogo",
+];
+
+/** The ones that are drawn in another weight than regular too. */
+export const PHOSPHOR_WEIGHTS = {
+  fill: [
+    "Play", "Pause", "Stop", "ClosedCaptioning",
+    "XLogo", "LinkedinLogo", "InstagramLogo", "ThreadsLogo", "Butterfly", "TiktokLogo", "YoutubeLogo", "FacebookLogo",
+  ],
+  bold: ["ArrowUp"],
+};

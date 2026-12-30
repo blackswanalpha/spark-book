@@ -1,9 +1,8 @@
 import { forwardRef, type SVGProps } from "react";
-import type { IconWeight } from "@phosphor-icons/react";
 
 type DartIconProps = Omit<SVGProps<SVGSVGElement>, "weight"> & {
   size?: number | string;
-  weight?: IconWeight;
+  weight?: string;
   color?: string;
   className?: string;
 };
