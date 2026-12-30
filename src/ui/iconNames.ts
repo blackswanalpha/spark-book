@@ -60,7 +60,7 @@ export const PHOSPHOR_NAMES = [
   "Eyedropper", "FacebookLogo", "File", "FileCode", "FilePdf", "FilePlus", "FilmSlate",
   "FilmStrip", "FlipHorizontal", "FlipVertical", "FloppyDisk", "Folder", "FolderOpen",
   "FolderPlus", "FolderSimplePlus", "Folders", "Gear", "GearSix", "Gif", "GitBranch", "Globe",
-  "GridFour", "Hash", "House", "Image", "Info", "InstagramLogo", "Kanban", "Keyboard",
+  "GridFour", "HardDrives", "Hash", "House", "Image", "Info", "InstagramLogo", "Kanban", "Keyboard",
   "LineSegment", "Link", "LinkedinLogo", "List", "ListBullets", "ListChecks", "ListNumbers",
   "Lock", "LockOpen", "MagicWand", "MagnifyingGlass", "MarkdownLogo", "Megaphone", "Microphone",
   "Minus", "Monitor", "Moon", "MusicNotes", "PaintBrush", "PaintBucket", "Palette",

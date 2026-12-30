@@ -16,8 +16,8 @@ function host<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
   return invoke<T>(cmd, args);
 }
 
-/** Where the agent is installed, or null. */
-export const agentFind = (agent: AgentId): Promise<string | null> =>
+/** Where the agent is installed, or null. Any of shell/agents.ts. */
+export const agentFind = (agent: string): Promise<string | null> =>
   isTauri ? host<string | null>("agent_find", { agent }) : Promise.resolve(null);
 export const agentOpen = (id: string): Promise<OpenedThread> => host("agent_open", { id });
 export const agentStart = (id: string, agent: AgentId, args: string[], cwd: string, skip: string[]): Promise<void> =>
