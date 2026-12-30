@@ -18,8 +18,9 @@ const LABELS: Partial<Record<DocMode, string>> = {
   social: "Compose",
 };
 
-export function ViewSwitch({ doc }: { doc: OpenDoc }) {
-  const views = viewsOf(doc);
+export function ViewSwitch({ doc }: { doc: Pick<OpenDoc, "id" | "mode"> }) {
+  // One string: which views there are depends on the text, and seldom changes.
+  const views = useDocs((s) => (s.docs[doc.id] ? viewsOf(s.docs[doc.id]).join(" ") : "")).split(" ") as DocMode[];
   if (views.length < 2) return null;
   return (
     <div className="views" role="group" aria-label="View">

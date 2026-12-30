@@ -18,7 +18,6 @@ import { Omnibox } from "@shell/omnibox/Omnibox";
 import { ConflictBanner } from "@shell/ConflictBanner";
 import { CodeEditor } from "@editor/CodeEditor";
 import { MarkdownEditor } from "@editor/MarkdownEditor";
-import { RichEditor } from "@editor/RichEditor";
 import { HtmlPreview } from "@editor/HtmlPreview";
 import { SvgEditor } from "@editor/SvgEditor";
 import { SplashScreen } from "@shell/SplashScreen";
@@ -71,6 +70,8 @@ const PdfReader = lazy(() => import("@editor/PdfReader").then((m) => ({ default:
 const MediaPlayer = lazy(() => import("@editor/MediaPlayer").then((m) => ({ default: m.MediaPlayer })));
 const SocialComposer = lazy(() => import("@editor/SocialComposer").then((m) => ({ default: m.SocialComposer })));
 const Storyboard = lazy(() => import("@editor/Storyboard").then((m) => ({ default: m.Storyboard })));
+const readRich = () => import("@editor/RichEditor").then((m) => ({ default: m.RichEditor }));
+const RichEditor = lazy(readRich);
 
 /** What brings a file to the front when it is clicked: a tab, a view, a file
     or project in the sidebar. */
@@ -92,9 +93,18 @@ const SURFACES: Record<DocMode, ComponentType<{ docId: string }>> = {
   storyboard: Storyboard,
 };
 
+/** Reads the rich text editor before it is asked for. After that a file goes
+    from Markdown to rich text at once: `lazy` says "Opening…" for a moment
+    even when it has the code, and a key typed then is lost. */
+const readAhead = () => readRich().then((m) => { SURFACES.rich = m.default; }, () => {});
+
+/** What the window shows of a file: not its text, nor where the cursor is. */
+type ShownDoc = Pick<OpenDoc, "id" | "name" | "path" | "mode" | "dirty" | "conflict">;
+
 /** The editor of the file in front. */
-const DocSurface = memo(function DocSurface({ doc }: { doc: OpenDoc }) {
-  const Surface = SURFACES[doc.mode];
+const DocSurface = memo(function DocSurface({ doc }: { doc: ShownDoc }) {
+  // The same one for as long as the file is shown, whatever is read meanwhile.
+  const [Surface] = useState(() => SURFACES[doc.mode]);
   return (
     <SurfaceBoundary doc={doc}>
       <Suspense fallback={<div className="app__surface-loading">Opening {doc.name}…</div>}>
@@ -103,6 +113,12 @@ const DocSurface = memo(function DocSurface({ doc }: { doc: OpenDoc }) {
     </SurfaceBoundary>
   );
 });
+
+/** The bar follows the text and the cursor, and the window does not. */
+function FrontStatus() {
+  const doc = useDocs((s) => (s.active ? s.docs[s.active] : null));
+  return doc && <StatusBar doc={doc} />;
+}
 
 const requestCloseTab = (id: string) =>
   window.dispatchEvent(new CustomEvent("spark:tab:close:request", { detail: { id } }));
@@ -131,14 +147,6 @@ function useWindowEvents(handlers: Record<string, Handler>) {
   }, []);
 }
 
-/** `value`, or the one from before if both say the same. A scroll or a key
-    changes the documents and not their tabs. */
-function useSteady<T>(value: T): T {
-  const kept = useRef(value);
-  if (kept.current !== value && JSON.stringify(kept.current) !== JSON.stringify(value)) kept.current = value;
-  return kept.current;
-}
-
 /** Files in the front project that have a copy on disk. */
 const frontFiles = () => {
   const { order, docs } = useDocs.getState();
@@ -147,8 +155,12 @@ const frontFiles = () => {
 
 function Shell() {
   const toast = useToast();
-  const docs = useDocs((s) => s.docs);
-  const order = useDocs((s) => s.order);
+  // One string, so that a key draws the editor and not the window.
+  const tabs = useDocs((s) => JSON.stringify(s.order.map((id) => {
+    const { name, path, mode, dirty, conflict } = s.docs[id];
+    return { id, name, path, mode, dirty, conflict } satisfies ShownDoc;
+  })));
+  const docs = useMemo(() => JSON.parse(tabs) as ShownDoc[], [tabs]);
   const active = useDocs((s) => s.active);
   const sidebar = useSidebarLayout();
   const [showStatus, setShowStatus] = useState(true);
@@ -164,7 +176,7 @@ function Shell() {
   const projectList = useProjects((s) => s.projects);
   const activeProjectId = useProjects((s) => s.activeId);
   const activeProject = projectList.find((p) => p.id === activeProjectId) ?? null;
-  const activeDoc = active ? docs[active] ?? null : null;
+  const activeDoc = docs.find((d) => d.id === active) ?? null;
 
   const runCommand = useCallback((id: string) => {
     commands.find((c) => c.id === id)?.run();
@@ -200,6 +212,17 @@ function Shell() {
     setLooking(() => mode() === "desktop");
     bootThreads().catch((e) => toast.error("Your threads could not be read", hostErrorMessage(e)));
   }, [toast]);
+
+  /* Not before the opening screen has gone: it would stand still meanwhile. */
+  useEffect(() => {
+    if (!bootReady) return;
+    const timer = setInterval(() => {
+      if (document.getElementById("splash")) return;
+      clearInterval(timer);
+      void readAhead();
+    }, 500);
+    return () => clearInterval(timer);
+  }, [bootReady]);
 
   /* ---------- Closing things that may hold unsaved work ---------- */
 
@@ -413,13 +436,12 @@ function Shell() {
 
   /* ---------- View ---------- */
 
-  const tabList = useSteady(useMemo(() => {
-    const names = order.map((id) => docs[id].name);
-    return order.map((id, i) => {
-      const d = docs[id];
+  const tabList = useMemo(() => {
+    const names = docs.map((d) => d.name);
+    return docs.map((d, i) => {
       const twin = names.indexOf(d.name) !== i || names.lastIndexOf(d.name) !== i;
       return {
-        id,
+        id: d.id,
         label: d.name,
         title: d.path ?? "Not saved yet",
         hint: twin && d.path ? basename(dirName(d.path)) : undefined,
@@ -427,7 +449,7 @@ function Shell() {
         closable: true,
       };
     });
-  }, [order, docs]));
+  }, [docs]);
 
   const root = activeProject?.rootPath ?? null;
   const folder = activeDoc?.path && root && isUnder(activeDoc.path, root)
@@ -506,7 +528,7 @@ function Shell() {
           </TopBar>
         {/* The terminal can fill this area, so it needs a box of its own. */}
         <div className="app__work" {...(desktop ? { inert: "" } : {})}>
-          {order.length > 0 && (
+          {docs.length > 0 && (
             <Tabs
               tabs={tabList}
               activeId={active ?? ""}
@@ -531,7 +553,7 @@ function Shell() {
           {/* Never inside a condition: unmounting it ends every shell. */}
           <TerminalDrawer />
         </div>
-        {showStatus && activeDoc && <StatusBar doc={activeDoc} />}
+        {showStatus && <FrontStatus />}
         {desktop && bootReady && <Desk />}
       </main>
 
