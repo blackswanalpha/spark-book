@@ -6,10 +6,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 
-const { frameHandlers, resized, ptySetVisible, ptyWrite, writeClipboardText } = vi.hoisted(() => ({
+const { frameHandlers, resized, ptyResize, ptySetVisible, ptyWrite, writeClipboardText } = vi.hoisted(() => ({
   frameHandlers: [] as ((f: unknown) => void)[],
   /** Every live ResizeObserver callback. */
   resized: new Set<() => void>(),
+  ptyResize: vi.fn((_id: string, _rows: number, _cols: number) => Promise.resolve()),
   ptySetVisible: vi.fn((_id: string, _visible: boolean) => Promise.resolve()),
   ptyWrite: vi.fn((_id: string, _data: string) => Promise.resolve()),
   writeClipboardText: vi.fn((_text: string) => Promise.resolve(true)),
@@ -27,7 +28,7 @@ vi.mock("@bridge/pty", async (importActual) => ({
   ),
   ptyWrite,
   ptySetVisible,
-  ptyResize: vi.fn(() => Promise.resolve()),
+  ptyResize,
   ptyRefresh: vi.fn(() => Promise.resolve()),
   ptyKill: vi.fn(() => Promise.resolve()),
   ptyScroll: vi.fn(() => Promise.resolve(0)),
@@ -325,6 +326,21 @@ describe("telling the host whether the terminal is showing", () => {
     // Another size is not another visibility.
     resizeTo(700, 480);
     expect(ptySetVisible).toHaveBeenCalledTimes(3);
+  });
+
+  it("tells the shell the first size of a drag and the one it stops at", async () => {
+    box = { width: 800, height: 480 };
+    await mount();
+    await act(() => new Promise((r) => setTimeout(r, 250)));
+    ptyResize.mockClear();
+    for (let width = 780; width >= 500; width -= 20) resizeTo(width, 480);
+    expect(ptyResize).toHaveBeenCalledTimes(1);
+    await act(() => new Promise((r) => setTimeout(r, 250)));
+    expect(ptyResize).toHaveBeenCalledTimes(2);
+    const [, , first] = ptyResize.mock.calls[0];
+    const [, , last] = ptyResize.mock.calls[1];
+    expect(first).toBeGreaterThan(last);
+    expect(last).toBe(Math.floor((500 - 16) / 8));
   });
 
   it("says so for a shell that finished starting out of sight", async () => {
