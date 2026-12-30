@@ -18,7 +18,6 @@ import { Omnibox } from "@shell/omnibox/Omnibox";
 import { ConflictBanner } from "@shell/ConflictBanner";
 import { CodeEditor } from "@editor/CodeEditor";
 import { MarkdownEditor } from "@editor/MarkdownEditor";
-import { RichEditor } from "@editor/RichEditor";
 import { HtmlPreview } from "@editor/HtmlPreview";
 import { SvgEditor } from "@editor/SvgEditor";
 import { SplashScreen } from "@shell/SplashScreen";
@@ -71,6 +70,8 @@ const PdfReader = lazy(() => import("@editor/PdfReader").then((m) => ({ default:
 const MediaPlayer = lazy(() => import("@editor/MediaPlayer").then((m) => ({ default: m.MediaPlayer })));
 const SocialComposer = lazy(() => import("@editor/SocialComposer").then((m) => ({ default: m.SocialComposer })));
 const Storyboard = lazy(() => import("@editor/Storyboard").then((m) => ({ default: m.Storyboard })));
+const readRich = () => import("@editor/RichEditor").then((m) => ({ default: m.RichEditor }));
+const RichEditor = lazy(readRich);
 
 /** What brings a file to the front when it is clicked: a tab, a view, a file
     or project in the sidebar. */
@@ -92,9 +93,15 @@ const SURFACES: Record<DocMode, ComponentType<{ docId: string }>> = {
   storyboard: Storyboard,
 };
 
+/** Reads the rich text editor before it is asked for. After that a file goes
+    from Markdown to rich text at once: `lazy` says "Opening…" for a moment
+    even when it has the code, and a key typed then is lost. */
+const readAhead = () => readRich().then((m) => { SURFACES.rich = m.default; }, () => {});
+
 /** The editor of the file in front. */
 const DocSurface = memo(function DocSurface({ doc }: { doc: OpenDoc }) {
-  const Surface = SURFACES[doc.mode];
+  // The same one for as long as the file is shown, whatever is read meanwhile.
+  const [Surface] = useState(() => SURFACES[doc.mode]);
   return (
     <SurfaceBoundary doc={doc}>
       <Suspense fallback={<div className="app__surface-loading">Opening {doc.name}…</div>}>
@@ -200,6 +207,17 @@ function Shell() {
     setLooking(() => mode() === "desktop");
     bootThreads().catch((e) => toast.error("Your threads could not be read", hostErrorMessage(e)));
   }, [toast]);
+
+  /* Not before the opening screen has gone: it would stand still meanwhile. */
+  useEffect(() => {
+    if (!bootReady) return;
+    const timer = setInterval(() => {
+      if (document.getElementById("splash")) return;
+      clearInterval(timer);
+      void readAhead();
+    }, 500);
+    return () => clearInterval(timer);
+  }, [bootReady]);
 
   /* ---------- Closing things that may hold unsaved work ---------- */
 
