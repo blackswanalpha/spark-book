@@ -192,7 +192,8 @@ describe("files that cannot be played", () => {
     await mount(open("voice.webm"));
     fake(media()).videoWidth = 0;
     ready(8);
-    expect(document.querySelector(".mp__stage")!.textContent).toMatch(/no picture/i);
+    // Not at once: the size of some films comes late.
+    expect((await screen.findByText(/no picture/i, {}, { timeout: 4000 })).closest(".mp__stage")).toBeTruthy();
   });
 
   it("audio that cannot be played stops promising a waveform", async () => {
@@ -487,7 +488,13 @@ describe("the media keys", () => {
 it("does not say that a film has no picture when it cannot tell", async () => {
   await mount(open("film.mxf"));
   fake(media()).videoWidth = 0;
-  ready(3);
+  vi.useFakeTimers();
+  try {
+    ready(3);
+    // Its size may still come.
+    expect(document.querySelector(".mp-pictureless")).toBeNull();
+    act(() => { vi.advanceTimersByTime(2600); });
+  } finally { vi.useRealTimers(); }
   const said = document.querySelector(".mp-pictureless")!;
   expect(said.textContent).toContain("No picture of this file can be shown here.");
 });

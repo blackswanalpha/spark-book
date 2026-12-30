@@ -128,6 +128,14 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
   const error: MediaErrorInfo | null = failure ?? (src.error ? { title: "This video could not be opened.", detail: src.error } : null);
   const loading = !error && (snap.waiting || !snap.ready);
   const pictureless = snap.ready && !snap.width && !error;
+  // The size of some films (Ogg) comes a second after the rest.
+  const unsure = pictureless && !info;
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    if (!unsure) return;
+    const timer = setTimeout(() => setWaited(true), 2500);
+    return () => { clearTimeout(timer); setWaited(false); };
+  }, [unsure]);
   const controlsShown = !idle || snap.paused || !!menu || help || overControls || !!error;
 
   const openExternal = doc.path && isTauri ? () => { void openWithOS(doc.path!); } : undefined;
@@ -264,7 +272,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
             onAt={setCropAt} onTap={t.toggle} />
         )}
 
-        {pictureless && (
+        {pictureless && (!unsure || waited) && (
           <div className="mp-pictureless">
             <Icon name="music-notes" size={30} />
             <p>{info?.video

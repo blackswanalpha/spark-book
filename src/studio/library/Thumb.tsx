@@ -38,7 +38,7 @@ function Film({ url, over, name }: { url: string; over: boolean; name: string })
     stop.current = from + Math.min(0.1, v.duration / 4);
     v.currentTime = from;
   };
-  const arrive = () => { stop.current = null; setReady(true); };
+  const arrive = () => { stop.current = null; if (video.current?.videoWidth) setReady(true); };
   // Only let go of, it keeps its memory for a while: gigabytes, when a long list
   // is scrolled fast.
   useEffect(() => {
