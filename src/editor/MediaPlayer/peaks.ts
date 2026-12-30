@@ -63,6 +63,10 @@ export interface DecodedAudio {
     about 80 MB per channel however long the file is. */
 const SAMPLE_BUDGET = 20_000_000;
 
+/** How long a decode may take: this, and more for a long file. */
+const ANSWER_MS = 10_000;
+const BYTES_PER_MS = 200;
+
 /**
  * Decode compressed audio bytes and reduce them to peaks. Uses an
  * OfflineAudioContext so no output device is opened just to draw a
@@ -76,13 +80,18 @@ export async function decodePeaks(bytes: Uint8Array, durationHint: number): Prom
   if (!Offline) throw new Error("Web Audio is not available");
   const seconds = Number.isFinite(durationHint) && durationHint > 0 ? durationHint : 600;
   const rate = Math.max(3000, Math.min(22050, Math.floor(SAMPLE_BUDGET / seconds)));
-  const ctx = new Offline(1, 1, rate);
-  // decodeAudioData detaches its argument, so hand it a copy.
-  const copy = bytes.slice().buffer;
-  const buf = await new Promise<AudioBuffer>((resolve, reject) => {
-    const p = ctx.decodeAudioData(copy, resolve, reject);
-    if (p && typeof p.then === "function") p.then(resolve, reject);
+  const late = new Error("The decoder did not answer");
+  const decode = () => new Promise<AudioBuffer>((resolve, reject) => {
+    const timer = setTimeout(() => reject(late), ANSWER_MS + bytes.length / BYTES_PER_MS);
+    const good = (b: AudioBuffer) => { clearTimeout(timer); resolve(b); };
+    const bad = (e: unknown) => { clearTimeout(timer); reject(e); };
+    // decodeAudioData detaches its argument, so hand it a copy.
+    const p = new Offline(1, 1, rate).decodeAudioData(bytes.slice().buffer, good, bad);
+    if (p && typeof p.then === "function") p.then(good, bad);
   });
+  // WebKitGTK now and then never answers while other media loads. Asked
+  // again, it mostly does.
+  const buf = await decode().catch((e) => { if (e === late) return decode(); throw e; });
   const channels: Float32Array[] = [];
   for (let c = 0; c < buf.numberOfChannels; c++) channels.push(buf.getChannelData(c));
   return {

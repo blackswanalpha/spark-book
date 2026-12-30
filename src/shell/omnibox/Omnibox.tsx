@@ -20,7 +20,6 @@ import { useRecents } from "@store/recents";
 import { create, createNamed } from "@shell/create";
 import { openPathAt } from "@shell/openDocument";
 import { activateProject } from "@shell/projectSession";
-import { setMode } from "@shell/desk/mode";
 import { highlightRuns } from "@shell/project/fuzzy";
 import { avatarIndex, initials } from "@shell/projects/model";
 import { rowsFor, type Action, type Row } from "./rows";
@@ -87,9 +86,7 @@ export const Omnibox = memo(function Omnibox({ commands }: { commands: CommandSp
     switch (a.do) {
       case "command": return void commands.find((c) => c.id === a.id)?.run();
       case "project": return void (await activateProject(a.project.rootPath));
-      case "file":
-        setMode("terminal");
-        return void (await openPathAt(a.path, a.line, a.col));
+      case "file": return void (await openPathAt(a.path, a.line, a.col));
       case "create": return void (await create(a.kind, a.title));
       case "createFile": return void (await createNamed(a.name));
     }

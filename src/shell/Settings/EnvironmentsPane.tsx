@@ -13,7 +13,7 @@ import { agentFind } from "@bridge/agents";
 import { envHosts, envLocal, type LocalInfo, type Why } from "@bridge/environments";
 import { MAX_NAME, loadEnvironments, nameOf, useEnvironments, type Check, type Machine } from "@store/environments";
 import { AGENTS, newShell, openOn, startAgent, type Agent } from "@shell/agents";
-import { setMode } from "@shell/desk/mode";
+import { setMode } from "@studio/mode";
 import { useShortPath } from "@shell/projects/homeDir";
 import { addressText, readAddress, type AddressField, type Typed } from "@shell/ssh";
 import { Button } from "@ui/Button";
@@ -30,7 +30,7 @@ export function EnvironmentsPane({ onLeave }: { onLeave: (then: () => void) => v
   const addButton = useRef<HTMLButtonElement>(null);
   useEffect(() => void loadEnvironments(), []);
 
-  /** Desktop mode does not show a terminal. */
+  /** Studio mode does not show a terminal. */
   const go = (start: () => void) => onLeave(() => {
     setMode("terminal");
     start();

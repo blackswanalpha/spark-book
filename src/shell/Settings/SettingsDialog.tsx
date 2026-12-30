@@ -266,11 +266,11 @@ function AppearancePane() {
         />
       </Row>
 
-      <Row label="Mode" hint="Terminal is files, tabs and shells. Desktop is threads with your agents.">
+      <Row label="Mode" hint="Terminal is files, tabs and shells. Studio is your agents and what they make.">
         <Segmented
           label="Mode"
           value={mode}
-          options={[{ value: "terminal", label: "Terminal mode" }, { value: "desktop", label: "Desktop mode" }]}
+          options={[{ value: "terminal", label: "Terminal mode" }, { value: "studio", label: "Studio mode" }]}
           onChange={(v) => setMode(v as Mode)}
         />
       </Row>

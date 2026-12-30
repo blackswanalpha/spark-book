@@ -1,11 +1,14 @@
 /* ============================================================
    sparkBook · src/editor/MediaPlayer/tags.ts
-   Title / artist / album / cover art from ID3v2 (MP3, AAC, WAV
-   with an ID3 chunk at the head) and FLAC metadata blocks.
+   Title / artist / album / cover art from ID3v2 (MP3, AAC, and the
+   chunk that WAV and AIFF keep it in), FLAC metadata blocks, the
+   comments of Ogg (Vorbis, Opus) and the item list of MP4 (M4A, M4B).
 
-   Reads only the head of the file and never throws: a damaged
-   tag yields whatever was readable before the damage.
+   Never throws: a damaged tag yields whatever was readable before the
+   damage.
    ============================================================ */
+
+import { base64ToBytes } from "@lib/binary";
 
 export interface AudioTags {
   title?: string;
@@ -19,6 +22,9 @@ export function readTags(bytes: Uint8Array): AudioTags | null {
   try {
     if (ascii(bytes, 0, 3) === "ID3") return readId3(bytes);
     if (ascii(bytes, 0, 4) === "fLaC") return readFlac(bytes);
+    if (ascii(bytes, 0, 4) === "OggS") return readOgg(bytes);
+    if (ascii(bytes, 4, 4) === "ftyp") return readMp4(bytes);
+    if (ascii(bytes, 0, 4) === "RIFF" || ascii(bytes, 0, 4) === "FORM") return readChunks(bytes);
   } catch {
     /* fall through: no tags is a normal answer */
   }
@@ -168,6 +174,10 @@ function readVorbisComment(b: Uint8Array, tags: AudioTags) {
     else if (key === "ARTIST") tags.artist ??= value;
     else if (key === "ALBUM") tags.album ??= value;
     else if (key === "DATE") tags.year ??= value.slice(0, 4);
+    // The block of a FLAC file, as text.
+    else if (key === "METADATA_BLOCK_PICTURE") {
+      try { tags.picture ??= readFlacPicture(base64ToBytes(value)) ?? undefined; } catch { /* the words are still good */ }
+    }
   }
 }
 
@@ -180,6 +190,100 @@ function readFlacPicture(b: Uint8Array): AudioTags["picture"] | null {
   const dataLen = be32(b, pos); pos += 4;
   if (pos + dataLen > b.length) return null;
   return { mime, data: b.subarray(pos, pos + dataLen) };
+}
+
+/* ---------- Ogg ---------- */
+
+/** Largest comment read: a cover is in it as text. */
+const OGG_LIMIT = 16 << 20;
+
+function readOgg(bytes: Uint8Array): AudioTags | null {
+  // The second packet of the first stream is the comment. It can go on over
+  // many pages.
+  const stream = le32(bytes, 14);
+  const parts: Uint8Array[] = [];
+  let packet = 0;
+  let size = 0;
+  for (let pos = 0; ascii(bytes, pos, 4) === "OggS" && packet < 2 && size < OGG_LIMIT;) {
+    const count = bytes[pos + 26];
+    let at = pos + 27 + count;
+    const ours = le32(bytes, pos + 14) === stream;
+    for (let i = 0; i < count; i++) {
+      const len = bytes[pos + 27 + i];
+      if (ours && packet === 1) { parts.push(bytes.subarray(at, at + len)); size += len; }
+      at += len;
+      // A full part goes on in the next one.
+      if (ours && len < 255) packet++;
+    }
+    pos = at;
+  }
+  const whole = new Uint8Array(size);
+  let n = 0;
+  for (const p of parts) { whole.set(p, n); n += p.length; }
+  const head = ascii(whole, 0, 8) === "OpusTags" ? 8 : ascii(whole, 1, 6) === "vorbis" ? 7 : 0;
+  if (!head) return null;
+  const tags: AudioTags = {};
+  readVorbisComment(whole.subarray(head), tags);
+  return clean(tags);
+}
+
+/* ---------- MP4 ---------- */
+
+/** The first `name` in a box, without its head. */
+function box(b: Uint8Array, name: string, from = 0): Uint8Array | null {
+  for (let pos = from; pos + 8 <= b.length;) {
+    let size = be32(b, pos);
+    let head = 8;
+    // The length can be too large for its place, or reach to the end.
+    if (size === 1) { size = be32(b, pos + 8) * 2 ** 32 + be32(b, pos + 12); head = 16; }
+    if (size === 0) size = b.length - pos;
+    if (size < head) return null;
+    if (ascii(b, pos + 4, 4) === name) return b.subarray(pos + head, Math.min(b.length, pos + size));
+    pos += size;
+  }
+  return null;
+}
+
+function readMp4(bytes: Uint8Array): AudioTags | null {
+  const moov = box(bytes, "moov");
+  const meta = moov && box(box(moov, "udta") ?? moov, "meta");
+  const list = meta && (box(meta, "ilst", 4) ?? box(meta, "ilst"));
+  if (!list) return null;
+  const tags: AudioTags = {};
+  const of = (name: string) => { const item = box(list, name); return item && box(item, "data"); };
+  const text = (name: string) => { const d = of(name); return d ? new TextDecoder().decode(d.subarray(8)).trim() || undefined : undefined; };
+  tags.title = text("\xa9nam");
+  tags.artist = text("\xa9ART") ?? text("aART");
+  tags.album = text("\xa9alb");
+  tags.year = text("\xa9day")?.slice(0, 4);
+  const cover = of("covr");
+  if (cover) tags.picture = { mime: be32(cover, 0) === 14 ? "image/png" : "image/jpeg", data: cover.subarray(8) };
+  return clean(tags);
+}
+
+/* ---------- WAV and AIFF ---------- */
+
+const INFO: Record<string, "title" | "artist" | "album" | "year"> = { INAM: "title", IART: "artist", IPRD: "album", ICRD: "year" };
+
+function readChunks(bytes: Uint8Array): AudioTags | null {
+  const len = ascii(bytes, 0, 4) === "RIFF" ? le32 : be32;
+  const tags: AudioTags = {};
+  for (let pos = 12; pos + 8 <= bytes.length;) {
+    const id = ascii(bytes, pos, 4);
+    const body = bytes.subarray(pos + 8, Math.min(bytes.length, pos + 8 + len(bytes, pos + 4)));
+    if (/^id3 $/i.test(id)) return readId3(body);
+    if (id === "LIST" && ascii(body, 0, 4) === "INFO") {
+      for (let at = 4; at + 8 <= body.length;) {
+        const size = le32(body, at + 4);
+        const key = INFO[ascii(body, at, 4)];
+        if (key) tags[key] ??= new TextDecoder().decode(body.subarray(at + 8, at + 8 + size)).replace(/\0.*$/s, "").trim() || undefined;
+        at += 8 + size + (size & 1);
+      }
+      tags.year = tags.year?.slice(0, 4);
+    }
+    pos += 8 + len(bytes, pos + 4) + (len(bytes, pos + 4) & 1);
+  }
+  return clean(tags);
 }
 
 /* ---------- byte helpers ---------- */

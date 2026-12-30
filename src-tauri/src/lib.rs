@@ -5,6 +5,7 @@ mod checkpoint;
 mod media;
 mod drafts;
 mod environments;
+mod library;
 mod page;
 mod project;
 mod project_new;
@@ -12,6 +13,7 @@ mod pty;
 mod pty_io;
 mod pty_sink;
 mod save;
+mod takes;
 mod update_env;
 mod watch;
 
@@ -783,6 +785,10 @@ pub fn run() {
         drafts::draft_save,
         drafts::draft_remove,
         drafts::drafts_load,
+        library::media_list,
+        takes::take_keep,
+        takes::take_list,
+        takes::take_restore,
         page::page_recovery,
         page::page_error,
         pty::pty_spawn,

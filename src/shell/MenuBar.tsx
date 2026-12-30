@@ -16,6 +16,7 @@ import { Icon } from "@ui/Icon";
 import { KbdChord } from "@ui/Kbd";
 import { useFocusReturn } from "@ui/useFocusReturn";
 import type { CommandSpec } from "@commands/registry";
+import { useSettings } from "@store/settings";
 import "./MenuBar.css";
 
 export interface MenuBarProps {
@@ -52,10 +53,12 @@ export const MenuBar = memo(function MenuBar({ commands }: MenuBarProps) {
   const [highlight, setHighlight] = useState<number>(0);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
 
+  const mode = useSettings((s) => s.settings.workspace.mode);
   /* Group commands by category in the fixed top-level order. */
   const topLevels = useMemo<TopLevel[]>(() => {
     const byCat = new Map<string, CommandSpec[]>();
     for (const c of commands) {
+      if (c.listed?.() === false) continue;
       if (!c.category) continue;
       const list = byCat.get(c.category) ?? [];
       list.push(c);
@@ -64,7 +67,9 @@ export const MenuBar = memo(function MenuBar({ commands }: MenuBarProps) {
     return TOP_LEVEL_ORDER
       .map((tl) => ({ ...tl, items: byCat.get(tl.id) ?? [] }))
       .filter((tl) => tl.items.length > 0);
-  }, [commands]);
+    // What is listed goes by the mode.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commands, mode]);
 
   /* ---- open / close helpers ---- */
   const open = openIndex !== null;

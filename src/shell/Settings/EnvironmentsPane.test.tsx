@@ -71,7 +71,7 @@ beforeEach(() => {
   localStorage.clear();
   Object.assign(host, { found: { claude: "/opt/tools/claude" }, hosts: [], asked: [] });
   useTerminal.getState().reset();
-  useSettings.getState().setMode("desktop");
+  useSettings.getState().setMode("studio");
   useSettings.getState().setTerminal({ defaultPrivilege: "user" });
 });
 afterEach(cleanup);
@@ -96,7 +96,7 @@ describe("this computer", () => {
     expect(agents.map((li) => li.textContent)).toEqual(["Claude Code/opt/tools/claude", "CodexNot installed", "Gemini CLINot installed", "OpenCodeNot installed"]);
   });
 
-  it("opens a shell, out of Desktop mode as well", async () => {
+  it("opens a shell, out of Studio mode as well", async () => {
     await open();
     fireEvent.click(screen.getByRole("button", { name: "Open terminal on this computer" }));
     expect(shells()).toHaveLength(0);

@@ -89,6 +89,12 @@ const ALIAS: Record<string, PhosphorName | "DartIcon"> = {
   "mode-audio": "MusicNotes",
   "mode-social": "Megaphone",
   "mode-storyboard": "FilmSlate",
+  "mode-model": "Cube",
+  "mode-docx": "FileDoc",
+  "file-slides": "FilePpt",
+  "file-sheet": "FileXls",
+  point: "Crosshair",
+  agents: "ChatsCircle",
 
   /* Social platforms */
   "platform-x": "XLogo",

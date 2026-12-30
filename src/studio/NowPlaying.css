@@ -1,0 +1,14 @@
+.now { position: relative; display: flex; align-items: center; height: 28px; margin-right: 4px; padding: 0 2px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-1); color: var(--text); animation: now-in 160ms var(--ease-out); }
+@keyframes now-in { from { opacity: 0; } }
+.now__go { display: flex; align-items: center; gap: 7px; min-width: 0; height: 24px; padding: 0 6px 0 2px; border-radius: var(--radius-sm); font-size: var(--size-sm); cursor: pointer; }
+.now__art { flex: none; display: grid; place-items: center; width: 20px; height: 20px; overflow: hidden; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
+.now__art img { width: 100%; height: 100%; object-fit: cover; }
+.now__name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now__btn { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-sm); color: var(--text-muted); cursor: pointer; }
+.now__btn:active { transform: scale(0.94); }
+/* The shared ring is outside, where the bar cuts it off. */
+.now button:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.now__line { position: absolute; inset: auto 0 0; height: 2px; background: var(--accent); transform: scaleX(0); transform-origin: 0 0; transition: transform 260ms linear; pointer-events: none; }
+:where(.topbar:not([data-from~="721"])) .now__name { display: none; }
+@media (hover: hover) and (pointer: fine) { .now :is(.now__go, .now__btn):hover { background: var(--surface-3); color: var(--text); } }
+@media (prefers-reduced-motion: reduce) { .now { animation: none; } .now__line { transition: none; } }
