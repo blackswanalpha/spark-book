@@ -27,6 +27,8 @@ use crate::{blocking, HostError};
 
 /// The programs that may be started.
 const AGENTS: [&str; 2] = ["claude", "codex"];
+/// The programs that may be looked for: those of src/shell/agents.ts.
+pub(crate) const KNOWN: [&str; 4] = ["claude", "codex", "gemini", "opencode"];
 const LINES_EVENT: &str = "agent://lines";
 /// Text arrives a word at a time. Sent on at this pace it still looks live,
 /// and the page draws far less often.
@@ -266,14 +268,14 @@ fn read_lines(from: impl Read) -> Vec<Line> {
 
 /// End the agent and what it started.
 #[cfg(unix)]
-fn end_group(pid: u32, force: bool) {
+pub(crate) fn end_group(pid: u32, force: bool) {
     let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
     // SAFETY: the agent leads its own session, so this group is its alone.
     unsafe { libc::killpg(pid as i32, signal) };
 }
 
 #[cfg(not(unix))]
-fn end_group(pid: u32, _force: bool) {
+pub(crate) fn end_group(pid: u32, _force: bool) {
     let mut cmd = Command::new("taskkill");
     cmd.args(["/T", "/F", "/PID", &pid.to_string()]);
     quiet(&mut cmd);
@@ -281,7 +283,7 @@ fn end_group(pid: u32, _force: bool) {
 }
 
 /// No window of its own on Windows, no terminal to ask questions on elsewhere.
-fn quiet(cmd: &mut Command) {
+pub(crate) fn quiet(cmd: &mut Command) {
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(cmd, 0x0800_0000);
     #[cfg(unix)]
@@ -388,7 +390,7 @@ fn start(
 }
 
 /// The last of what the program complained about.
-fn tail(mut from: impl Read) -> String {
+pub(crate) fn tail(mut from: impl Read) -> String {
     let mut kept: Vec<u8> = Vec::new();
     let mut buf = [0; 4096];
     while let Ok(n @ 1..) = from.read(&mut buf) {
@@ -438,7 +440,7 @@ fn shell_path() -> Option<OsString> {
 
 /// PATH as an agent gets it: the shell's, then ours, then the places the
 /// installers use. Asked for once, since it takes a shell's whole startup.
-fn search_path() -> &'static OsString {
+pub(crate) fn search_path() -> &'static OsString {
     static PATH: OnceLock<OsString> = OnceLock::new();
     PATH.get_or_init(|| {
         let mut dirs: Vec<PathBuf> = Vec::new();
@@ -459,7 +461,7 @@ fn search_path() -> &'static OsString {
     })
 }
 
-fn find_in(path: &OsString, name: &str) -> Option<PathBuf> {
+pub(crate) fn find_in(path: &OsString, name: &str) -> Option<PathBuf> {
     let names: &[&str] = if cfg!(windows) {
         &[".exe", ".cmd"]
     } else {
@@ -470,8 +472,8 @@ fn find_in(path: &OsString, name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-fn find(agent: &str) -> Result<PathBuf, HostError> {
-    if !AGENTS.contains(&agent) {
+fn find(agent: &str, among: &[&str]) -> Result<PathBuf, HostError> {
+    if !among.contains(&agent) {
         return Err(internal(format!("{agent} is not an agent")));
     }
     find_in(search_path(), agent).ok_or_else(|| HostError::NotFound { path: agent.into() })
@@ -505,7 +507,12 @@ fn book(app: &tauri::AppHandle, id: &str) -> Result<Arc<Book>, HostError> {
 /// Where `agent` is installed, or nothing.
 #[tauri::command]
 pub async fn agent_find(agent: String) -> Result<Option<String>, HostError> {
-    blocking(move || Ok(find(&agent).ok().map(|p| p.to_string_lossy().into_owned()))).await
+    blocking(move || {
+        Ok(find(&agent, &KNOWN)
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned()))
+    })
+    .await
 }
 
 /// Everything thread `id` has said so far.
@@ -529,7 +536,7 @@ pub async fn agent_start(
     let label = window.label().to_string();
     blocking(move || {
         let job = Job {
-            program: find(&agent)?,
+            program: find(&agent, &AGENTS)?,
             args,
             cwd,
             path: search_path().clone(),
@@ -783,6 +790,11 @@ mod tests {
 
     #[test]
     fn only_known_agents_start() {
-        assert!(matches!(find("sh"), Err(HostError::Internal { .. })));
+        for name in ["sh", "gemini"] {
+            assert!(matches!(
+                find(name, &AGENTS),
+                Err(HostError::Internal { .. })
+            ));
+        }
     }
 }
