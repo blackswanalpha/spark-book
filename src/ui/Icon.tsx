@@ -167,6 +167,7 @@ import {
   Archive,
   Question,
   WarningCircle,
+  HardDrives,
 } from "@phosphor-icons/react";
 import { DartIcon } from "./DartIcon";
 
@@ -329,6 +330,7 @@ const PHOSPHOR_MAP: Record<string, PhosphorComp> = {
   Archive,
   Question,
   WarningCircle,
+  HardDrives,
 };
 
 const CUSTOM_MAP: Record<string, PhosphorComp> = {

@@ -22,6 +22,7 @@
   user-select: none;
 }
 .dd-item[data-highlighted] { background: var(--accent-soft); color: var(--text); }
+.dd-item[data-disabled] { opacity: 0.45; cursor: default; }
 .dd-item.is-danger { color: var(--danger); }
 .dd-item.is-danger[data-highlighted] { background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .dd-item__icon { color: var(--text-muted); display: inline-flex; }
