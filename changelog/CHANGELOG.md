@@ -8,6 +8,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+---
+
+## [0.15.0] — 2026-12-30
+
 Studio mode takes the place of Desktop mode.
 
 ### Added
@@ -609,7 +613,8 @@ Initial public scaffolding. Usable in Vite (browser mock FS) and via Tauri when 
 - Session restore (`app_data_dir/recents.json`, window geometry) — host commands exist, renderer boot wiring is best-effort.
 - Single window, single user, local files only — no sync, no LSP/DAP, no collaboration (by design — see `explanation.md:7`).
 
-[Unreleased]: https://github.com/blackswanalpha/spark-book/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/blackswanalpha/spark-book/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.15.0
 [0.14.1]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.14.1
 [0.14.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.14.0
 [0.13.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.13.0
