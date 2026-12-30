@@ -601,6 +601,7 @@ function parsePoppedTabs(raw: string | null): PoppedTab[] | undefined {
           cwd: t.cwd,
           label: t.label,
           name: typeof t.name === "string" ? t.name : null,
+          remote: t.remote === true,
           privilege: t.privilege === "root" ? "root" : "user",
           adopt: typeof t.adopt === "string" ? t.adopt : undefined,
         }))

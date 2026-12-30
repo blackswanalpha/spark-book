@@ -20,6 +20,8 @@ import { useExplorer } from "@store/explorer";
 import { getSettings } from "@store/settings";
 import {
   cleanName,
+  keptName,
+  restarted,
   closeSession as removeSession,
   createSession,
   cycleFrom,
@@ -45,6 +47,8 @@ export interface RestoredTab {
   label: string;
   /** The name the user gave the tab, if any. */
   name?: string | null;
+  /** The name is that of another machine. */
+  remote?: boolean;
   /** The live host session to take over. */
   adopt?: string;
 }
@@ -56,6 +60,8 @@ export interface NewSessionOptions {
   initialInput?: string;
   /** Instead of the one in Settings. */
   privilege?: PtyPrivilege;
+  /** `initialInput` goes to another machine, and `name` is its name. */
+  remote?: boolean;
   /** Show this live host session, and start no shell. */
   adopt?: Pick<PtySessionInfo, "id" | "privilege">;
 }
@@ -268,6 +274,7 @@ export const useTerminal = create<TerminalState>((set) => ({
         name: cleanName(opts?.name),
         initialInput: opts?.initialInput,
         ...(opts?.privilege && { privilege: opts.privilege }),
+        ...(opts?.remote && { remote: true }),
         ...(opts?.adopt && { adopt: opts.adopt.id, privilege: opts.adopt.privilege }),
       }),
       restoredOpen: false,
@@ -317,7 +324,7 @@ export const useTerminal = create<TerminalState>((set) => ({
   restartSession: (id) =>
     set((s) => ({
       sessions: s.sessions.map((x) =>
-        x.id === id ? { ...x, restartKey: x.restartKey + 1 } : x,
+        x.id === id ? restarted(x) : x,
       ),
       restoredOpen: false,
     })),
@@ -349,7 +356,7 @@ export const useTerminal = create<TerminalState>((set) => ({
       const sessions = tabs.map((t, i) => ({
         ...createSession(t.cwd, t.privilege, i + 1, s.nextId + i),
         label: t.label,
-        name: cleanName(t.name),
+        ...keptName(t),
         adopt: t.adopt,
       }));
       const idx = activeIndex >= 0 && activeIndex < sessions.length ? activeIndex : 0;

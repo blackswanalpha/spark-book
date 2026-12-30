@@ -33,6 +33,9 @@ export interface TerminalSession {
   liveCwd?: string;
   /** A name the user gave the tab. Wins over everything else. */
   name?: string | null;
+  /** It was opened on another machine and is named after it. The shell that
+      a restart gives this tab is on this computer, so the name ends there. */
+  remote?: boolean;
   /** Typed into the shell once it starts — a task's command line. */
   initialInput?: string;
   /** A live host session to attach to instead of spawning — set on a tab
@@ -177,4 +180,17 @@ export function tabsOfLive<T extends { adopt?: string }>(
     .filter((s) => !known.has(s.id))
     .map((s, i) => ({ cwd: s.cwd, privilege: s.privilege, label: `Terminal ${opened.length + i + 1}`, adopt: s.id }));
   return [...opened.filter((t) => live.some((s) => s.id === t.adopt)), ...started];
+}
+
+/** The session with a new shell in its place. That one is on this computer,
+    so the name of another machine goes. */
+export function restarted(s: TerminalSession): TerminalSession {
+  return { ...s, restartKey: s.restartKey + 1, ...(s.remote && { name: null, remote: false }) };
+}
+
+/** What a tab that comes back is called. It keeps the name of another
+    machine only with the shell that runs there. */
+export function keptName(t: Pick<TerminalSession, "name" | "remote" | "adopt">): Pick<TerminalSession, "name" | "remote"> {
+  if (!t.remote) return { name: cleanName(t.name) };
+  return t.adopt ? { name: cleanName(t.name), remote: true } : { name: null };
 }

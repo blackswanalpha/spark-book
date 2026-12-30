@@ -175,6 +175,14 @@ describe("captureWorkspace — terminals", () => {
     expect(tabs[0]).toEqual({ cwd: "/proj/src/deep", privilege: "user", label: "Terminal 1" });
     expect(tabs[1]).toEqual({ cwd: "/proj", privilege: "user", label: "Terminal 2", name: "server" });
   });
+
+  it("does not give a local shell the name of a machine", () => {
+    useTerminal.getState().addSession("/home/dev", { name: "Forge", initialInput: "ssh forge\r", remote: true });
+    const forge = () => useTerminal.getState().sessions.at(-1)!;
+    expect(forge().name).toBe("Forge");
+    useTerminal.getState().restartSession(forge().id);
+    expect(forge().name).toBeNull();
+  });
 });
 
 describe("restoreWorkspace", () => {

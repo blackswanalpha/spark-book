@@ -55,5 +55,6 @@ export function openOn(machine: Machine, agent?: Agent) {
     name: agent ? `${agent.name} · ${nameOf(machine)}` : nameOf(machine),
     initialInput: `${sshCommand(machine, agent?.command)}\r`,
     privilege: "user",
+    remote: true,
   });
 }

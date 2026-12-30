@@ -31,6 +31,8 @@ import {
   currentCwd,
   cycleFrom,
   displayName,
+  keptName,
+  restarted,
   sessionTooltip,
   nextActiveAfterClose,
   patchSession,
@@ -509,6 +511,7 @@ export const TerminalDrawer = memo(function TerminalDrawer() {
           privilege: s.privilege,
           label: s.label,
           name: s.name ?? null,
+          remote: s.remote,
           adopt: st?.phase === "running" ? st.id : undefined,
         };
       });
@@ -711,7 +714,7 @@ export function TerminalStandaloneInner({
     const sessions = seed.map((t, i) => ({
       ...createSession(t.cwd, t.privilege, i + 1),
       label: t.label,
-      name: cleanName(t.name),
+      ...keptName(t),
       adopt: t.adopt,
     }));
     const idx = activeIndex >= 0 && activeIndex < sessions.length ? activeIndex : 0;
@@ -806,7 +809,7 @@ export function TerminalStandaloneInner({
     setState((st) => ({
       ...st,
       sessions: st.sessions.map((s) =>
-        s.id === st.activeId ? { ...s, restartKey: s.restartKey + 1 } : s,
+        s.id === st.activeId ? restarted(s) : s,
       ),
     }));
   }, []);
