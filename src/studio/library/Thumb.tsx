@@ -39,6 +39,14 @@ function Film({ url, over, name }: { url: string; over: boolean; name: string })
     v.currentTime = from;
   };
   const arrive = () => { stop.current = null; setReady(true); };
+  // Only let go of, it keeps its memory for a while: gigabytes, when a long list
+  // is scrolled fast.
+  useEffect(() => {
+    const v = video.current;
+    if (!v) return;
+    v.src = url;
+    return () => { v.removeAttribute("src"); v.load(); };
+  }, [url]);
   useEffect(() => {
     const v = video.current;
     if (!v) return;
@@ -48,7 +56,7 @@ function Film({ url, over, name }: { url: string; over: boolean; name: string })
     <>
       {!ready && <FileIcon name={name} size={22} />}
       <video
-        ref={video} src={url} muted loop playsInline preload="metadata" tabIndex={-1} data-tall={tall || undefined} style={ready ? undefined : { opacity: 0 }}
+        ref={video} muted loop playsInline preload="metadata" tabIndex={-1} data-tall={tall || undefined} style={ready ? undefined : { opacity: 0 }}
         onLoadedMetadata={(e) => { setTall(e.currentTarget.videoHeight > e.currentTarget.videoWidth); if (Number.isFinite(e.currentTarget.duration)) setLength(e.currentTarget.duration); if (!over) rest(); }}
         onSeeked={(e) => { if (stop.current !== null) e.currentTarget.play().catch(arrive); }}
         onTimeUpdate={(e) => { if (stop.current !== null && e.currentTarget.currentTime >= stop.current) { e.currentTarget.pause(); arrive(); } }}
