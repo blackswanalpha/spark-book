@@ -2,8 +2,9 @@
 //! reached over SSH (Settings, Environments).
 //!
 //! The check signs in once with the user's own `ssh`, asks which system and
-//! which agents are there, and leaves. It never asks a question and never
-//! accepts a host key. Both are for the terminal, where the user sees them.
+//! which agents are there, and leaves. It never asks a question, and it
+//! accepts a new host key only if the user's own ssh config does. Both are for
+//! the terminal, where the user sees them.
 
 use std::io::{self, Read};
 use std::path::Path;
