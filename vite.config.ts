@@ -80,6 +80,8 @@ export default defineConfig({
       ignored: ["**/src-tauri/**"],
     },
   },
+  // They load what a file needs, in parts.
+  worker: { format: "es" },
   build: {
     target: "es2022",
     minify: !process.env.TAURI_DEBUG ? "esbuild" : false,

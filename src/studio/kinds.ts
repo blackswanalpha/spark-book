@@ -3,18 +3,21 @@
    The kinds of media the Studio knows by a file's name, how each is
    shown on the stage, and what one can ask an agent to do with it.
    ============================================================ */
+import { AUDIO_EXTENSIONS, ending, IMAGE_EXTENSIONS, MODEL_EXTENSIONS, MODEL_TEXT_EXTENSIONS, OFFICE_EXTENSIONS, VIDEO_EXTENSIONS, VIEWED_EXTENSIONS } from "@bridge/extensions";
 import type { DocMode, OpenDoc } from "@store/documents";
 
 export type Kind = "video" | "image" | "model" | "document" | "audio" | "board";
 
+/** The host lists the same (KINDS in src-tauri/src/library.rs). */
 export const KINDS: { id: Kind; label: string; icon: string; test: RegExp }[] = [
-  { id: "video", label: "Video", icon: "mode-video", test: /\.(mp4|m4v|mov|webm|mkv|avi|ogv|wmv|flv|3gp|mpe?g)$/i },
-  { id: "image", label: "Images", icon: "mode-image", test: /\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i },
-  { id: "model", label: "3D", icon: "mode-model", test: /\.(glb|gltf|obj|stl|fbx|ply)$/i },
+  { id: "video", label: "Video", icon: "mode-video", test: ending(...VIDEO_EXTENSIONS) },
+  // Icons for a website are no pictures to look at.
+  { id: "image", label: "Images", icon: "mode-image", test: ending(...IMAGE_EXTENSIONS.filter((e) => e !== "ico"), ...VIEWED_EXTENSIONS, "svg", "ai") },
+  { id: "model", label: "3D", icon: "mode-model", test: ending(...MODEL_EXTENSIONS, ...MODEL_TEXT_EXTENSIONS) },
   // Before documents: these are Markdown by their last ending.
   { id: "board", label: "Boards", icon: "mode-storyboard", test: /\.(shots\.md|post\.md|sparkanim|anim\.json)$/i },
-  { id: "document", label: "Documents", icon: "mode-docx", test: /\.(pdf|docx|md|markdown|html?)$/i },
-  { id: "audio", label: "Audio", icon: "mode-audio", test: /\.(mp3|wav|flac|ogg|oga|opus|m4a|aac|aiff?|wma|weba)$/i },
+  { id: "document", label: "Documents", icon: "mode-docx", test: ending(...OFFICE_EXTENSIONS, "pdf", "md", "markdown", "html", "htm") },
+  { id: "audio", label: "Audio", icon: "mode-audio", test: ending(...AUDIO_EXTENSIONS) },
 ];
 
 export const kindOf = (path: string): Kind | null => KINDS.find((k) => k.test.test(path))?.id ?? null;
@@ -24,7 +27,9 @@ export const nameOf = (path: string) => path.split(/[\\/]/).pop() ?? path;
     a view and an editor shows as the view. */
 export function stageMode(doc: Pick<OpenDoc, "mode" | "name">): DocMode {
   if (doc.mode === "imageedit") return "image";
-  return doc.mode === "code" && kindOf(doc.name) === "model" ? "model" : doc.mode;
+  if (doc.mode !== "code") return doc.mode;
+  // Artwork in PostScript is text to a computer only.
+  return kindOf(doc.name) === "model" ? "model" : /\.(eps|ai)$/i.test(doc.name) ? "image" : "code";
 }
 
 /** Made with the tools an agent finds on most computers. Two of a kind are

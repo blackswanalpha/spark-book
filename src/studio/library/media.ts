@@ -48,6 +48,12 @@ export const useLibrary = create<Library>((set, get) => {
   };
 });
 
+/** The file at `path` as the library has it. `modified` is for one that it does not. */
+export function useFile(path: string, modified: number): Media {
+  const known = useLibrary((s) => Object.values(s.roots).flatMap((r) => r.media ?? []).find((m) => m.path === path));
+  return known ?? { path, size: 0, modified };
+}
+
 /** The media under `root`, and what changes there. */
 export function useMedia(root: string | null): Found {
   useEffect(() => {

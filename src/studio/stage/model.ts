@@ -9,11 +9,15 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MTLLoader } from "three/examples/jsm/loaders/MTLLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
+import { ColladaLoader } from "three/examples/jsm/loaders/ColladaLoader.js";
+import { ThreeMFLoader } from "three/examples/jsm/loaders/3MFLoader.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
+import { USDLoader } from "three/examples/jsm/loaders/USDLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { extname, imageMime, readFileBase64 } from "@bridge/commands";
 import { base64ToBytes, base64ToObjectUrl } from "@lib/binary";
-import { fileOf, libOfObj, mapsInMtl, namesInGltf } from "./parts";
+import { NotShown } from "@lib/notShown";
+import { fileOf, libOfObj, mapsInDae, mapsInMtl, namesInGltf } from "./parts";
 
 export interface Model {
   object: THREE.Object3D;
@@ -60,6 +64,25 @@ function solid(geometry: THREE.BufferGeometry): THREE.Mesh {
   return new THREE.Mesh(geometry, material);
 }
 
+/** Printers have Z as up. */
+function standing<T extends THREE.Object3D>(object: T): T {
+  object.rotation.x = -Math.PI / 2;
+  return object;
+}
+
+/** One with a normal for each face, as Blender writes flat shading to USD, is
+    read as if they were for corners. Most then have none, and it looks torn. */
+function mend(mesh: THREE.Mesh): void {
+  const was = mesh.geometry as THREE.BufferGeometry;
+  const normals = was.getAttribute("normal");
+  if (!normals || Array.from({ length: normals.count }, (_, i) => normals.getX(i)).every(Number.isFinite)) return;
+  const flat = was.index ? was.toNonIndexed() : was;
+  flat.deleteAttribute("normal");
+  flat.computeVertexNormals();
+  mesh.geometry = flat;
+  if (flat !== was) was.dispose();
+}
+
 /** The names an FBX has for its pictures come out only as it is read. */
 async function parseFbx(buffer: ArrayBuffer, from: Source) {
   const read = (seen: (url: string) => void, find: (url: string) => string) => {
@@ -89,7 +112,7 @@ async function parse(path: string, bytes: Uint8Array, from: Source) {
       const { manager, missing, parts, free } = await beside(from, json ? namesInGltf(json) : []);
       if (json?.buffers?.some((b) => b.uri && missing.includes(b.uri))) {
         free();
-        throw new Error(`Its shapes are in ${missing.join(", ")}, which is not beside it.`);
+        throw new NotShown(`The shapes of this model are in ${missing.join(", ")}, which is not beside it.`);
       }
       const gltf = await new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder).parseAsync(json ? text() : buffer, "");
       return { object: gltf.scene as THREE.Object3D, clips: gltf.animations, missing, parts, free };
@@ -119,13 +142,32 @@ async function parse(path: string, bytes: Uint8Array, from: Source) {
       if (!coloured) object.traverse((o) => { if (o instanceof THREE.Mesh) o.material = plain(); });
       return { ...none, object: object as THREE.Object3D, missing, parts, free };
     }
-    case "stl": return { ...none, object: solid(new STLLoader().parse(buffer)) as THREE.Object3D };
+    case "stl": return { ...none, object: standing(solid(new STLLoader().parse(buffer))) as THREE.Object3D };
     case "ply": return { ...none, object: solid(new PLYLoader().parse(buffer)) as THREE.Object3D };
     case "fbx": {
       const { object, missing, parts, free } = await parseFbx(buffer, from);
       return { object: object as THREE.Object3D, clips: object.animations, missing, parts, free };
     }
-    default: throw new Error("This is no 3D format that sparkBook can show.");
+    case "3mf": {
+      const object = standing(new ThreeMFLoader((await beside(from, [])).manager).parse(buffer));
+      object.traverse((o) => {
+        if (o instanceof THREE.Mesh && (o.material as THREE.Material).name === THREE.Loader.DEFAULT_MATERIAL_NAME) { o.material = plain(); o.material.flatShading = true; }
+      });
+      return { ...none, object: object as THREE.Object3D };
+    }
+    case "dae": {
+      const source = text();
+      const { manager, missing, parts, free } = await beside(from, mapsInDae(source));
+      const scene = new ColladaLoader(manager).parse(source, "")?.scene;
+      if (!scene) { free(); throw new Error("no scene"); }
+      return { ...none, object: scene as THREE.Object3D, missing, parts, free };
+    }
+    case "usd":
+    case "usda":
+    case "usdc":
+    case "usdz": return { ...none, object: new USDLoader((await beside(from, [])).manager).parse(buffer) as THREE.Object3D };
+    case "blend": throw new NotShown("This is a Blender project, which only Blender can draw.", "a GLB");
+    default: throw new Error("no 3D format");
   }
 }
 
@@ -135,21 +177,24 @@ export async function loadModel(path: string, from: Source = { home: path, partA
   try {
     read = await parse(path, bytes, from);
   } catch (e) {
+    if (e instanceof NotShown) throw e;
     const why = e instanceof Error ? e.message : String(e);
-    throw new Error(/draco/i.test(why)
-      ? "It is packed with Draco, which sparkBook cannot unpack. Ask an agent to save it without Draco."
-      : `The model could not be read. ${why}`);
+    throw /draco/i.test(why)
+      ? new NotShown("This model is packed with Draco, which sparkBook cannot unpack.", "a GLB without Draco compression")
+      // What a library says is for its makers.
+      : new NotShown("This model is damaged, or of a kind that sparkBook cannot read.", "a GLB");
   }
   const { object, clips, missing, parts, free } = read;
   const meshes: THREE.Mesh[] = [];
   let triangles = 0;
   object.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
+    mend(o);
     meshes.push(o);
     const g = o.geometry as THREE.BufferGeometry;
     triangles += (g.index?.count ?? g.getAttribute("position")?.count ?? 0) / 3;
   });
-  if (!meshes.length) { free(); throw new Error("There is nothing in this model that can be drawn."); }
+  if (!meshes.length) { free(); throw new NotShown("There is nothing in this model that can be drawn.", "a GLB"); }
   return {
     object, clips, meshes, missing, parts,
     triangles: Math.round(triangles),

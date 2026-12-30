@@ -12,6 +12,8 @@ import { useDocs } from "@store/documents";
 import { Button } from "@ui/Button";
 import { DropdownContent, DropdownRoot, DropdownTrigger } from "@ui/Dropdown";
 import { Icon } from "@ui/Icon";
+import { AskForButton } from "@editor/shared/AskFor";
+import { NotShown } from "@lib/notShown";
 import { focusBox } from "../focus";
 import { useMarks } from "../marks";
 import { nameOf } from "../kinds";
@@ -50,7 +52,7 @@ export function ModelView({ path, quiet = false, version: earlier }: Props) {
   const version = useVersion(path);
   const pointing = useMarks((s) => s.pointing) && !quiet;
   const [facts, setFacts] = useState<{ triangles: number; parts: number; clips: number; missing: string[] } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ text: string; into?: string } | null>(null);
   const [turning, setTurning] = useState(false);
   const [lines, setLines] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -69,7 +71,7 @@ export function ModelView({ path, quiet = false, version: earlier }: Props) {
       let renderer: THREE.WebGLRenderer;
       try { renderer = makeRenderer(); } catch {
         model.dispose();
-        setError("This computer's web engine has no 3D graphics (WebGL) to draw it with.");
+        setError({ text: "This computer's web engine has no 3D graphics (WebGL) to draw it with." });
         return;
       }
       renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
@@ -135,7 +137,7 @@ export function ModelView({ path, quiet = false, version: earlier }: Props) {
         renderer.forceContextLoss();
         renderer.domElement.remove();
       };
-    }, (e) => { if (!gone) { setFacts(null); setError(hostErrorMessage(e)); } });
+    }, (e) => { if (!gone) { setFacts(null); setError({ text: hostErrorMessage(e), into: e instanceof NotShown ? e.into : undefined }); } });
     return () => { gone = true; undo(); };
   }, [path, version, earlier?.of, earlier?.take]);
 
@@ -223,7 +225,7 @@ export function ModelView({ path, quiet = false, version: earlier }: Props) {
   return (
     <div className="model" data-pointing={pointing || undefined}>
       <div className="model__view" ref={host} tabIndex={quiet ? undefined : 0} data-takes-keys={quiet ? undefined : ""} aria-label={quiet ? undefined : `3D model ${nameOf(path)}`} role="group" onKeyDown={onKeyDown} />
-      {error && <div className="model__error" role="alert"><p>{error}</p></div>}
+      {error && <div className="model__error" role="alert"><p>{error.text}</p>{error.into && <AskForButton what={error.into} />}</div>}
       {!facts && !error && <p className="model__wait">Opening {nameOf(path)}…</p>}
       {under && <p className="model__under">{under}</p>}
       {pointing && facts && !error && (

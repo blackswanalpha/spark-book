@@ -7,5 +7,6 @@
 .model__facts { flex: 1; display: flex; gap: 10px; min-width: 0; padding-left: 8px; font-size: var(--size-sm); color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .model__facts em { display: inline-flex; align-items: center; gap: 4px; color: var(--warning); font-style: normal; }
 .model__error, .model__wait { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center; color: var(--text-muted); }
+.model__error { justify-items: center; gap: 12px; }
 .model__error p { max-width: 46ch; }
 .model__under { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 4px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: var(--radius-pill); background: var(--accent); color: var(--accent-fg); font-size: var(--size-sm); font-weight: 500; pointer-events: none; }

@@ -209,7 +209,55 @@ describe("readTags", () => {
     expect(Array.from(tags.picture!.data)).toEqual([7, 7]);
   });
 
+  it("reads the item list of an M4A, wherever the sound is", () => {
+    const box = (name: string, ...data: number[]) => [...be32(data.length + 8), ...latin1(name), ...data];
+    const item = (name: string, type: number, data: number[]) => box(name, ...box("data", ...be32(type), ...be32(0), ...data));
+    const list = box("ilst", ...item("\xa9nam", 1, enc("Nächt")), ...item("\xa9ART", 1, enc("Lumen")), ...item("\xa9day", 1, enc("2026-03-14")), ...item("covr", 14, [1, 2, 3]));
+    const bytes = new Uint8Array([
+      ...box("ftyp", ...latin1("M4A ")), ...box("mdat", 9, 9, 9), ...box("moov", ...box("mvhd", 0), ...box("udta", ...box("meta", 0, 0, 0, 0, ...box("hdlr", 0), ...list))),
+    ]);
+    const tags = readTags(bytes)!;
+    expect(tags).toMatchObject({ title: "Nächt", artist: "Lumen", year: "2026", picture: { mime: "image/png" } });
+    expect(Array.from(tags.picture!.data)).toEqual([1, 2, 3]);
+  });
+
+  it("reads Ogg comments that go on over pages, with the cover in them", () => {
+    const mime = latin1("image/png");
+    const pic = [...be32(3), ...be32(mime.length), ...mime, ...be32(0), ...be32(1), ...be32(1), ...be32(24), ...be32(0), ...be32(600), ...new Array(600).fill(7)];
+    const comments = ["TITLE=Song", `METADATA_BLOCK_PICTURE=${btoa(String.fromCharCode(...pic))}`].map(enc);
+    const packet = [...latin1("OpusTags"), ...le32(1), 65, ...le32(comments.length), ...comments.flatMap((c) => [...le32(c.length), ...c])];
+    const page = (parts: number[], data: number[]) => [...latin1("OggS"), 0, 0, ...new Array(8).fill(0), ...le32(5), ...le32(0), ...le32(0), parts.length, ...parts, ...data];
+    const first = 255 * 2;
+    const rest = packet.length - first;
+    const bytes = new Uint8Array([
+      ...page([8], latin1("OpusHead")), ...page([255, 255], packet.slice(0, first)),
+      ...page([...new Array(Math.floor(rest / 255)).fill(255), rest % 255], packet.slice(first)),
+    ]);
+    const tags = readTags(bytes)!;
+    expect(tags.title).toBe("Song");
+    expect(tags.picture!.data).toHaveLength(600);
+  });
+
+  it("keeps the words when the cover is damaged", () => {
+    const comments = ["TITLE=Song", "METADATA_BLOCK_PICTURE=not base64!", "ARTIST=Band"].map(enc);
+    const vc = [...le32(1), 65, ...le32(comments.length), ...comments.flatMap((c) => [...le32(c.length), ...c])];
+    const tags = readTags(new Uint8Array([...latin1("fLaC"), 0x84, 0, 0, vc.length, ...vc]))!;
+    expect(tags).toMatchObject({ title: "Song", artist: "Band" });
+    expect(tags.picture).toBeUndefined();
+  });
+
+  it("reads WAV and AIFF, with ID3 or the list of the format", () => {
+    const id3 = [...id3v23([["TIT2", [3, ...enc("Tagged")]]])];
+    const aiff = new Uint8Array([...latin1("FORM"), ...be32(0), ...latin1("AIFF"), ...latin1("SSND"), ...be32(3), 1, 2, 3, 0, ...latin1("ID3 "), ...be32(id3.length), ...id3]);
+    expect(readTags(aiff)?.title).toBe("Tagged");
+    const info = [...latin1("INFO"), ...latin1("INAM"), ...le32(5), ...latin1("Wave"), 0, 0, ...latin1("IART"), ...le32(2), ...latin1("Me")];
+    const wav = new Uint8Array([...latin1("RIFF"), ...le32(0), ...latin1("WAVE"), ...latin1("LIST"), ...le32(info.length), ...info]);
+    expect(readTags(wav)).toMatchObject({ title: "Wave", artist: "Me" });
+  });
+
   it("returns null for untagged or truncated input instead of throwing", () => {
+    for (const head of ["OggS", "RIFF", "FORM"]) expect(readTags(new Uint8Array([...latin1(head), 1, 2, 3]))).toBeNull();
+    expect(readTags(new Uint8Array([0, 0, 0, 8, ...latin1("ftyp"), 0, 0, 0, 0, 0, 0, 0, 0]))).toBeNull();
     expect(readTags(new Uint8Array([0xff, 0xfb, 0x90, 0x00]))).toBeNull();
     const truncated = id3v23([["TIT2", [3, ...enc("Cut")]]]).subarray(0, 14);
     expect(() => readTags(truncated)).not.toThrow();
@@ -247,6 +295,9 @@ describe("prefs", () => {
 describe("describeMediaError", () => {
   it("names the format when the engine cannot play it", () => {
     expect(describeMediaError(4, "/x/clip.mkv").title).toBe("This MKV file cannot be played here.");
+    // An agent is asked for a copy only where another format would help.
+    expect([1, 2, 3, 4].map((c) => !!describeMediaError(c, "/x/clip.mkv").format)).toEqual([false, false, true, true]);
+    expect(describeMediaError(4, "/x/clip.mov", { unfinished: true } as never).format).toBeUndefined();
     expect(describeMediaError(2, "/x/clip.mp4").title).toMatch(/could not be read/);
   });
 });

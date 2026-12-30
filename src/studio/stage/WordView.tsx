@@ -5,7 +5,9 @@
 import { useEffect, useRef, useState } from "react";
 import { renderAsync } from "docx-preview";
 import { hostErrorMessage } from "@bridge/checkpoint";
-import { openUrl, readFileBase64 } from "@bridge/commands";
+import { extname, openUrl, readFileBase64 } from "@bridge/commands";
+import { AskForButton } from "@editor/shared/AskFor";
+import { NotShown } from "@lib/notShown";
 import { base64ToBytes } from "@lib/binary";
 import { useDocs } from "@store/documents";
 import { nameOf } from "../kinds";
@@ -14,10 +16,18 @@ import "./WordView.css";
 
 const MARGIN = 48;
 
+/** Office files that open here only to say what they are. */
+const NOT_SHOWN: Record<string, string> = {
+  doc: "Word documents from before 2007", pages: "Pages documents", epub: "EPUB books", odt: "OpenDocument texts", ppt: "PowerPoint decks", pptx: "PowerPoint decks", odp: "OpenDocument decks",
+  xls: "Excel sheets", xlsx: "Excel sheets", ods: "OpenDocument sheets",
+};
+
 let made = 0;
 /** The pages of a document. Its styles go by class, so every one gets a name
     of its own: two on screen would dress each other. */
 export async function wordPages(path: string): Promise<HTMLElement> {
+  const other = NOT_SHOWN[extname(path)];
+  if (other) throw new NotShown(`sparkBook cannot show ${other}.`, "a PDF");
   const bytes = base64ToBytes(await readFileBase64(path));
   if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error("This is not a Word document, or it is locked with a password.");
   const styles = document.createElement("div");
@@ -39,7 +49,7 @@ export function WordView({ path }: { path: string }) {
   const scroll = useRef<HTMLDivElement>(null);
   const pages = useRef<HTMLDivElement>(null);
   const version = useVersion(path);
-  const [state, setState] = useState<"wait" | "ready" | { error: string }>("wait");
+  const [state, setState] = useState<"wait" | "ready" | { error: string; into?: string }>("wait");
 
   useEffect(() => {
     let gone = false;
@@ -50,7 +60,7 @@ export function WordView({ path }: { path: string }) {
       // without an empty page between them.
       pages.current!.replaceChildren(all);
       setState("ready");
-    })().catch((e) => { if (!gone) { pages.current?.replaceChildren(); setState({ error: hostErrorMessage(e) }); } });
+    })().catch((e) => { if (!gone) { pages.current?.replaceChildren(); setState({ error: hostErrorMessage(e), into: e instanceof NotShown ? e.into : undefined }); } });
     return () => { gone = true; };
   }, [path, version]);
 
@@ -86,7 +96,7 @@ export function WordView({ path }: { path: string }) {
       }}
     >
       {state === "wait" && <p className="wordv__note">Opening {nameOf(path)}…</p>}
-      {typeof state === "object" && <p className="wordv__note" role="alert">{state.error}</p>}
+      {typeof state === "object" && <div className="wordv__note" role="alert"><p>{state.error}</p>{state.into && <AskForButton what={state.into} />}</div>}
       <div ref={pages} />
     </div>
   );

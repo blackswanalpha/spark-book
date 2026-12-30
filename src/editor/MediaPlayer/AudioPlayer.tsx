@@ -258,7 +258,7 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
       {snap.waiting && !error && <div className="mp-spinner mp-spinner--corner" role="status" aria-label="Loading" />}
       <BezelView bezel={t.bezel} />
       {error && (
-        <ErrorPanel {...error} onRetry={src.reload} onOpenExternal={openExternal} />
+        <ErrorPanel {...error} into={error.format ? "an MP3" : undefined} onRetry={src.reload} onOpenExternal={openExternal} />
       )}
       </div>
       {desk.open && (

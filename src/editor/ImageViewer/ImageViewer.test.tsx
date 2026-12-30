@@ -15,7 +15,11 @@ vi.stubGlobal("URL", Object.assign(URL, {
   revokeObjectURL: vi.fn(),
 }));
 
+const picture = vi.hoisted(() => ({ decodedUrl: vi.fn(async (..._: unknown[]) => "blob:decoded") }));
+vi.mock("@lib/picture", () => picture);
+
 import { useDocs } from "@store/documents";
+import { AskFor } from "../shared/onlyLook";
 import { ImageViewer } from "./index";
 
 /* 1×1 transparent PNG. */
@@ -67,11 +71,34 @@ describe("ImageViewer", () => {
     expect(useDocs.getState().docs[id].dirty).toBe(false);
   });
 
+  it("reads a picture itself when the engine cannot", async () => {
+    const id = openImage("poster.tiff");
+    render(<ImageViewer docId={id} />);
+    fireEvent.error(screen.getByAltText("poster.tiff"));
+    await vi.waitFor(() => expect(screen.getByAltText("poster.tiff").getAttribute("src")).toBe("blob:decoded"));
+    expect(picture.decodedUrl).toHaveBeenCalledWith(expect.any(Uint8Array), "/poster.tiff", expect.any(AbortSignal));
+    // Only once: what it made can fail as well.
+    fireEvent.error(screen.getByAltText("poster.tiff"));
+    expect(screen.getByText(/this picture is damaged/i)).toBeTruthy();
+    expect(picture.decodedUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why a picture cannot be shown, and has an agent make one that can", async () => {
+    picture.decodedUrl.mockRejectedValueOnce(new Error("sparkBook cannot show HEIC photos."));
+    const ask = vi.fn();
+    const id = openImage("photo.heic");
+    render(<AskFor.Provider value={ask}><ImageViewer docId={id} /></AskFor.Provider>);
+    fireEvent.error(screen.getByAltText("photo.heic"));
+    expect(await screen.findByText("sparkBook cannot show HEIC photos.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Ask an agent for a PNG" }));
+    expect(ask).toHaveBeenCalledWith("a PNG");
+  });
+
   it("reports bytes that are not an image rather than rendering nothing", () => {
     const id = useDocs.getState().open({
       name: "broken.png", path: "/broken.png", mode: "image", raw: "not-base64!!!",
     });
     render(<ImageViewer docId={id} />);
-    expect(screen.getByText(/could not be read as an image/i)).toBeTruthy();
+    expect(screen.getByText(/this picture is damaged/i)).toBeTruthy();
   });
 });

@@ -1,8 +1,12 @@
 .thumb { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border-radius: var(--radius-sm); background: var(--surface-3); color: var(--text-muted); }
 .thumb > :is(img, video) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.thumb > img[data-kind="model"] { object-fit: contain; }
+/* All of a poster and of a film for phones, and not a strip from the middle. */
+.thumb > :is(img[data-kind="model"], [data-tall]) { object-fit: contain; }
 .thumb > img[data-kind="document"] { object-position: top; }
 .thumb__wave { position: absolute; inset: 18% 10%; width: 80%; height: 64%; fill: var(--accent); }
+/* A cover is square. The sound has what is left beside it. */
+.thumb > .thumb__cover { width: 62.5%; object-position: top; }
+.thumb__cover + .thumb__wave { inset: 26% 6% 26% 67%; width: 27%; height: 48%; }
 /* Paper in every theme, like the pages on the stage. */
 :is(.thumb__word, .thumb__text) { position: absolute; inset: 0; overflow: hidden; background: #fff; color: #1b1b1f; pointer-events: none; }
 .thumb__word > .word { position: absolute; top: 0; left: 0; transform-origin: 0 0; }

@@ -18,6 +18,8 @@ import { ADAPTERS } from "../agents";
 import { Director } from "./director/Director";
 import { focusBox, focusStage } from "./focus";
 import { DIRECTOR_DEFAULT, DIRECTOR_MAX, DIRECTOR_MIN, toggleDirector, useStudio } from "./layout";
+import { NowPlaying } from "./NowPlaying";
+import { useSound } from "./sound";
 import { Stage } from "./stage/Stage";
 import { clock, useTakes, useTakesOf } from "./takes";
 import "./Studio.css";
@@ -88,6 +90,7 @@ export const Studio = memo(function Studio({ doc, tabs, surfaceRef }: { doc: Ope
   useWidthSteps(row, [WIDE]);
   const open = useStudio((s) => s.director);
   const width = useStudio((s) => s.width);
+  const sound = useSound((s) => s.id !== null);
   // The keyboard does not stay in a panel that was put away.
   const was = useRef(open);
   useEffect(() => {
@@ -100,7 +103,7 @@ export const Studio = memo(function Studio({ doc, tabs, surfaceRef }: { doc: Ope
       <News />
       {tabs}
       <div className="studio__row" ref={row} data-staged={doc ? "" : undefined} style={{ "--director": `${width}px` } as React.CSSProperties}>
-        {doc && <Stage doc={doc} surfaceRef={surfaceRef} />}
+        {(doc || sound) && <Stage doc={doc} surfaceRef={surfaceRef} />}
         {doc && open && <Divider row={row} />}
         <Director docked={doc !== null} hidden={doc !== null && !open} />
       </div>
@@ -130,10 +133,11 @@ function Versions({ path }: { path: string }) {
 export const StudioTools = memo(function StudioTools({ doc }: { doc: OpenDoc | null }) {
   const open = useStudio((s) => s.director);
   const needed = useThreads((s) => s.threads.some((t) => !t.settled && t.stand === "waiting"));
-  if (!doc) return null;
   const calls = needed && !open;
   return (
     <div className="studio__tools">
+      <NowPlaying front={doc?.id ?? null} />
+      {doc && <>
       {doc.path && <Versions path={doc.path} />}
       <button
         type="button" className="topbar__btn" aria-pressed={open}
@@ -143,6 +147,7 @@ export const StudioTools = memo(function StudioTools({ doc }: { doc: OpenDoc | n
         <Icon name="agents" size={16} />
         {calls && <i className="studio__calls" />}
       </button>
+      </>}
     </div>
   );
 });

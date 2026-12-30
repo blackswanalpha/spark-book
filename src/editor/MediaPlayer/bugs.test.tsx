@@ -453,3 +453,33 @@ it("measures every width its stylesheet asks about, on the element it asks", asy
   }
   width.mockRestore();
 });
+
+describe("the media keys", () => {
+  it("stay with a song that plays on when a film beside it goes", async () => {
+    const handlers: Record<string, unknown> = {};
+    const session = { metadata: null as { title: string } | null, playbackState: "none", setActionHandler: (name: string, fn: unknown) => { handlers[name] = fn; } };
+    vi.stubGlobal("MediaMetadata", class { constructor(of: object) { Object.assign(this, of); } });
+    Object.defineProperty(navigator, "mediaSession", { value: session, configurable: true });
+    try {
+      const song = await mount(open("song.mp3", "audio"));
+      const el = document.querySelector("audio")!;
+      fake(el).paused = false;
+      fireEvent(el, new Event("play"));
+      expect(session.metadata?.title).toContain("song");
+      // A film that is only looked at does not take them from it.
+      const film = await mount(open("film.mp4"));
+      expect(session.metadata?.title).toContain("song");
+      const picture = document.querySelector("video")!;
+      fake(picture).paused = false;
+      fireEvent(picture, new Event("play"));
+      expect(session.metadata?.title).toContain("film");
+      film.unmount();
+      expect(session.metadata?.title).toContain("song");
+      expect(handlers.pause).toBeTypeOf("function");
+      song.unmount();
+      expect([session.metadata, session.playbackState, handlers.pause]).toEqual([null, "none", null]);
+    } finally {
+      delete (navigator as { mediaSession?: unknown }).mediaSession;
+    }
+  });
+});

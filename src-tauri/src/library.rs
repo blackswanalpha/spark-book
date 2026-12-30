@@ -22,11 +22,16 @@ const SKIP: [&str; 9] = [
     "node_modules", "bower_components", "vendor", "target", "build", "dist", "venv", "__pycache__", "Pods",
 ];
 
-const KINDS: [&str; 45] = [
-    "mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv", "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "svg",
-    "mp3", "wav", "flac", "ogg", "oga", "opus", "m4a", "aac", "aif", "aiff", "wma", "weba", "glb", "gltf", "obj",
-    "stl", "fbx", "ply", "pdf", "docx", "html", "htm", "md", "markdown", "sparkanim", "wmv", "flv", "3gp", "mpg",
-    "mpeg",
+/// As the kinds of `src/studio/kinds.ts`, which a test there holds this to.
+const KINDS: &[&str] = &[
+    "mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv", "wmv", "flv", "3gp", "mpg", "mpeg", "m2ts", "vob", "mxf", //
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "svg", "tif", "tiff", "psd", "psb", "tga", "exr",
+    "hdr", "heic", "heif", "jxl", "jp2", "j2k", "eps", "ai", "dng", "cr2", "cr3", "nef", "arw", "raf",
+    "orf", "rw2", //
+    "mp3", "wav", "flac", "ogg", "oga", "opus", "m4a", "m4b", "aac", "aif", "aiff", "wma", "weba", "mka", "mp2",
+    "ac3", "au", "wv", "mid", "midi", "caf", //
+    "glb", "gltf", "obj", "stl", "fbx", "ply", "3mf", "dae", "usdz", "usda", "usdc", "usd", "blend", //
+    "pdf", "docx", "doc", "odt", "pages", "epub", "pptx", "ppt", "odp", "xlsx", "xls", "ods", "html", "htm", "md", "markdown", "sparkanim",
 ];
 
 #[derive(Debug, Serialize)]

@@ -13,6 +13,7 @@ import { create } from "zustand";
 import type { Document } from "@ir/types";
 import { newId } from "@ir/ids";
 import { readFile, readFileBase64, writeFile, writeFileBase64, saveFileDialog, copyPath } from "@bridge/commands";
+import { ending, VIEWED_EXTENSIONS } from "@bridge/extensions";
 import type { DialogFilter } from "@bridge/commands";
 import { LOOSE_ID } from "./projectKey";
 import { noteRecent } from "./recents";
@@ -41,7 +42,7 @@ export type DocMode =
   | "audio"
   /** 3D model, to look at. */
   | "model"
-  /** Word document, to look at. */
+  /** Word document, to look at. Other office files say here what they are. */
   | "docx";
 
 /** Modes whose `raw` holds base64-encoded bytes rather than UTF-8 text. */
@@ -75,6 +76,8 @@ export interface OpenDoc {
   scrollTop: number;
 }
 
+const VIEWED = ending(...VIEWED_EXTENSIONS);
+
 /** True when documents in `mode` are stored as base64 bytes. */
 export function isBinaryMode(mode: DocMode): boolean {
   return BINARY_MODES.includes(mode);
@@ -95,7 +98,7 @@ const SVG_ROOT = /^\s*(?:<\?xml[^>]*>\s*|<!DOCTYPE[^>]*>\s*|<!--(?:(?!-->)[\s\S]
  */
 export function switchableModes(doc: Pick<OpenDoc, "mode" | "binary" | "raw" | "name">): DocMode[] {
   if (isStreamMode(doc.mode) || doc.mode === "pdf") return [doc.mode];
-  if (doc.binary) return ["image", "imageedit"];
+  if (doc.binary) return VIEWED.test(doc.name) ? ["image"] : ["image", "imageedit"];
   if (doc.mode === "animation" || /\.(sparkanim|anim\.json)$/i.test(doc.name)) return ["animation", "code"];
   // Rich text is left out: it does not keep front matter.
   if (/\.post\.md$/i.test(doc.name)) return ["social", "markdown", "code"];

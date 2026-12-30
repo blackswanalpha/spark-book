@@ -110,7 +110,7 @@ function Side({ path, page, version, onCount, was }: SideProps) {
   const url = useMediaUrl(kind === "audio" ? path : null, version);
   if (kind === "model") return <ModelView path={path} quiet version={was} />;
   if (/\.docx$/i.test(path)) return <WordView path={path} />;
-  if (/\.pdf$/i.test(path)) return <PdfSide path={path} page={page} version={version} onCount={onCount} />;
+  if (/\.(pdf|ai)$/i.test(path)) return <PdfSide path={path} page={page} version={version} onCount={onCount} />;
   if (kind === "audio") return <div className="compare__media">{url ? <audio controls src={url} /> : url === false && <p className="compare__none" role="alert">This version could not be read.</p>}</div>;
   if (/\.(md|markdown)$/i.test(path)) return <TextSide path={path} version={version} />;
   return <p className="compare__none">This kind of file cannot be shown side by side. You can still go back to this version.</p>;

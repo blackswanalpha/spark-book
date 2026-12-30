@@ -18,7 +18,13 @@ Studio mode takes the place of Desktop mode.
 - **What an agent made shows in its answer.** Each film, picture, model or document is there to click, and **Compare** holds it against what was there before.
 - **Versions.** Before each request the app keeps a copy of the file on the stage, the files you mark or name, and the newest media of the project (up to 40 files and 256 MB). What the agent made is kept after its answer. Look at an old version next to the new one, and go back to it. There is room for 20 versions of a file and 6 GB in all, and a file over 2 GB is not kept.
 - **Media of the project in the sidebar**, with pictures of films, models, documents and sound, and a filter for each kind.
-- **Word documents and 3D models open in Terminal mode too**, to look at.
+- **Posters and pictures from other programs show**: Photoshop (PSD and PSB), TIFF, Targa, OpenEXR, HDR, and AVIF where the system does not show it. sparkBook never writes over the ones it only shows. The colours of a CMYK file come close to print, without its own profile.
+- **Whole posters in the media list**, from small copies, so a folder of print files stays light.
+- **Music plays on while you look at other files.** A small player at the top of Studio has its title and cover, pause, stop and the way back to it. It gives way to a film that you play with sound.
+- **More sound and film opens**, where the system can play it: M4B, MKA, MP2, AC-3, AU, WavPack, MIDI, VOB, M2TS and MXF. Titles and covers now come from M4A, Ogg, Opus, WAV and AIFF as well.
+- **More 3D opens on the stage**: USD (USDZ, USDA and USDC), 3MF and Collada.
+- **A file that cannot be shown says so, and an agent can make one that can.** HEIC, JPEG XL, JPEG 2000, camera raw, EPS, CAF, Blender projects, slides, sheets, books and older documents are in the list, with a button that writes the request for you.
+- **Word documents, 3D models and the pictures above open in Terminal mode too**, to look at.
 
 ### Changed
 

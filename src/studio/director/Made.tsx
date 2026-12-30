@@ -4,13 +4,12 @@
    against what was there before.
    ============================================================ */
 import { memo, useState } from "react";
-import type { Media } from "@bridge/library";
 import { useDocs } from "@store/documents";
 import { filesOf, type Turn } from "../../agents/thread";
 import { FileName } from "../library/FileName";
 import { Thumb } from "../library/Thumb";
 import { putOnStage } from "../library/Tile";
-import { useLibrary } from "../library/media";
+import { useFile } from "../library/media";
 import { nameOf } from "../kinds";
 import { turnKey, useResults } from "../results";
 import { useTakes, useTakesOf } from "../takes";
@@ -19,8 +18,7 @@ import { useTakes, useTakesOf } from "../takes";
 const MOST = 8;
 
 function One({ path, turn }: { path: string; turn: Turn }) {
-  const known = useLibrary((s) => Object.values(s.roots).flatMap((r) => r.media ?? []).find((m) => m.path === path));
-  const file: Media = known ?? { path, size: 0, modified: turn.end ?? turn.start };
+  const file = useFile(path, turn.end ?? turn.start);
   const onStage = useDocs((s) => (s.active ? s.docs[s.active]?.path === path : false));
   // As it was when this turn began.
   const before = useTakesOf(path).find((t) => t.at <= turn.start + 2000);

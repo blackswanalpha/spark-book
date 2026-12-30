@@ -23,7 +23,7 @@ export const MODE_LABELS: Record<DocMode, string> = {
   video: "Video",
   audio: "Audio",
   model: "3D model",
-  docx: "Word document",
+  docx: "Document",
 };
 
 /** The modes that edit text by line and column. */

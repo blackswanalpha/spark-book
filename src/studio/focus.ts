@@ -8,4 +8,4 @@ function focusFirst(selector: string, tries: number) {
   else if (tries > 0) setTimeout(() => focusFirst(selector, tries - 1), 50);
 }
 export const focusBox = () => void setTimeout(() => focusFirst(".director:not([hidden]) .composer textarea", 2));
-export const focusStage = () => void setTimeout(() => focusFirst(".stage [data-takes-keys]", 30));
+export const focusStage = () => void setTimeout(() => focusFirst(".stage > :not([hidden]) [data-takes-keys], .stage > [data-takes-keys], .stage > [data-sound]:not([hidden]) > [tabindex]", 30));

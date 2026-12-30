@@ -4,7 +4,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 vi.mock("@bridge/commands", async (importOriginal) => {
-  // pickMode / isBinaryPath are pure; only the host reads are faked.
+  // pickMode is pure; only the host reads are faked.
   const actual = await importOriginal<typeof import("@bridge/commands")>();
   return {
     ...actual,
@@ -109,6 +109,34 @@ describe("openPath", () => {
     mockedReadFile.mockRejectedValueOnce({ kind: "NotFound", path: "/gone.md" });
     await expect(openPath("/gone.md")).rejects.toMatchObject({ kind: "NotFound" });
     expect(useDocs.getState().order).toHaveLength(0);
+  });
+});
+
+describe("openPath — names that say too little", () => {
+  const binary = (p: string) => mockedReadFile.mockImplementationOnce(async () => { throw { kind: "NotUtf8", path: p }; });
+  it("opens as text what is text, as artwork in PostScript", async () => {
+    for (const p of ["/logo.eps", "/scan.hdr", "/roads.mid", "/export.xls", "/scene.usd"]) {
+      const { id, mode } = await openPath(p);
+      expect(mode).toBe("code");
+      expect(doc(id)).toMatchObject({ raw: `text:${p}`, binary: false });
+    }
+    expect(mockedReadBase64).not.toHaveBeenCalled();
+  });
+  it("opens the rest by its name", async () => {
+    for (const [p, as] of [["/logo.eps", "image"], ["/sky.hdr", "image"], ["/tune.mid", "audio"], ["/old.doc", "docx"], ["/ship.usd", "model"], ["/art.ai", "pdf"]]) {
+      binary(p);
+      expect((await openPath(p)).mode).toBe(as);
+    }
+    // These can be made of plain letters.
+    mockedReadFile.mockResolvedValueOnce("%PDF-1.4 …");
+    expect((await openPath("/plain.ai")).mode).toBe("pdf");
+    mockedReadFile.mockResolvedValueOnce("#?RADIANCE\n…");
+    expect((await openPath("/plain.hdr")).mode).toBe("image");
+  });
+  it("still says that a file is gone", async () => {
+    binary("/gone.eps");
+    mockedReadBase64.mockRejectedValueOnce({ kind: "NotFound", path: "/gone.eps" });
+    await expect(openPath("/gone.eps")).rejects.toMatchObject({ kind: "NotFound" });
   });
 });
 

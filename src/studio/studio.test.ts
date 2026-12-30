@@ -25,12 +25,13 @@ import { announceChange, onFileChanged } from "@bridge/events";
 import { useDocs } from "@store/documents";
 import { useThreads, type ThreadInfo } from "@store/threads";
 import type { Step, Turn } from "../agents/thread";
-import { asksFor, kindOf, stageMode } from "./kinds";
+import host_kinds from "../../src-tauri/src/library.rs?raw";
+import { asksFor, kindOf, KINDS, stageMode } from "./kinds";
 import { sayArea, splitMarks, stamp, useMarks, withMarks, type Mark } from "./marks";
 import { writtenBy } from "./results";
 import { mayChange, prepare, prepareAgain } from "./send";
 import { areaOf, markOf, pictureOf, shareAt, type Target } from "./stage/point";
-import { mapsInMtl, partsOf } from "./stage/parts";
+import { mapsInDae, mapsInMtl, partsOf } from "./stage/parts";
 import { clock, goBackTo, useTakes, useTakesOf } from "./takes";
 
 describe("kinds", () => {
@@ -38,9 +39,21 @@ describe("kinds", () => {
     expect(["a.MP4", "b.webp", "c.glb", "d.docx", "e.shots.md", "f.md", "g.wav", "h.ts"].map(kindOf))
       .toEqual(["video", "image", "model", "document", "board", "document", "audio", null]);
   });
+  it("knows the same files as the host", () => {
+    const listed = [...host_kinds.match(/const KINDS[^;]*;/)![0].matchAll(/"(\w+)"/g)].map((m) => m[1]).sort();
+    const known = KINDS.flatMap((k) => k.test.source.match(/\((.*)\)/)?.[1].split("|") ?? []).filter((e) => /^\w+$/.test(e));
+    expect(listed).toEqual([...new Set([...known, "sparkanim"])].sort());
+  });
+  it("leaves alone what only looks like media", () => {
+    // TypeScript, and private keys.
+    expect(["a.ts", "a.mts", "server.key", "favicon.ico"].map(kindOf)).toEqual([null, null, null, null]);
+  });
   it("shows a model that opens as text as a model", () => {
     expect(stageMode({ mode: "code", name: "ship.gltf" })).toBe("model");
+    expect(["a.usda", "a.usd", "a.dae"].map((name) => stageMode({ mode: "code", name }))).toEqual(["model", "model", "model"]);
     expect(stageMode({ mode: "code", name: "ship.ts" })).toBe("code");
+    // Artwork that is text to a computer.
+    expect(stageMode({ mode: "code", name: "logo.eps" })).toBe("image");
     expect(stageMode({ mode: "imageedit", name: "a.png" })).toBe("image");
   });
   it("has something to ask for every kind", () => {
@@ -186,6 +199,7 @@ describe("what is kept before a message goes", () => {
     await prepare("Brush the metal", "/p");
     expect(host.calls).toEqual(["keep /p/m/ship hull.bin", "keep /p/m/tex/wood.png", "keep /p/m/ship.gltf"]);
     expect(await partsOf("/p/ship.glb")).toEqual([]);
+    expect(mapsInDae('<image id="i"><init_from>tex/oak.png</init_from></image><surface><init_from>i</init_from></surface>')).toEqual(["tex/oak.png"]);
     expect(mapsInMtl("newmtl a\nmap_Kd -s 1 1 1 wood.png\n bump grain.png")).toEqual(["wood.png", "grain.png"]);
   });
 });

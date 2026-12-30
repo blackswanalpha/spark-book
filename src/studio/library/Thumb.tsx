@@ -7,7 +7,7 @@ import type { Media } from "@bridge/library";
 import { FileIcon } from "@ui/FileIcon";
 import { formatLength } from "@/content/shots";
 import { kindOf, nameOf } from "../kinds";
-import { stillOf, useMediaUrl, type Still } from "./thumbs";
+import { isRare, stillOf, useMediaUrl, type Still } from "./thumbs";
 import "./Thumb.css";
 
 function useInSight() {
@@ -22,10 +22,11 @@ function useInSight() {
   return { ref, seen };
 }
 
-function Film({ url, over }: { url: string; over: boolean }) {
+function Film({ url, over, name }: { url: string; over: boolean; name: string }) {
   const video = useRef<HTMLVideoElement>(null);
   const [length, setLength] = useState<number | null>(null);
   const [ready, setReady] = useState(false);
+  const [tall, setTall] = useState(false);
   // Where it is to stop, while it goes there.
   const stop = useRef<number | null>(null);
   // The first frame is often black. WebKitGTK paints about every second frame
@@ -45,9 +46,10 @@ function Film({ url, over }: { url: string; over: boolean }) {
   }, [over]);
   return (
     <>
+      {!ready && <FileIcon name={name} size={22} />}
       <video
-        ref={video} src={url} muted loop playsInline preload="metadata" tabIndex={-1} style={ready ? undefined : { opacity: 0 }}
-        onLoadedMetadata={(e) => { if (Number.isFinite(e.currentTarget.duration)) setLength(e.currentTarget.duration); if (!over) rest(); }}
+        ref={video} src={url} muted loop playsInline preload="metadata" tabIndex={-1} data-tall={tall || undefined} style={ready ? undefined : { opacity: 0 }}
+        onLoadedMetadata={(e) => { setTall(e.currentTarget.videoHeight > e.currentTarget.videoWidth); if (Number.isFinite(e.currentTarget.duration)) setLength(e.currentTarget.duration); if (!over) rest(); }}
         onSeeked={(e) => { if (stop.current !== null) e.currentTarget.play().catch(arrive); }}
         onTimeUpdate={(e) => { if (stop.current !== null && e.currentTarget.currentTime >= stop.current) { e.currentTarget.pause(); arrive(); } }}
       />
@@ -74,20 +76,30 @@ function WordPage({ pages }: { pages: HTMLElement }) {
   return <span className="thumb__word" ref={ref} />;
 }
 
-function Drawn({ file }: { file: Media }) {
+/** A picture of this size on disk can be a poster of 200 MB on screen. */
+const LARGE = 512 << 10;
+
+/** Null while it is drawn, and when it cannot be. */
+export function useStill(file: Media): Still | null {
   const [still, setStill] = useState<Still | null>(null);
   useEffect(() => {
     let gone = false;
     void stillOf(file.path, file.modified, file.size).then((s) => { if (!gone) setStill(s); });
     return () => { gone = true; };
   }, [file.path, file.modified, file.size]);
+  return still;
+}
+
+function Drawn({ file }: { file: Media }) {
+  const still = useStill(file);
   if (!still) return <FileIcon name={nameOf(file.path)} size={22} />;
-  if (still.kind === "picture") return <img src={still.url} alt="" draggable={false} data-kind={kindOf(file.path)} />;
+  if (still.kind === "picture") return <img src={still.url} alt="" draggable={false} data-kind={kindOf(file.path)} data-tall={still.tall || undefined} />;
   if (still.kind === "word") return <WordPage pages={still.pages} />;
   if (still.kind === "text") return <span className="thumb__text"><b>{still.title}</b>{still.text}</span>;
   const top = Math.max(...still.bars, 0.01);
   return (
     <>
+      {still.cover && <img className="thumb__cover" src={still.cover} alt="" draggable={false} />}
       <svg className="thumb__wave" viewBox={`0 0 ${still.bars.length * 3} 60`} preserveAspectRatio="none">
         {still.bars.map((b, i) => { const h = Math.max(2, (b / top) * 56); return <rect key={i} x={i * 3 + 0.5} y={30 - h / 2} width={2} height={h} />; })}
       </svg>
@@ -101,14 +113,18 @@ export const Thumb = memo(function Thumb({ file, over = false }: { file: Media; 
   const { ref, seen } = useInSight();
   const kind = kindOf(file.path);
   const moving = kind === "video";
-  const url = useMediaUrl(seen && (moving || kind === "image") ? file.path : null, file.modified);
   const [broken, setBroken] = useState(false);
-  useEffect(() => setBroken(false), [url]);
+  const [tall, setTall] = useState(false);
+  // These the engine shows by itself. A drawn GIF would stand still.
+  const plain = kind === "image" && !broken && !/\.ai$/i.test(file.path) && (/\.(gif|svg)$/i.test(file.path) || (file.size < LARGE && !isRare(file.path)));
+  const url = useMediaUrl(seen && (moving || plain) ? file.path : null, file.modified);
+  useEffect(() => setBroken(false), [file.path, file.modified]);
   return (
     <span className="thumb" ref={ref} aria-hidden>
-      {!seen || broken ? <FileIcon name={nameOf(file.path)} size={22} />
-        : moving ? url && <Film url={url} over={over} />
-        : kind === "image" ? url && <img src={url} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} />
+      {!seen ? <FileIcon name={nameOf(file.path)} size={22} />
+        : moving && url ? <Film url={url} over={over} name={nameOf(file.path)} />
+        : moving ? <FileIcon name={nameOf(file.path)} size={22} />
+        : plain ? url && <img src={url} alt="" decoding="async" draggable={false} data-tall={tall || undefined} onLoad={(e) => setTall(e.currentTarget.naturalHeight > e.currentTarget.naturalWidth)} onError={() => setBroken(true)} />
         : <Drawn file={file} />}
     </span>
   );

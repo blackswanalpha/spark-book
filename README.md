@@ -131,6 +131,10 @@ or name, and the newest media of the project, so you can hold the two against ea
   <img src="screenshots/16-studio-compare.png" alt="A picture before and after a request, with a line to drag between them" width="900">
 </p>
 
+The stage also shows Photoshop and TIFF files, and HDR pictures such as EXR. Music plays on while you
+look at something else. What sparkBook cannot draw, such as HEIC or slides, is in the list all the
+same, with a button that writes the request for a copy it can show.
+
 ### Everything is one keystroke away
 
 Press <kbd>Ctrl</kbd>+<kbd>K</kbd> and start typing what you want. A file, a project, a command, or

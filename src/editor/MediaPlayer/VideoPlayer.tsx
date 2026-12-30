@@ -297,7 +297,7 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
         )}
 
         {error && (
-          <ErrorPanel {...error} onRetry={src.reload} onOpenExternal={openExternal} />
+          <ErrorPanel {...error} into={error.format ? "an MP4" : undefined} onRetry={src.reload} onOpenExternal={openExternal} />
         )}
       </div>
 

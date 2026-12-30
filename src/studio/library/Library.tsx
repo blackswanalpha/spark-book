@@ -40,7 +40,14 @@ async function bringIn(root: string, say: (how: string | null) => void) {
       }
     }
     await useLibrary.getState().look(root);
-    if (paths.length === 1) putOnStage(last);
+    // Copied all the same: an agent can use them.
+    const unknown = paths.map(nameOf).filter((n) => !kindOf(n));
+    if (unknown.length) {
+      window.dispatchEvent(new CustomEvent("spark:toast:info", { detail: {
+        title: unknown.length > 1 ? `${unknown.length} files have no view here` : `${unknown[0]} has no view here`,
+        body: `${unknown.length > 1 ? `${unknown.slice(0, 3).join(", ")}${unknown.length > 3 ? " and others are" : " are"}` : "It is"} in the media folder, where agents can use ${unknown.length > 1 ? "them" : "it"}.`,
+      } }));
+    } else if (paths.length === 1) putOnStage(last);
   } catch (e) {
     window.dispatchEvent(new CustomEvent("spark:toast:error", { detail: { title: "Could not add the files", body: hostErrorMessage(e) } }));
   } finally {
@@ -116,7 +123,7 @@ function MediaList({ root, activePath }: { root: string; activePath?: string }) 
             <button type="button" className="director__link" onClick={() => void useLibrary.getState().look(root)}>Try again</button>
           </div>
         )}
-        {media && error === null && media.length === 0 && <p className="tlist__none">Films, pictures, 3D models and documents in this project show here. Ask an agent to make one{isTauri ? ", or add files with the plus" : ""}.</p>}
+        {media && error === null && media.length === 0 && <p className="tlist__none">Films, pictures, 3D models, sound and documents in this project show here. Ask an agent to make one{isTauri ? ", or add files with the plus" : ""}.</p>}
         {media && media.length > 0 && shown.length === 0 && <p className="tlist__none">Nothing here has that name.</p>}
         <div className="lib__grid" ref={grid} onKeyDown={onArrow} onFocus={(e) => setAt((e.target as HTMLElement).dataset.path ?? null)}>
           {seen.map((m) => <Tile key={m.path} file={m} front={m.path === activePath} folder={folderOf(m.path)} tabIndex={m.path === stop ? 0 : -1} />)}

@@ -9,7 +9,10 @@ import { FileName } from "./FileName";
 import { Thumb } from "./Thumb";
 
 export const putOnStage = (path: string) => void openPath(path).catch((e) => window.dispatchEvent(
-  new CustomEvent("spark:toast:error", { detail: { title: `Could not open ${nameOf(path)}`, body: hostErrorMessage(e) } }),
+  new CustomEvent("spark:toast:error", { detail: {
+    title: `Could not open ${nameOf(path)}`,
+    body: /larger than/.test(hostErrorMessage(e)) ? "It is larger than 256 MB, which is the most that can be shown. Ask an agent for a smaller copy." : hostErrorMessage(e),
+  } }),
 ));
 
 interface Props {

@@ -112,11 +112,15 @@ function quoted(doc: OpenDoc): Omit<Mark, "id"> | null {
 export function wayToPoint(doc: OpenDoc): "layer" | "part" | "sound" | "text" | null {
   if (!doc.path) return null;
   switch (stageMode(doc)) {
-    case "video": case "image": case "svg": case "pdf": return "layer";
+    case "video": case "svg": case "pdf": return "layer";
+    // Artwork in PostScript is not drawn.
+    case "image": return doc.binary ? "layer" : null;
     case "model": return "part";
     case "audio": return "sound";
     // Its page is in a frame that keeps to itself.
     case "html": case "animation": return null;
+    // Other office files only say what they are.
+    case "docx": return /\.docx$/i.test(doc.path) ? "text" : null;
     default: return "text";
   }
 }
@@ -134,7 +138,7 @@ export function startPointing(doc: OpenDoc): void {
   const way = wayToPoint(doc);
   if (way === "text") { tell("Select some text first", "Then press Point, and it goes with your next message."); return; }
   if (way === "sound") {
-    const sound = document.querySelector<HTMLAudioElement>(".stage audio");
+    const sound = document.querySelector<HTMLAudioElement>(".stage > :not([hidden]) audio");
     const at = stamp(sound?.currentTime ?? 0);
     add(rangeOf(doc) ?? { path: doc.path!, label: at, say: `at ${at}` });
     return;

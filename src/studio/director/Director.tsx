@@ -24,7 +24,7 @@ import { isMac } from "@shell/shortcuts";
 import { AskCard } from "./AskCard";
 import { AccessChoice, Choice, Composer, ModelChoice } from "./Composer";
 import { focusBox } from "../focus";
-import { asksFor, nameOf } from "../kinds";
+import { asksFor, kindOf, nameOf } from "../kinds";
 import { useMedia } from "../library/media";
 import { Tile } from "../library/Tile";
 import { splitMarks, useMarks } from "../marks";
@@ -83,12 +83,12 @@ function useSend(root: string | undefined, giveBack: (text: string) => void) {
 }
 
 /** Files that show what they are. */
-const PICTURED = /\.(mp4|m4v|mov|webm|mkv|png|jpe?g|webp|gif|avif|glb|gltf|obj|stl|fbx|ply|pdf)$/i;
+const pictured = (path: string) => /^(video|image|model|audio)$/.test(kindOf(path) ?? "") || /\.pdf$/i.test(path);
 
 /** What was made last, to go on with. */
 function Recent({ root }: { root: string }) {
   const { media } = useMedia(root);
-  const latest = (media ?? []).filter((m) => PICTURED.test(m.path)).slice(0, 4);
+  const latest = (media ?? []).filter((m) => pictured(m.path)).slice(0, 4);
   if (!latest.length) return null;
   return (
     <section className="recent" aria-label="Made last">

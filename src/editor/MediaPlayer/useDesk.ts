@@ -205,7 +205,8 @@ export function useDesk({ doc, kind, el, t, frame, root, fullscreen, request }: 
       const key = e.key.toLowerCase();
       const way = key === "z" ? (e.shiftKey ? "redo" : "undo") : key === "y" && !e.shiftKey ? "redo" : null;
       const ours = e.target === document.body || root.current?.contains(e.target as Node);
-      if (!way || !ours || takesText(e.target)) return;
+      // In Studio a song plays on out of sight.
+      if (!way || !ours || takesText(e.target) || root.current?.closest("[hidden]")) return;
       e.preventDefault();
       back(way);
     };

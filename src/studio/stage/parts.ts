@@ -23,11 +23,15 @@ export const libOfObj = (obj: string) => /^mtllib\s+(.+)$/m.exec(obj)?.[1].trim(
 export const mapsInMtl = (mtl: string) =>
   [...mtl.matchAll(/^\s*(?:map_\w+|bump|norm|disp)\s+(.+)$/gim)].map((m) => m[1].trim().split(/\s+/).pop()!);
 
+/** Those of Collada. A texture's own init_from is a name inside the file. */
+export const mapsInDae = (dae: string) =>
+  [...dae.matchAll(/<image\b[^>]*>[\s\S]*?<init_from>(?:\s*<ref>)?([^<]+)</g)].map((m) => m[1].trim()).filter((n) => !outside(n));
+
 const known = new Map<string, { mtime: string; parts: string[] }>();
 
 /** All of them for `model`, as paths. A model in one file has none. */
 export async function partsOf(model: string): Promise<string[]> {
-  if (!/\.(gltf|obj)$/i.test(model)) return [];
+  if (!/\.(gltf|obj|dae)$/i.test(model)) return [];
   const mtime = await stat(model).then((s) => s.mtime, () => "");
   const was = known.get(model);
   if (was && was.mtime === mtime) return was.parts;
@@ -40,6 +44,7 @@ export async function partsOf(model: string): Promise<string[]> {
 async function read(model: string): Promise<string[]> {
   try {
     if (extname(model) === "gltf") return namesInGltf(JSON.parse(await readFile(model))).map((n) => fileOf(model, n));
+    if (extname(model) === "dae") return mapsInDae(await readFile(model)).map((n) => fileOf(model, n));
     const lib = libOfObj(await readFile(model));
     if (!lib) return [];
     const mtl = fileOf(model, lib);

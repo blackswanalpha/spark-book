@@ -4,10 +4,12 @@
    feedback bezel, error panel, shortcut sheet, and a menu panel
    that renders inside the player so it survives fullscreen.
    ============================================================ */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@ui/Icon";
 import { Button } from "@ui/Button";
 import { useWidthSteps } from "@ui/useWidthSteps";
+import { AskForButton } from "../shared/AskFor";
+import { AskFor } from "../shared/onlyLook";
 import { formatRate, formatTime, RATES } from "./time";
 import { keyToAction, repeats, SHORTCUTS, type MediaAction, type MediaKind } from "./keymap";
 import type { MediaRange } from "./session";
@@ -340,16 +342,18 @@ export function BezelView({ bezel }: { bezel: Bezel | null }) {
 
 /* ---------- Error panel ---------- */
 
-export function ErrorPanel({ title, detail, passing, onRetry, onOpenExternal }: {
-  title: string; detail: string; passing?: boolean; onRetry?: () => void; onOpenExternal?: () => void;
+export function ErrorPanel({ title, detail, passing, into, onRetry, onOpenExternal }: {
+  title: string; detail: string; passing?: boolean; /** What would play instead, where the format is the trouble. */ into?: string; onRetry?: () => void; onOpenExternal?: () => void;
 }) {
+  const ask = useContext(AskFor);
   return (
     <div className="mp-error" role="alert">
       <Icon name="warning" size={26} />
       <p className="mp-error__title">{title}</p>
       <p className="mp-error__detail">{detail}</p>
       {!passing && <div className="mp-error__actions">
-        {onOpenExternal && <Button size="sm" variant="primary" icon="arrow-square-out" onClick={onOpenExternal}>Open with the system player</Button>}
+        {into && <AskForButton what={into} />}
+        {onOpenExternal && <Button size="sm" variant={ask && into ? "secondary" : "primary"} icon="arrow-square-out" onClick={onOpenExternal}>Open with the system player</Button>}
         {onRetry && <Button size="sm" variant="secondary" icon="arrow-clockwise" onClick={onRetry}>Try again</Button>}
       </div>}
     </div>
