@@ -418,10 +418,12 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
             )}
           </div>
 
-          <button type="button" className={`mp-btn ${desk.open ? "is-on" : ""}`} onClick={() => desk.setOpen(!desk.open)}
-            aria-label="Notes and export" aria-expanded={desk.open} title="Notes and export (D)">
-            <Icon name="checklist" size={19} />
-          </button>
+          {!desk.look && (
+            <button type="button" className={`mp-btn ${desk.open ? "is-on" : ""}`} onClick={() => desk.setOpen(!desk.open)}
+              aria-label="Notes and export" aria-expanded={desk.open} title="Notes and export (D)">
+              <Icon name="checklist" size={19} />
+            </button>
+          )}
           {pip.supported && (
             <button type="button" className={`mp-btn mp-btn--pip ${pip.active ? "is-on" : ""}`} onClick={() => void pip.toggle()}
               aria-label="Picture in picture" title="Picture in picture (P)">

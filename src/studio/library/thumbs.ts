@@ -1,0 +1,126 @@
+/* ============================================================
+   sparkBook · src/studio/library/thumbs.ts
+   Addresses and small pictures of media, made one at a time.
+   ============================================================ */
+import { useEffect, useState } from "react";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { imageMime, isTauri, mediaAllow, mediaMime, mediaUrl, readFile, readFileBase64 } from "@bridge/commands";
+import { parseShots, totalSeconds, formatLength } from "@/content/shots";
+import { decodePeaks, resamplePeaks } from "@editor/MediaPlayer/peaks";
+import { base64ToBytes, base64ToObjectUrl } from "@lib/binary";
+import { kindOf } from "../kinds";
+
+/** Where the webview shows `path` from, and false when it cannot be read.
+    `version` gets past what it kept. */
+export function useMediaUrl(path: string | null, version: number): string | false | null {
+  const [at, setAt] = useState<{ path: string; url: string | false } | null>(null);
+  useEffect(() => {
+    if (!path) return;
+    let gone = false;
+    let made: string | null = null;
+    const picture = kindOf(path) === "image";
+    void (async () => {
+      let url: string;
+      if (isTauri) {
+        // The media server is for what plays. Pictures come by the app's own scheme.
+        if (picture) { await mediaAllow(path); url = convertFileSrc(path); } else url = await mediaUrl(path);
+        url += `?v=${version}`;
+      } else {
+        url = made = base64ToObjectUrl(await readFileBase64(path), picture ? imageMime(path) : mediaMime(path));
+      }
+      if (gone) { if (made) URL.revokeObjectURL(made); return; }
+      setAt({ path, url });
+    })().catch(() => { if (!gone) setAt({ path, url: false }); });
+    return () => { gone = true; if (made) URL.revokeObjectURL(made); };
+  }, [path, version]);
+  return at && at.path === path ? at.url : null;
+}
+
+/** One page of a PDF on a canvas, and how many there are. */
+export async function pdfPage(path: string, page: number, width: number): Promise<{ canvas: HTMLCanvasElement | null; pages: number }> {
+  const [pdfjs, { default: worker }] = await Promise.all([
+    import("pdfjs-dist/legacy/build/pdf.mjs"),
+    import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url"),
+  ]);
+  pdfjs.GlobalWorkerOptions.workerSrc ||= worker;
+  const files = (dir: string) => new URL(`${import.meta.env.BASE_URL}pdfjs/${dir}/`, document.baseURI).href;
+  const task = pdfjs.getDocument({
+    data: base64ToBytes(await readFileBase64(path)),
+    cMapUrl: files("cmaps"), cMapPacked: true, standardFontDataUrl: files("standard_fonts"), wasmUrl: files("wasm"), iccUrl: files("iccs"),
+    // The installed app serves these to its workers only.
+    useWorkerFetch: true,
+  });
+  try {
+    const doc = await task.promise;
+    if (page > doc.numPages) return { canvas: null, pages: doc.numPages };
+    const p = await doc.getPage(page);
+    const viewport = p.getViewport({ scale: width / p.getViewport({ scale: 1 }).width });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    await p.render({ canvas, viewport }).promise;
+    return { canvas, pages: doc.numPages };
+  } finally {
+    void task.destroy();
+  }
+}
+
+/** What a file looks like, small. */
+export type Still =
+  | { kind: "picture"; url: string }
+  | { kind: "wave"; bars: number[]; seconds: number }
+  | { kind: "text"; title: string; text: string }
+  | { kind: "word"; pages: HTMLElement };
+
+/** Larger files get an icon: the picture is not worth the wait. */
+const MAX_STILL = { model: 80 << 20, pdf: 80 << 20, audio: 24 << 20, word: 8 << 20, text: 1 << 20 };
+const MAX_KEPT = 200;
+const BARS = 36;
+const stills = new Map<string, Promise<Still | null>>();
+let turn: Promise<unknown> = Promise.resolve();
+
+const typeOf = (path: string): keyof typeof MAX_STILL | null => {
+  const kind = kindOf(path);
+  if (kind === "model" || kind === "audio") return kind;
+  if (/\.pdf$/i.test(path)) return "pdf";
+  if (/\.docx$/i.test(path)) return "word";
+  return /\.(md|markdown)$/i.test(path) ? "text" : null;
+};
+
+function textStill(path: string, raw: string): Still {
+  if (/\.shots\.md$/i.test(path)) {
+    const board = parseShots(raw);
+    const shots = board.shots.map((s, i) => `${i + 1}. ${s.name}`).join("\n");
+    return { kind: "text", title: board.title, text: `${board.shots.length} shots, ${formatLength(totalSeconds(board))}\n${shots}` };
+  }
+  const lines = raw.replace(/^\uFEFF?---\r?\n[\s\S]*?\n---\s*\n/, "").slice(0, 2000).split(/\r?\n/)
+    .map((l) => l.replace(/^\s*(#+|[-*+]|>|\d+\.)\s+/, "").replace(/[*_`]|!?\[([^\]]*)\]\([^)]*\)/g, "$1").trim()).filter(Boolean);
+  return { kind: "text", title: lines[0] ?? "", text: lines.slice(1, 14).join("\n") };
+}
+
+async function draw(path: string, type: keyof typeof MAX_STILL): Promise<Still | null> {
+  if (type === "model") return { kind: "picture", url: await (await import("../stage/model")).modelStill(path, 320, 200) };
+  if (type === "word") return { kind: "word", pages: await (await import("../stage/WordView")).wordPages(path) };
+  if (type === "text") return textStill(path, await readFile(path));
+  if (type === "audio") {
+    const { peaks, duration } = await decodePeaks(base64ToBytes(await readFileBase64(path)), 0);
+    return { kind: "wave", bars: [...resamplePeaks(peaks, BARS)], seconds: duration };
+  }
+  const { canvas } = await pdfPage(path, 1, 320);
+  return canvas && { kind: "picture", url: canvas.toDataURL("image/png") };
+}
+
+/** A small picture of a file that is none itself, or null. The same version of
+    a file is drawn once. */
+export function stillOf(path: string, modified: number, size: number): Promise<Still | null> {
+  const key = `${path}|${modified}`;
+  const known = stills.get(key);
+  if (known) return known;
+  const type = typeOf(path);
+  if (!type || size > MAX_STILL[type]) return Promise.resolve(null);
+  const made = turn.then(() => draw(path, type)).catch(() => null);
+  turn = made;
+  stills.set(key, made);
+  if (stills.size > MAX_KEPT) stills.delete(stills.keys().next().value!);
+  return made;
+}

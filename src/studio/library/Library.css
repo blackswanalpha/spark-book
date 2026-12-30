@@ -1,0 +1,17 @@
+.studio-side { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* Agents take what they need, up to half. The media have the rest. */
+.studio-side > .tlist { flex: 0 1 auto; max-height: 48%; }
+.studio-side > .tlist:only-child { flex: 1; max-height: none; }
+.lib { flex: 1; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+.lib__head { flex: none; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px 0 14px; }
+.lib__head h2 { font-size: var(--size-sm); font-weight: 500; color: var(--text-muted); }
+.lib__head span { flex: 1; font-size: var(--size-sm); color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.lib__kinds { flex: none; display: flex; gap: 1px; padding: 0 8px 6px; }
+.lib__kinds button { flex: 1 1 0; min-width: 0; max-width: 40px; display: grid; place-items: center; height: 26px; padding: 0; border-radius: var(--radius-sm); color: var(--text-muted); font-size: var(--size-xs); font-variant-numeric: tabular-nums; cursor: pointer; }
+.lib__kinds button[aria-pressed="true"] { background: var(--surface-3); color: var(--text); font-weight: 500; outline: 1px solid var(--border-strong); outline-offset: -1px; }
+.lib__kinds button:focus-visible { outline: none; }
+.lib__rows { flex: 1; min-height: 0; padding: 0 6px 10px; overflow-y: auto; scrollbar-width: thin; }
+.lib__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); gap: 2px; }
+.lib__more { margin: 8px; min-height: 24px; }
+.lib .tlist__none .director__link { margin-top: 8px; min-height: 24px; }
+@media (hover: hover) and (pointer: fine) { .lib__kinds button:hover { background: var(--surface-3); color: var(--text); } }

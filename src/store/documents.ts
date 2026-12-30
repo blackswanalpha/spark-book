@@ -38,14 +38,18 @@ export type DocMode =
   /** Streamed video player. Read-only. */
   | "video"
   /** Streamed audio player. Read-only. */
-  | "audio";
+  | "audio"
+  /** 3D model, to look at. */
+  | "model"
+  /** Word document, to look at. */
+  | "docx";
 
 /** Modes whose `raw` holds base64-encoded bytes rather than UTF-8 text. */
 export const BINARY_MODES: readonly DocMode[] = ["image", "imageedit", "pdf", "video", "audio"];
 
-/** Modes that play straight from disk. Their `raw` is normally empty: a
+/** Modes that are read straight from disk. Their `raw` is normally empty: a
     two-hour film does not belong in a string. They are never written. */
-export const STREAM_MODES: readonly DocMode[] = ["video", "audio"];
+export const STREAM_MODES: readonly DocMode[] = ["video", "audio", "model", "docx"];
 
 export interface OpenDoc {
   id: string;

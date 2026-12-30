@@ -16,7 +16,7 @@
    • Reload, desktop or mobile width, zoom.
    • Browser mock: works with MEMORY_FS.
    ============================================================ */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { EditorView, keymap, highlightActiveLine } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
@@ -36,8 +36,13 @@ import { documentText } from "@editor/shared/text/documentText";
 import { useFileDrop } from "@editor/shared/text/fileDrop";
 import { editorSettings } from "@editor/shared/text/editorSettings";
 import { useWidthSteps } from "@ui/useWidthSteps";
+import { onFileChanged } from "@bridge/events";
+import { OnlyLook } from "@editor/shared/onlyLook";
 import "./HtmlPreview.css";
 import "../editor.css";
+
+/** What a page is made of besides itself. */
+const PART = /\.(css|m?js|json|svg|png|jpe?g|gif|webp|avif|woff2?|ttf|otf)$/i;
 
 /** Where the stylesheet makes the toolbar roomier, in pixels. */
 const STEPS = [520] as const;
@@ -173,6 +178,22 @@ export function HtmlPreview({ docId }: { docId: string }) {
     const t = setTimeout(() => { void rebuild(); }, 180);
     return () => clearTimeout(t);
   }, [rebuild]);
+
+  // Where agents do the editing, they change its files one by one.
+  const onlyLook = useContext(OnlyLook);
+  useEffect(() => {
+    if (!onlyLook || !path) return;
+    const folder = path.replace(/[^\\/]+$/, "");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let left = false;
+    let off: (() => void) | undefined;
+    void onFileChanged((ev) => {
+      if (ev.kind !== "bulk" && !(ev.path !== path && ev.path.startsWith(folder) && PART.test(ev.path))) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => { pictures.clear(); void rebuild(); }, 400);
+    }).then((un) => { if (left) un(); else off = un; });
+    return () => { left = true; clearTimeout(timer); off?.(); };
+  }, [onlyLook, path, pictures, rebuild]);
 
   // Another file is shown at once.
   // eslint-disable-next-line react-hooks/exhaustive-deps

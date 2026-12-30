@@ -243,10 +243,12 @@ export function AudioPlayer({ doc }: { doc: OpenDoc }) {
               </MenuPanel>
             )}
           </div>
-          <button type="button" className={`mp-btn ${desk.open ? "is-on" : ""}`} onClick={() => desk.setOpen(!desk.open)}
-            aria-label="Notes and export" aria-expanded={desk.open} title="Notes and export (D)">
-            <Icon name="checklist" size={19} />
-          </button>
+          {!desk.look && (
+            <button type="button" className={`mp-btn ${desk.open ? "is-on" : ""}`} onClick={() => desk.setOpen(!desk.open)}
+              aria-label="Notes and export" aria-expanded={desk.open} title="Notes and export (D)">
+              <Icon name="checklist" size={19} />
+            </button>
+          )}
           <button type="button" className="mp-btn" onClick={() => setHelp(true)} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
             <Icon name="keyboard" size={19} />
           </button>

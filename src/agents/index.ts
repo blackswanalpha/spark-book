@@ -1,4 +1,4 @@
-/* sparkBook · src/agents/index.ts · the agents Desktop mode can talk to. */
+/* sparkBook · src/agents/index.ts · the agents the Studio can talk to. */
 import { claude } from "./claude";
 import { codex } from "./codex";
 import { Draft, type Adapter, type AgentId, type Line, type Start, type Thread } from "./thread";

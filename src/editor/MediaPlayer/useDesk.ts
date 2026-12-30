@@ -3,9 +3,10 @@
    The desk beside the player: notes at a moment, the way between
    them, timecodes to copy, and exports. Both players use it.
    ============================================================ */
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { OpenDoc } from "@store/documents";
 import { writeClipboardText } from "@bridge/clipboard";
+import { OnlyLook } from "../shared/onlyLook";
 import { takesText } from "../SvgEditor/undoKeys";
 import { formatTimecode, type ExportKind } from "@/content/clips";
 import type { MediaAction, MediaKind } from "./keymap";
@@ -26,6 +27,8 @@ export interface Typing {
 }
 
 export interface Desk {
+  /** Only looked at: there is no desk, and no way to open one. */
+  look: boolean;
   open: boolean;
   setOpen: (on: boolean) => void;
   tab: "notes" | "export";
@@ -88,7 +91,8 @@ export function useDesk({ doc, kind, el, t, frame, root, fullscreen, request }: 
   // Fullscreen is for watching, so there it starts closed every time.
   const [inFullscreen, setInFullscreen] = useState(false);
   useEffect(() => { if (!fullscreen) setInFullscreen(false); }, [fullscreen]);
-  const open = fullscreen ? inFullscreen : preferred;
+  const look = useContext(OnlyLook);
+  const open = !look && (fullscreen ? inFullscreen : preferred);
   const setOpen = useCallback((on: boolean) => {
     if (fullscreen) { setInFullscreen(on); return; }
     setPreferred(on);
@@ -229,6 +233,7 @@ export function useDesk({ doc, kind, el, t, frame, root, fullscreen, request }: 
   }, [path, request, now, flash, setTab, setOpen]);
 
   const run = useCallback((a: MediaAction): boolean => {
+    if (look) return false;
     switch (a.type) {
       case "addNote":
         if (!file) { flash("Save the file first. Notes are kept beside it."); return true; }
@@ -241,13 +246,13 @@ export function useDesk({ doc, kind, el, t, frame, root, fullscreen, request }: 
       case "desk": setOpen(!open); return true;
       default: return false;
     }
-  }, [file, flash, write, go, copyTime, start, setOpen, open]);
+  }, [look, file, flash, write, go, copyTime, start, setOpen, open]);
 
   return useMemo(() => ({
-    open, setOpen, tab, setTab, now, copyTime, file, state, notes, marks, fresh, typing, write, finish, jump, copyNotes,
+    look, open, setOpen, tab, setTab, now, copyTime, file, state, notes, marks, fresh, typing, write, finish, jump, copyNotes,
     typed: (words: string) => { text.current = words; },
     check: (note: Note, done: boolean) => state.edit(editNote(note, { done })),
     remove: (note: Note) => state.edit(dropNote(note)),
     export: start, result, dismiss: () => setResult(null), run,
-  }), [open, setOpen, tab, setTab, now, copyTime, file, state, notes, marks, fresh, typing, write, finish, jump, copyNotes, start, result, run]);
+  }), [look, open, setOpen, tab, setTab, now, copyTime, file, state, notes, marks, fresh, typing, write, finish, jump, copyNotes, start, result, run]);
 }

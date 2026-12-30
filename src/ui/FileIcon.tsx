@@ -13,6 +13,8 @@ const KINDS: [RegExp, string][] = [
   [/\.(sparkanim|anim\.json)$/i, "mode-animation"],
   [/\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i, "mode-image"],
   [/\.pdf$/i, "mode-pdf"],
+  [/\.(glb|gltf|obj|stl|fbx|ply)$/i, "mode-model"],
+  [/\.docx$/i, "mode-docx"],
   [/\.(mp4|m4v|mov|webm|mkv|avi|ogv)$/i, "mode-video"],
   [/\.(mp3|wav|flac|ogg|oga|opus|m4a|aac|aiff?|wma)$/i, "mode-audio"],
 ];

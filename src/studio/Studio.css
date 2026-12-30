@@ -1,0 +1,48 @@
+.app__main { position: relative; }
+.app[data-mode="studio"] :is(.app__work, .statusbar) { visibility: hidden; }
+.studio {
+  position: absolute;
+  inset: 40px 0 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-1);
+  color: var(--text);
+  animation: studio-in 160ms var(--ease-out);
+}
+@keyframes studio-in { from { opacity: 0; } }
+.studio__row { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.studio__row > .director { flex: 1; }
+/* One above the other in a narrow window, side by side in a wide one. */
+.studio__row[data-staged] > .director { flex: 0 1 46%; min-height: 220px; border-top: 1px solid var(--border); }
+.studio__row[data-staged] > .stage { flex: 1 1 54%; }
+/* Under the stage there is width and little height. */
+.studio__row[data-staged]:not([data-from~="720"]) .ideas { flex: none; flex-flow: row nowrap; gap: 6px; margin: 8px 0 12px; overflow: auto hidden; }
+.studio__row[data-staged]:not([data-from~="720"]) .ideas li { flex: none; }
+.studio__row[data-staged]:not([data-from~="720"]) .ideas button { padding: 5px 10px; border-color: var(--border); white-space: nowrap; }
+/* What an agent waits for comes before what it made. */
+.studio__row[data-staged]:not([data-from~="720"]) > .director:has(.ask) { flex-basis: 70%; }
+.studio__row[data-staged]:not([data-from~="720"]) .composer textarea { max-height: 25vh; overflow-y: auto; }
+.studio__row[data-from~="720"] { flex-direction: row; }
+.studio__row[data-staged][data-from~="720"] > .director { flex: none; width: min(var(--director), 100% - 320px); min-height: 0; border-top: 0; }
+.studio__row[data-staged][data-from~="720"] > .stage { flex: 1; }
+.studio__divider { display: none; position: relative; z-index: 14; flex: none; width: 1px; background: var(--border); cursor: col-resize; touch-action: none; }
+.studio__row[data-from~="720"] > .studio__divider { display: block; }
+.studio__divider::after { content: ""; position: absolute; inset: 0 -4px; }
+.studio__divider:focus-visible { border-radius: 0; box-shadow: 0 0 0 1px var(--accent); }
+.studio__divider.is-dragging { background: var(--accent); }
+body:has(.studio__divider.is-dragging) { cursor: col-resize; user-select: none; }
+body:has(.studio__divider.is-dragging) iframe { pointer-events: none; }
+
+.studio__tools { flex: none; display: flex; align-items: center; gap: 2px; }
+.studio__tools .topbar__btn { position: relative; }
+.studio__calls { position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); box-shadow: 0 0 0 2px var(--surface-1); }
+.studio__tool { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: var(--radius-md); color: var(--text-muted); font-size: var(--size-sm); cursor: pointer; }
+.studio__tool b { font-weight: 500; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.studio__tool[data-state="open"] { background: var(--surface-3); color: var(--text); }
+:where(.topbar:not([data-from~="721"])) .studio__tool span { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .studio__divider:hover { background: var(--accent); }
+  .studio__tool:hover { background: var(--surface-3); color: var(--text); }
+}
+@media (prefers-reduced-motion: reduce) { .studio { animation: none; } }

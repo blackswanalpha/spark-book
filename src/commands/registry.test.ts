@@ -65,13 +65,15 @@ describe("Edit > Undo and Redo", () => {
   });
 });
 
-describe("in Desktop mode", () => {
+describe("in Studio mode", () => {
   const mode = () => useSettings.getState().settings.workspace.mode;
-  beforeEach(() => useSettings.getState().setMode("desktop"));
+  beforeEach(() => useSettings.getState().setMode("studio"));
   afterEach(() => { useSettings.getState().setMode("terminal"); useTerminal.getState().close(); });
 
-  it("a command about a file or a shell brings those back first", () => {
+  it("a command about a shell goes to the shells first, one about a file does not", () => {
     void run("file.new");
+    expect(mode()).toBe("studio");
+    void run("view.terminalNew");
     expect(mode()).toBe("terminal");
   });
 
@@ -81,15 +83,15 @@ describe("in Desktop mode", () => {
     expect([mode(), useTerminal.getState().isOpen]).toEqual(["terminal", true]);
   });
 
-  it("the sidebar, search and settings stay with the threads", () => {
+  it("the sidebar, search and settings stay with the agents", () => {
     for (const id of ["view.toggleSidebar", "view.search", "view.settings", "project.switch", "thread.new"]) void run(id);
-    expect(mode()).toBe("desktop");
+    expect(mode()).toBe("studio");
   });
 
   it("one command goes there and back", () => {
     void run("view.mode");
     expect(mode()).toBe("terminal");
     void run("view.mode");
-    expect(mode()).toBe("desktop");
+    expect(mode()).toBe("studio");
   });
 });

@@ -1,0 +1,5 @@
+.wordv { flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--surface-3); outline-offset: -2px; user-select: text; }
+.wordv__note { padding: 48px 24px; text-align: center; color: var(--text-muted); }
+/* The page is paper in every theme. The document brings its own colours. */
+.word [class$="-wrapper"] { display: flex; flex-flow: column; align-items: center; gap: 20px; padding: 24px; background: none; }
+.word [class$="-wrapper"] > section { margin: 0; background: #fff; color: #1b1b1f; box-shadow: var(--shadow-1); }

@@ -10,13 +10,14 @@
    • Hand off to the image editor with one click; the editor reads
      the same bytes.
    ============================================================ */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDocs } from "@store/documents";
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
 import { imageMime, extname } from "@bridge/commands";
 import { base64ToObjectUrl, base64ByteLength, formatBytes } from "@lib/binary";
 import { useKept } from "../shared/kept";
+import { OnlyLook } from "../shared/onlyLook";
 import { useRoom } from "../SvgEditor/room";
 import "./ImageViewer.css";
 import "../editor.css";
@@ -50,6 +51,7 @@ export function ImageViewer({ docId }: { docId: string }) {
   // Along the sides of the picture itself, before it is rotated.
   const [flipX, setFlipX] = useKept(docId, "view-flip-x", false);
   const [flipY, setFlipY] = useKept(docId, "view-flip-y", false);
+  const look = useContext(OnlyLook);
   const [backdrop, setBackdrop] = useKept<Backdrop>(docId, "view-backdrop", "checker");
   /** A button moves the picture there. Under the hand it is there at once. */
   const [eased, setEased] = useState(false);
@@ -196,6 +198,7 @@ export function ImageViewer({ docId }: { docId: string }) {
      the code editor's bindings. */
   const onKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (look && /^[rhv]$/i.test(e.key)) return;
     const step = e.shiftKey ? 80 : 24;
     switch (e.key) {
       case "+": case "=": zoomTo((z) => stepZoom(z, 1)); break;
@@ -213,7 +216,7 @@ export function ImageViewer({ docId }: { docId: string }) {
       default: return;
     }
     e.preventDefault();
-  }, [applyActual, applyFit, rotate, flip, zoomTo, panBy]);
+  }, [look, applyActual, applyFit, rotate, flip, zoomTo, panBy]);
 
   if (!doc) return null;
 
@@ -239,6 +242,8 @@ export function ImageViewer({ docId }: { docId: string }) {
 
         <div className="img-view__sep" aria-hidden />
 
+        {/* Turned here is not turned in the file. On the stage that would mislead. */}
+        {!look && <>
         <div className="img-view__group">
           <Button size="sm" variant="ghost" icon="reset" aria-label="Rotate left"
             title="Rotate left (Shift+R)" onClick={() => rotate(-1)} />
@@ -252,6 +257,7 @@ export function ImageViewer({ docId }: { docId: string }) {
         </div>
 
         <div className="img-view__sep" aria-hidden />
+        </>}
 
         <div className="img-view__group" role="group" aria-label="Backdrop">
           {(["checker", "dark", "light"] as Backdrop[]).map((b) => (

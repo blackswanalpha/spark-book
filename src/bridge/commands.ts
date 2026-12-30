@@ -915,6 +915,9 @@ export function pickMode(path: string): ModeName {
   if (ext === "pdf") return "pdf";
   if ((VIDEO_EXTENSIONS as readonly string[]).includes(ext)) return "video";
   if ((AUDIO_EXTENSIONS as readonly string[]).includes(ext)) return "audio";
+  // The formats that are text (.gltf, .obj) open as text here. The Studio shows them.
+  if (["glb", "stl", "fbx", "ply"].includes(ext)) return "model";
+  if (ext === "docx") return "docx";
   if (lower.endsWith(".sparkanim") || lower.endsWith(".anim.json")) return "animation";
   if (lower.endsWith(".svg")) return "svg";
   if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
@@ -927,6 +930,6 @@ export function pickMode(path: string): ModeName {
 type ModeName =
   | "markdown" | "rich" | "code" | "html" | "svg"
   | "image" | "imageedit" | "animation" | "pdf" | "video" | "audio"
-  | "social" | "storyboard";
+  | "social" | "storyboard" | "model" | "docx";
 
 export { isTauri };

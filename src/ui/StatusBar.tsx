@@ -22,6 +22,8 @@ export const MODE_LABELS: Record<DocMode, string> = {
   pdf: "PDF",
   video: "Video",
   audio: "Audio",
+  model: "3D model",
+  docx: "Word document",
 };
 
 /** The modes that edit text by line and column. */

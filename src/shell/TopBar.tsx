@@ -11,7 +11,7 @@ import { useWidthSteps } from "@ui/useWidthSteps";
 import type { CommandSpec } from "@commands/registry";
 import { useTerminal } from "@store/terminal";
 import { MenuBar } from "./MenuBar";
-import { ModeSwitch } from "./desk/ModeSwitch";
+import { ModeSwitch } from "@studio/ModeSwitch";
 import { isMac } from "./shortcuts";
 import "./TopBar.css";
 
@@ -28,15 +28,15 @@ export interface TopBarProps {
   sidebarHidden: boolean;
   onShowSidebar: () => void;
   commands: CommandSpec[];
-  /** Desktop mode, where `file` is a thread and there is no terminal to show. */
-  desktop: boolean;
+  /** Studio mode, where there is no terminal to show. */
+  studio: boolean;
   /** What belongs to the open file, before the window's own buttons. */
   children?: React.ReactNode;
 }
 
 const send = (event: string, detail?: unknown) => window.dispatchEvent(new CustomEvent(event, { detail }));
 
-export function TopBar({ project, folder, file, dirty, sidebarHidden, onShowSidebar, commands, desktop, children }: TopBarProps) {
+export function TopBar({ project, folder, file, dirty, sidebarHidden, onShowSidebar, commands, studio, children }: TopBarProps) {
   const terminalOpen = useTerminal((s) => s.isOpen);
   const [maximized, setMaximized] = useState(false);
 
@@ -89,7 +89,7 @@ export function TopBar({ project, folder, file, dirty, sidebarHidden, onShowSide
         )}
       </div>
       {children}
-      {!desktop && (
+      {!studio && (
         <button
           type="button"
           className="topbar__btn"

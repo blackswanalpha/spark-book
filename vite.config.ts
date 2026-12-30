@@ -56,6 +56,7 @@ export default defineConfig({
       "@":           path.resolve(__dirname, "./src"),
       "@ui":         path.resolve(__dirname, "./src/ui"),
       "@shell":      path.resolve(__dirname, "./src/shell"),
+      "@studio":     path.resolve(__dirname, "./src/studio"),
       "@editor":     path.resolve(__dirname, "./src/editor"),
       "@store":      path.resolve(__dirname, "./src/store"),
       "@bridge":     path.resolve(__dirname, "./src/bridge"),
