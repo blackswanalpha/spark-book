@@ -32,6 +32,7 @@ import {
   Seekbar, VolumeControl, MenuPanel, MenuItem, SpeedList, BezelView, ErrorPanel,
   ShortcutSheet, StateIcon, useChanged, actionFor, keepFocusOnPlayer, useKeepFocus, usePlayerWidths, useTabbedRing,
 } from "./parts";
+import { AskForButton } from "../shared/AskFor";
 
 type Menu = "speed" | "subs" | "settings";
 
@@ -268,8 +269,11 @@ export function VideoPlayer({ doc }: { doc: OpenDoc }) {
             <Icon name="music-notes" size={30} />
             <p>{info?.video
               ? `The picture is ${info.video.name}, which cannot be shown here. Only the sound plays.`
-              : "This file has sound but no picture."}</p>
-            {info?.video && openExternal && <Button size="sm" icon="arrow-square-out" onClick={openExternal}>Open with the system player</Button>}
+              : info ? "This file has sound but no picture."
+              // What is in it is not known.
+              : "No picture of this file can be shown here. Only the sound plays."}</p>
+            {(info?.video || !info) && <AskForButton what="an MP4" />}
+            {(info?.video || !info) && openExternal && <Button size="sm" icon="arrow-square-out" onClick={openExternal}>Open with the system player</Button>}
           </div>
         )}
 

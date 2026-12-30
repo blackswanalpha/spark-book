@@ -483,3 +483,11 @@ describe("the media keys", () => {
     }
   });
 });
+
+it("does not say that a film has no picture when it cannot tell", async () => {
+  await mount(open("film.mxf"));
+  fake(media()).videoWidth = 0;
+  ready(3);
+  const said = document.querySelector(".mp-pictureless")!;
+  expect(said.textContent).toContain("No picture of this file can be shown here.");
+});
