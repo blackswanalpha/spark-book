@@ -1,6 +1,7 @@
 /* ============================================================
    sparkBook · src/editor/ImageViewer/index.tsx
-   Read-only raster surface for png/jpg/gif/webp/bmp/ico/avif.
+   Read-only raster surface for png/jpg/gif/webp/bmp/ico/avif, and
+   for tiff, psd and others that `@lib/picture` reads.
 
    Principles:
    • File is source of truth. `doc.raw` holds base64 bytes; this
@@ -10,13 +11,16 @@
    • Hand off to the image editor with one click; the editor reads
      the same bytes.
    ============================================================ */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDocs } from "@store/documents";
 import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
 import { imageMime, extname } from "@bridge/commands";
-import { base64ToObjectUrl, base64ByteLength, formatBytes } from "@lib/binary";
+import { base64ToBytes, base64ToObjectUrl, base64ByteLength, formatBytes } from "@lib/binary";
+import { decodedUrl } from "@lib/picture";
 import { useKept } from "../shared/kept";
+import { AskForButton } from "../shared/AskFor";
+import { OnlyLook } from "../shared/onlyLook";
 import { useRoom } from "../SvgEditor/room";
 import "./ImageViewer.css";
 import "../editor.css";
@@ -50,6 +54,7 @@ export function ImageViewer({ docId }: { docId: string }) {
   // Along the sides of the picture itself, before it is rotated.
   const [flipX, setFlipX] = useKept(docId, "view-flip-x", false);
   const [flipY, setFlipY] = useKept(docId, "view-flip-y", false);
+  const look = useContext(OnlyLook);
   const [backdrop, setBackdrop] = useKept<Backdrop>(docId, "view-backdrop", "checker");
   /** A button moves the picture there. Under the hand it is there at once. */
   const [eased, setEased] = useState(false);
@@ -67,7 +72,10 @@ export function ImageViewer({ docId }: { docId: string }) {
   /* Object URL rather than a data URI: a 10 MB PNG as a data URI is a
      10 MB string the webview re-parses on every re-render. */
   const [url, setUrl] = useState<string | null>(null);
+  /** The address the engine could show nothing from. */
+  const [unread, setUnread] = useState<string | null>(null);
   useEffect(() => {
+    setUnread(null);
     if (!raw) { setUrl(null); return; }
     let objectUrl: string | null = null;
     try {
@@ -76,10 +84,25 @@ export function ImageViewer({ docId }: { docId: string }) {
       setError(null);
     } catch {
       setUrl(null);
-      setError("These bytes could not be read as an image.");
+      setError("This picture is damaged, or of a kind that sparkBook cannot read.");
     }
     return () => { if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [raw, mime]);
+  const name = doc?.path ?? doc?.name ?? "";
+  useEffect(() => {
+    if (!unread) return;
+    let gone = false;
+    let made: string | null = null;
+    const stop = new AbortController();
+    decodedUrl(base64ToBytes(raw), name, stop.signal).then((to) => {
+      if (gone) { URL.revokeObjectURL(to); return; }
+      made = to;
+      setUrl(to);
+    }, (e: Error) => { if (!gone) setError(e.message); });
+    return () => { gone = true; stop.abort(); if (made) URL.revokeObjectURL(made); };
+    // `unread` is of these bytes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unread]);
 
   const byteSize = useMemo(() => base64ByteLength(raw), [raw]);
 
@@ -196,6 +219,7 @@ export function ImageViewer({ docId }: { docId: string }) {
      the code editor's bindings. */
   const onKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (look && /^[rhv]$/i.test(e.key)) return;
     const step = e.shiftKey ? 80 : 24;
     switch (e.key) {
       case "+": case "=": zoomTo((z) => stepZoom(z, 1)); break;
@@ -213,7 +237,7 @@ export function ImageViewer({ docId }: { docId: string }) {
       default: return;
     }
     e.preventDefault();
-  }, [applyActual, applyFit, rotate, flip, zoomTo, panBy]);
+  }, [look, applyActual, applyFit, rotate, flip, zoomTo, panBy]);
 
   if (!doc) return null;
 
@@ -239,6 +263,8 @@ export function ImageViewer({ docId }: { docId: string }) {
 
         <div className="img-view__sep" aria-hidden />
 
+        {/* Turned here is not turned in the file. On the stage that would mislead. */}
+        {!look && <>
         <div className="img-view__group">
           <Button size="sm" variant="ghost" icon="reset" aria-label="Rotate left"
             title="Rotate left (Shift+R)" onClick={() => rotate(-1)} />
@@ -252,6 +278,7 @@ export function ImageViewer({ docId }: { docId: string }) {
         </div>
 
         <div className="img-view__sep" aria-hidden />
+        </>}
 
         <div className="img-view__group" role="group" aria-label="Backdrop">
           {(["checker", "dark", "light"] as Backdrop[]).map((b) => (
@@ -273,7 +300,7 @@ export function ImageViewer({ docId }: { docId: string }) {
         className="img-view__viewport"
         data-takes-keys
         tabIndex={0}
-        role="img"
+        role={error ? "group" : "img"}
         aria-label={`${doc.name}${natural ? `, ${natural.w} by ${natural.h} pixels` : ""}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -283,11 +310,12 @@ export function ImageViewer({ docId }: { docId: string }) {
         onKeyDown={onKeyDown}
       >
         {error ? (
-          <div className="img-view__empty">
+          <div className="img-view__empty" role="alert">
             <Icon name="alert" size={22} />
             <p>{error}</p>
+            <AskForButton what="a PNG" />
           </div>
-        ) : url ? (
+        ) : url && url !== unread ? (
           <img
             className="img-view__img"
             data-ready={natural ? "" : undefined}
@@ -301,9 +329,7 @@ export function ImageViewer({ docId }: { docId: string }) {
               const el = e.currentTarget;
               setNatural({ w: el.naturalWidth, h: el.naturalHeight });
             }}
-            onError={() => setError(mime === "image/avif"
-              ? "This picture is an AVIF, which the web engine on this computer may not be able to show."
-              : "These bytes could not be read as an image.")}
+            onError={() => (unread ? setError("This picture is damaged, or of a kind that sparkBook cannot read.") : setUnread(url))}
           />
         ) : (
           <div className="img-view__empty"><p>Loading…</p></div>

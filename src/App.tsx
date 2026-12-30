@@ -4,7 +4,7 @@
    editor for the active file, terminal drawer and status bar.
    Which project is in front is shell/projectSession's business.
    ============================================================ */
-import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TopBar } from "@shell/TopBar";
 import { ViewSwitch } from "@shell/ViewSwitch";
@@ -16,22 +16,17 @@ import { Icon } from "@ui/Icon";
 import { StatusBar } from "@ui/StatusBar";
 import { Omnibox } from "@shell/omnibox/Omnibox";
 import { ConflictBanner } from "@shell/ConflictBanner";
-import { CodeEditor } from "@editor/CodeEditor";
-import { MarkdownEditor } from "@editor/MarkdownEditor";
-import { RichEditor } from "@editor/RichEditor";
-import { HtmlPreview } from "@editor/HtmlPreview";
-import { SvgEditor } from "@editor/SvgEditor";
+import { DocSurface } from "@shell/DocSurface";
 import { SplashScreen } from "@shell/SplashScreen";
 import { Home } from "@shell/home/Home";
 import { openPath } from "@shell/openDocument";
 import { activateProject, bootProjects, closeProject, flushProjects, removeProject } from "@shell/projectSession";
 import { saveAs } from "@shell/save";
-import { SurfaceBoundary } from "@shell/SurfaceBoundary";
-import { onDesk, shortcutFor, YIELDS, isMac } from "@shell/shortcuts";
+import { shortcutFor, studioShortcutFor, YIELDS, isMac } from "@shell/shortcuts";
 import { useUnsavedGuard } from "@shell/useUnsavedGuard";
 import { ThemeProvider } from "@theme/ThemeProvider";
 import { ToastProvider, useToast } from "@ui/Toast";
-import { basename, docsOnlyIn, flushSurfaces, useDocs, type DocMode, type OpenDoc } from "@store/documents";
+import { basename, docsOnlyIn, flushSurfaces, useDocs } from "@store/documents";
 import { useTerminal } from "@store/terminal";
 import { tabsOfLive } from "@shell/Terminal/sessions";
 import { ptyList } from "@bridge/pty";
@@ -54,55 +49,17 @@ import OpenDialog from "@ui/OpenDialog";
 import ProjectSwitcher from "@shell/ProjectSwitcher";
 import { ProjectDialogs } from "@shell/ProjectDialogs";
 import ProjectPicker from "@shell/project/ProjectPicker";
-import { Desk, ThreadActions } from "@shell/desk/Desk";
-import { ThreadDialogs, mayEndAgents } from "@shell/desk/ThreadDialogs";
-import { mode, useDesktop } from "@shell/desk/mode";
-import { flushThreads, useThreads } from "@store/threads";
+import { Studio, StudioTools } from "@studio/Studio";
+import { ThreadDialogs, mayEndAgents } from "@studio/director/ThreadDialogs";
+import { mode, seesThreads, useStudioMode } from "@studio/mode";
+import { watchResults } from "@studio/results";
+import { flushThreads } from "@store/threads";
 import { bootThreads, setLooking } from "./agents/runtime";
 import "./App.css";
-
-/* The heavier surfaces are code-split: pdf.js alone is larger than the
-   rest of the renderer, and a markdown session should never pay for it.
-   `lazy` needs module scope, see the note by TerminalStandaloneInner. */
-const ImageViewer = lazy(() => import("@editor/ImageViewer").then((m) => ({ default: m.ImageViewer })));
-const ImageEditor = lazy(() => import("@editor/ImageEditor").then((m) => ({ default: m.ImageEditor })));
-const AnimationBuilder = lazy(() => import("@editor/AnimationBuilder").then((m) => ({ default: m.AnimationBuilder })));
-const PdfReader = lazy(() => import("@editor/PdfReader").then((m) => ({ default: m.PdfReader })));
-const MediaPlayer = lazy(() => import("@editor/MediaPlayer").then((m) => ({ default: m.MediaPlayer })));
-const SocialComposer = lazy(() => import("@editor/SocialComposer").then((m) => ({ default: m.SocialComposer })));
-const Storyboard = lazy(() => import("@editor/Storyboard").then((m) => ({ default: m.Storyboard })));
 
 /** What brings a file to the front when it is clicked: a tab, a view, a file
     or project in the sidebar. */
 const OPENERS = "[data-opens-file]";
-
-const SURFACES: Record<DocMode, ComponentType<{ docId: string }>> = {
-  markdown: MarkdownEditor,
-  rich: RichEditor,
-  code: CodeEditor,
-  html: HtmlPreview,
-  svg: SvgEditor,
-  image: ImageViewer,
-  imageedit: ImageEditor,
-  animation: AnimationBuilder,
-  pdf: PdfReader,
-  video: MediaPlayer,
-  audio: MediaPlayer,
-  social: SocialComposer,
-  storyboard: Storyboard,
-};
-
-/** The editor of the file in front. */
-const DocSurface = memo(function DocSurface({ doc }: { doc: OpenDoc }) {
-  const Surface = SURFACES[doc.mode];
-  return (
-    <SurfaceBoundary doc={doc}>
-      <Suspense fallback={<div className="app__surface-loading">Opening {doc.name}…</div>}>
-        <Surface docId={doc.id} />
-      </Suspense>
-    </SurfaceBoundary>
-  );
-});
 
 const requestCloseTab = (id: string) =>
   window.dispatchEvent(new CustomEvent("spark:tab:close:request", { detail: { id } }));
@@ -153,10 +110,7 @@ function Shell() {
   const sidebar = useSidebarLayout();
   const [showStatus, setShowStatus] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const desktop = useDesktop();
-  // Strings, so that a thread at work does not draw the window.
-  const threadTitle = useThreads((s) => (desktop ? s.threads.find((t) => t.id === s.activeId)?.title ?? null : null));
-  const threadProject = useThreads((s) => (desktop ? s.threads.find((t) => t.id === s.activeId)?.project ?? null : null));
+  const studio = useStudioMode();
   const [bootReady, setBootReady] = useState(false);
   const { mayDrop, modal: unsavedModal } = useUnsavedGuard();
   const commands = useMemo<CommandSpec[]>(() => buildCommands(), []);
@@ -197,7 +151,8 @@ function Shell() {
       toast.error("Your last session could not be restored", hostErrorMessage(e));
     });
     void booted.then(() => setBootReady(true));
-    setLooking(() => mode() === "desktop");
+    setLooking(seesThreads);
+    watchResults();
     bootThreads().catch((e) => toast.error("Your threads could not be read", hostErrorMessage(e)));
   }, [toast]);
 
@@ -305,10 +260,8 @@ function Shell() {
   /* ---------- Keys ---------- */
   useEffect(() => {
     const onKey = (e: KeyboardEvent, capturing: boolean) => {
-      const key = shortcutFor(e);
-      if (!key || e.defaultPrevented) return;
-      const id = mode() === "desktop" ? onDesk(key) : key;
-      if (!id) return e.preventDefault();
+      const id = mode() === "studio" ? studioShortcutFor(e, useDocs.getState().active !== null) : shortcutFor(e);
+      if (!id || e.defaultPrevented) return;
       // A shell sees every key first; what it leaves comes back up here.
       const inShell = (e.target as Element | null)?.closest?.(".tv");
       if (capturing === (Boolean(inShell) || YIELDS.has(id))) return;
@@ -440,6 +393,8 @@ function Shell() {
     (path: string) => void openPath(path).catch((e) => toast.error("Could not open the file", hostErrorMessage(e))),
     [toast],
   );
+  const hadStatus = useRef(false);
+  if (!studio) hadStatus.current = Boolean(showStatus && activeDoc);
   const say = useCallback((msg: string) => toast.info(msg), [toast]);
   const { setCollapsed } = sidebar;
   const hideSidebar = useCallback(() => setCollapsed(true), [setCollapsed]);
@@ -448,17 +403,28 @@ function Shell() {
     <button
       type="button"
       className="tabs__home"
-      aria-label="Project home"
+      aria-label={studio ? "Clear the stage" : "Project home"}
       aria-pressed={active === null}
-      title="Project home (Alt+Home)"
+      title={studio ? "Clear the stage (Alt+Home)" : "Project home (Alt+Home)"}
       onClick={useDocs.getState().showHome}
     >
       <Icon name="home" size={15} />
     </button>
-  ), [active]);
+  ), [active, studio]);
+
+  const tabs = order.length > 0 && (
+    <Tabs
+      tabs={tabList}
+      activeId={active ?? ""}
+      onSelect={useDocs.getState().setActive}
+      onClose={requestCloseTab}
+      onMove={useDocs.getState().moveTab}
+      before={home}
+    />
+  );
 
   return (
-    <div className={`app ${isMac && isTauri ? "app--mac" : ""}`} data-mode={desktop ? "desktop" : "terminal"}>
+    <div className={`app ${isMac && isTauri ? "app--mac" : ""}`} data-mode={studio ? "studio" : "terminal"}>
       <aside
         ref={sidebar.paneRef as React.Ref<HTMLElement>}
         className="app__sidebar"
@@ -467,7 +433,7 @@ function Shell() {
         aria-label="Sidebar"
       >
         <SideBar
-          desktop={desktop}
+          studio={studio}
           onOpen={openFile}
           activePath={activeDoc?.path ?? undefined}
           onRequestOpenFolder={requestOpenFolder}
@@ -493,31 +459,23 @@ function Shell() {
 
       <main className="app__main">
         <TopBar
-          desktop={desktop}
-          project={desktop ? projectList.find((p) => p.id === threadProject)?.name ?? null : activeProject?.name ?? null}
-          folder={desktop ? null : folder}
-          file={desktop ? threadTitle ?? "New thread" : activeDoc?.name ?? null}
-          dirty={!desktop && (activeDoc?.dirty ?? false)}
+          studio={studio}
+          project={activeProject?.name ?? null}
+          folder={folder}
+          file={activeDoc?.name ?? null}
+          dirty={activeDoc?.dirty ?? false}
           sidebarHidden={sidebar.collapsed}
           onShowSidebar={showSidebar}
           commands={commands}
           >
-            {desktop ? <ThreadActions /> : activeDoc && <ViewSwitch doc={activeDoc} />}
+            {studio ? <StudioTools doc={activeDoc} /> : activeDoc && <ViewSwitch doc={activeDoc} />}
           </TopBar>
         {/* The terminal can fill this area, so it needs a box of its own. */}
-        <div className="app__work" {...(desktop ? { inert: "" } : {})}>
-          {order.length > 0 && (
-            <Tabs
-              tabs={tabList}
-              activeId={active ?? ""}
-              onSelect={useDocs.getState().setActive}
-              onClose={requestCloseTab}
-              onMove={useDocs.getState().moveTab}
-              before={home}
-            />
-          )}
+        <div className="app__work" {...(studio ? { inert: "" } : {})}>
+          {tabs}
           <div className="app__editor">
-            {activeDoc ? (
+            {/* In the Studio the file is on the stage, and never in two places. */}
+            {studio ? null : activeDoc ? (
               <>
                 {activeDoc.conflict && <ConflictBanner doc={activeDoc} />}
                 <div key={activeDoc.id + activeDoc.mode} className="app__surface" ref={surfaceRef}>
@@ -531,8 +489,10 @@ function Shell() {
           {/* Never inside a condition: unmounting it ends every shell. */}
           <TerminalDrawer />
         </div>
-        {showStatus && activeDoc && <StatusBar doc={activeDoc} />}
-        {desktop && bootReady && <Desk />}
+        {/* Under the Studio its row stays as it was, or the shells above it
+            would change size with every file on the stage. */}
+        {studio ? hadStatus.current && <div className="statusbar" aria-hidden /> : showStatus && activeDoc && <StatusBar doc={activeDoc} />}
+        {studio && bootReady && <Studio doc={activeDoc} tabs={tabs} surfaceRef={surfaceRef} />}
       </main>
 
       <SplashScreen ready={bootReady} />

@@ -56,6 +56,7 @@ export default defineConfig({
       "@":           path.resolve(__dirname, "./src"),
       "@ui":         path.resolve(__dirname, "./src/ui"),
       "@shell":      path.resolve(__dirname, "./src/shell"),
+      "@studio":     path.resolve(__dirname, "./src/studio"),
       "@editor":     path.resolve(__dirname, "./src/editor"),
       "@store":      path.resolve(__dirname, "./src/store"),
       "@bridge":     path.resolve(__dirname, "./src/bridge"),
@@ -79,6 +80,8 @@ export default defineConfig({
       ignored: ["**/src-tauri/**"],
     },
   },
+  // They load what a file needs, in parts.
+  worker: { format: "es" },
   build: {
     target: "es2022",
     minify: !process.env.TAURI_DEBUG ? "esbuild" : false,

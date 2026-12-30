@@ -27,6 +27,7 @@ import { Button } from "@ui/Button";
 import { Icon } from "@ui/Icon";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/Popover";
 import { base64ToBytes, base64ByteLength, formatBytes } from "@lib/binary";
+import { AskForButton } from "../shared/AskFor";
 import { useRoom } from "../SvgEditor/room";
 import "./PdfReader.css";
 import "../editor.css";
@@ -459,9 +460,10 @@ export function PdfReader({ docId }: { docId: string }) {
         <div ref={scrollRef} className="pdfv__scroll">
           {loading && <div className="pdfv__state">Opening document…</div>}
           {error && (
-            <div className="pdfv__state pdfv__state--error">
+            <div className="pdfv__state pdfv__state--error" role="alert">
               <Icon name="alert" size={20} />
               <p>{error}</p>
+              <AskForButton what="a PDF" />
             </div>
           )}
           {pdf && Array.from({ length: pageCount }, (_, i) => i + 1).map((n) => (

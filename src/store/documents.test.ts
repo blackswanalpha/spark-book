@@ -339,6 +339,8 @@ describe("binary documents", () => {
     const modes = (name: string, mode: DocMode, raw = "", binary = false) => switchableModes({ name, mode, raw, binary });
     expect(modes("a.md", "markdown")).toEqual(["markdown", "rich", "code", "html"]);
     expect(modes("a.png", "image", "", true)).toEqual(["image", "imageedit"]);
+    // The editor would put a PNG in these.
+    for (const name of ["a.tiff", "a.PSD", "a.heic", "a.exr"]) expect(modes(name, "image", "", true)).toEqual(["image"]);
     expect(modes("a.pdf", "pdf", "", true)).toEqual(["pdf"]);
     expect(modes("a.mp4", "video", "", true)).toEqual(["video"]);
     expect(modes("a.sparkanim", "animation")).toEqual(["animation", "code"]);

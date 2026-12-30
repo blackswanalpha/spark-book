@@ -17,7 +17,8 @@ import { useProjects } from "@store/projects";
 import { mirrorProject } from "@shell/checkpointManager";
 import { projectRoot } from "@shell/project/ProjectPicker";
 import { lastTaskFor, runTask } from "@shell/project/tasks";
-import { mode, setMode, showNextInNeed, startThread, stepThread, toggleMode } from "@shell/desk/mode";
+import { mode, setMode, showNextInNeed, startThread, stepThread, toggleMode } from "@studio/mode";
+import { toggleDirector } from "@studio/layout";
 import { needsYou, useThreads } from "@store/threads";
 
 export interface CommandSpec {
@@ -31,6 +32,8 @@ export interface CommandSpec {
       menu greys out what would not, the search box leaves it out, and
       `run` does nothing. */
   enabled?: () => boolean;
+  /** Whether it has a place in the menu now. Without it, it always does. */
+  listed?: () => boolean;
   run: () => unknown;
 }
 
@@ -81,9 +84,8 @@ const canStep = (way: "past" | "future") => () => {
   return !shownAs("image", "pdf") || (useDocs.getState().history[doc.id]?.[way].length ?? 0) > 0;
 };
 
-/** What makes sense with threads in sight. Everything else is about a file or
-    a shell, and brings those back first. */
-const IN_BOTH = /^(thread\.|window\.|help\.|project\.(?!runTask|rerunTask)|view\.(mode|search|commandPalette|toggleSidebar|settings|zoom\w+)$|file\.openFolder$)/;
+/** What is about a shell, which the Studio does not show. */
+const ABOUT_SHELLS = /^(terminal\.|agent\.|view\.(toggleTerminal|terminalNew|terminalRoot|toggleStatusBar)$|project\.(runTask|rerunTask)$)/;
 
 export function buildCommands(): CommandSpec[] {
   return allCommands().map((c) => ({
@@ -91,7 +93,7 @@ export function buildCommands(): CommandSpec[] {
     run: () => {
       if (c.enabled?.() === false) return undefined;
       const was = mode();
-      if (was === "desktop" && !IN_BOTH.test(c.id)) {
+      if (was === "studio" && ABOUT_SHELLS.test(c.id)) {
         setMode("terminal");
         // It is out of sight there, whether it is open or not.
         if (c.id === "view.toggleTerminal") return useTerminal.getState().open();
@@ -145,10 +147,18 @@ function allCommands(): CommandSpec[] {
       run: () => { window.dispatchEvent(new CustomEvent("spark:toggleStatusBar")); },
     },
     {
-      id: "view.mode", title: "Switch Between Terminal and Desktop", category: "View",
-      icon: "desktop", shortcut: mod("Shift+D"),
-      keywords: ["mode", "desktop", "terminal", "threads", "agents", "chat"],
+      id: "view.mode", title: "Switch Between Terminal and Studio", category: "View",
+      icon: "mode-storyboard", shortcut: mod("Shift+D"),
+      keywords: ["mode", "studio", "terminal", "media", "director", "agents"],
       run: toggleMode,
+    },
+    {
+      id: "view.director", title: "Show or Hide the Agent", category: "View",
+      icon: "comment", shortcut: mod("."),
+      keywords: ["director", "agent", "claude", "codex", "chat", "threads", "panel"],
+      enabled: () => mode() === "studio",
+      listed: () => mode() === "studio",
+      run: toggleDirector,
     },
     {
       id: "thread.new", title: "New Thread", category: "View",

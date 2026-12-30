@@ -38,22 +38,35 @@ export interface FileChangeEvent {
   from?: string;
 }
 
+const listeners = new Set<(ev: FileChangeEvent) => void>();
+
+/**
+ * Say that a file changed where the host does not watch: a folder it leaves
+ * out, or a project that is not in front. Everyone who listens to
+ * `onFileChanged` hears it.
+ */
+export function announceChange(path: string): void {
+  for (const fn of [...listeners]) fn({ path, kind: "modified" });
+}
+
 /**
  * Subscribe to filesystem change notifications emitted by the host.
  *
  * In Tauri this forwards to `listen("file:changed", ...)`; in the browser
- * (no Tauri runtime) the returned unlisten is a no-op so callers can wire
- * up subscriptions unconditionally.
+ * (no Tauri runtime) there is no host to hear, and only what is announced
+ * here arrives.
  */
 export async function onFileChanged(
   handler: (ev: FileChangeEvent) => void,
 ): Promise<UnlistenFn> {
-  if (!isTauri) {
-    return () => {};
-  }
+  const own = (ev: FileChangeEvent) => handler(ev);
+  listeners.add(own);
+  const quiet = () => void listeners.delete(own);
+  if (!isTauri) return quiet;
   try {
-    return await tListen<FileChangeEvent>("file:changed", (e) => handler(e.payload));
+    const off = await tListen<FileChangeEvent>("file:changed", (e) => handler(e.payload));
+    return () => { quiet(); off(); };
   } catch {
-    return () => {};
+    return quiet;
   }
 }

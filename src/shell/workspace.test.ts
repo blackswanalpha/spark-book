@@ -16,6 +16,7 @@ import {
   filled,
   __resetWorkspaceGuards,
 } from "./workspace";
+import { writeFile } from "@bridge/commands";
 import { useDocs } from "@store/documents";
 import { useExplorer } from "@store/explorer";
 import { useTerminal } from "@store/terminal";
@@ -207,6 +208,14 @@ describe("restoreWorkspace", () => {
     const doc = d.docs[d.order[0]];
     expect(doc.cursor).toEqual({ line: 9, col: 4 });
     expect(doc.scrollTop).toBe(250);
+  });
+
+  it("never puts the bytes of a file into a tab of its text", async () => {
+    const text = "%!PS-Adobe-3.0 EPSF-3.0\n0 0 moveto";
+    await writeFile("/logo.eps", text);
+    await restoreWorkspace({ ...EMPTY_WORKSPACE, tabs: [{ path: "/logo.eps", mode: "code", cursor: { line: 1, col: 1 }, scrollTop: 0 }], activeIndex: 0 });
+    const d = useDocs.getState();
+    expect(d.docs[d.order[0]]).toMatchObject({ mode: "code", raw: text, savedRaw: text, binary: false });
   });
 
   it("reports a file that no longer exists instead of throwing", async () => {

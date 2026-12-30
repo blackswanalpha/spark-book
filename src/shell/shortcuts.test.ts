@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { onDesk, shortcutFor } from "./shortcuts";
+import { shortcutFor, studioShortcutFor } from "./shortcuts";
 
 const press = (key: string, mods: KeyboardEventInit = {}, target?: Element) => {
   const e = new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true, ...mods });
@@ -53,12 +53,20 @@ describe("shortcutFor", () => {
   });
 });
 
-it("the keys of tabs are the threads' in Desktop mode, and those of files do nothing", () => {
-  const desk = (key: string, mods?: KeyboardEventInit) => onDesk(press(key, mods)!);
-  expect(desk("n")).toBe("thread.new");
-  expect(desk("Tab")).toBe("thread.next");
-  expect(desk("w")).toBeNull();
-  expect(desk("s")).toBeNull();
-  expect(desk("k")).toBe("view.search");
-  expect(desk("d", { shiftKey: true })).toBe("view.mode");
+describe("in Studio mode", () => {
+  const key = (k: string, stage: boolean, mods: KeyboardEventInit = {}) =>
+    studioShortcutFor(new KeyboardEvent("keydown", { key: k, ctrlKey: true, ...mods }), stage);
+  it("a new thing is a new thread, and the keys of tabs are the threads' while the stage is empty", () => {
+    expect(key("n", true)).toBe("thread.new");
+    expect(key("Tab", true)).toBe("tab.next");
+    expect(key("Tab", false)).toBe("thread.next");
+    expect(key("Tab", false, { shiftKey: true })).toBe("thread.prev");
+    expect(key("s", true)).toBe("file.save");
+    expect(key("d", true, { shiftKey: true })).toBe("view.mode");
+  });
+
+  it("Ctrl+. shows and hides the agent, and is left to editors and shells in Terminal mode", () => {
+    expect(key(".", true)).toBe("view.director");
+    expect(press(".")).toBeNull();
+  });
 });

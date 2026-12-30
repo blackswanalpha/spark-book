@@ -6,6 +6,11 @@
    and tested in the browser.
    ============================================================ */
 import { convertFileSrc, invoke as tInvoke } from "@tauri-apps/api/core";
+import {
+  AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, MAYBE_TEXT, MODEL_EXTENSIONS, OFFICE_EXTENSIONS, VIDEO_EXTENSIONS, VIEWED_EXTENSIONS,
+} from "./extensions";
+
+export { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS };
 
 const isTauri = typeof window !== "undefined" &&
   ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
@@ -817,39 +822,11 @@ export function saveFileDialog(opts: SaveDialogOptions = {}): Promise<string | n
 
 /* ---------- Mode picker ---------- */
 
-/** Raster image extensions the viewer and the image editor can open. */
-export const IMAGE_EXTENSIONS = [
-  "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif",
-] as const;
-
-/** Video containers the player opens. The webview's media engine decides
-    which codecs inside them actually play; the rest get a clear error
-    and an "open in system player" handoff instead of a code view of
-    binary bytes. `.ts` is absent on purpose: it is TypeScript here. */
-export const VIDEO_EXTENSIONS = [
-  "mp4", "m4v", "webm", "ogv", "mov", "mkv", "avi", "wmv", "flv", "3gp", "mpg", "mpeg",
-] as const;
-
-/** Audio formats the player opens. Same contract as `VIDEO_EXTENSIONS`. */
-export const AUDIO_EXTENSIONS = [
-  "mp3", "wav", "ogg", "oga", "opus", "flac", "m4a", "aac", "weba", "aiff", "aif", "wma",
-] as const;
-
-/** Extensions that must be read as bytes rather than as UTF-8 text. */
-export const BINARY_EXTENSIONS: readonly string[] = [
-  ...IMAGE_EXTENSIONS, "pdf", ...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS,
-];
-
 /** Lowercase extension without the dot; "" when the path has none. */
 export function extname(path: string): string {
   const base = path.split(/[\\/]/).pop() ?? "";
   const dot = base.lastIndexOf(".");
   return dot <= 0 ? "" : base.slice(dot + 1).toLowerCase();
-}
-
-/** True when `path` should be loaded through `readFileBase64`. */
-export function isBinaryPath(path: string): boolean {
-  return BINARY_EXTENSIONS.includes(extname(path));
 }
 
 /** MIME type for an image extension. Falls back to PNG. */
@@ -862,6 +839,13 @@ export function imageMime(path: string): string {
     case "bmp":  return "image/bmp";
     case "ico":  return "image/x-icon";
     case "avif": return "image/avif";
+    case "tif":
+    case "tiff": return "image/tiff";
+    case "heic":
+    case "heif": return "image/heic";
+    case "jxl":  return "image/jxl";
+    case "jp2":
+    case "j2k":  return "image/jp2";
     case "svg":  return "image/svg+xml";
     default:     return "image/png";
   }
@@ -880,16 +864,24 @@ export function mediaMime(path: string): string {
     case "wmv":  return "video/x-ms-wmv";
     case "flv":  return "video/x-flv";
     case "3gp":  return "video/3gpp";
-    case "mpg":  case "mpeg": return "video/mpeg";
-    case "mp3":  return "audio/mpeg";
+    case "mpg":  case "mpeg": case "vob": return "video/mpeg";
+    case "m2ts": return "video/mp2t";
+    case "mxf":  return "application/mxf";
+    case "mp3":  case "mp2": return "audio/mpeg";
     case "wav":  return "audio/wav";
     case "ogg":  case "oga": case "opus": return "audio/ogg";
     case "flac": return "audio/flac";
-    case "m4a":  return "audio/mp4";
+    case "m4a":  case "m4b": return "audio/mp4";
     case "aac":  return "audio/aac";
     case "weba": return "audio/webm";
     case "aiff": case "aif": return "audio/aiff";
     case "wma":  return "audio/x-ms-wma";
+    case "mka":  return "audio/x-matroska";
+    case "ac3":  return "audio/ac3";
+    case "au":   return "audio/basic";
+    case "wv":   return "audio/x-wavpack";
+    case "mid":  case "midi": return "audio/midi";
+    case "caf":  return "audio/x-caf";
     default:     return "application/octet-stream";
   }
 }
@@ -898,7 +890,7 @@ export function mediaMime(path: string): string {
  * Pick an editor mode from a file path based on its extension.
  *  - raster images → "image" (viewer; switch to "imageedit" to edit)
  *  - video → "video", audio → "audio" (streamed players, read-only)
- *  - .pdf  → "pdf"
+ *  - .pdf, and .ai, which is one inside → "pdf"
  *  - .sparkanim → "animation"
  *  - .svg  → "svg"
  *  - .html / .htm → "html" (webview preview)
@@ -911,10 +903,13 @@ export function mediaMime(path: string): string {
 export function pickMode(path: string): ModeName {
   const lower = path.toLowerCase();
   const ext = extname(lower);
-  if ((IMAGE_EXTENSIONS as readonly string[]).includes(ext)) return "image";
-  if (ext === "pdf") return "pdf";
+  if (([...IMAGE_EXTENSIONS, ...VIEWED_EXTENSIONS] as string[]).includes(ext)) return "image";
+  if (ext === "pdf" || ext === "ai") return "pdf";
   if ((VIDEO_EXTENSIONS as readonly string[]).includes(ext)) return "video";
   if ((AUDIO_EXTENSIONS as readonly string[]).includes(ext)) return "audio";
+  // The formats that are text (.gltf, .obj) open as text here. The Studio shows them.
+  if ((MODEL_EXTENSIONS as readonly string[]).includes(ext)) return "model";
+  if ((OFFICE_EXTENSIONS as readonly string[]).includes(ext)) return "docx";
   if (lower.endsWith(".sparkanim") || lower.endsWith(".anim.json")) return "animation";
   if (lower.endsWith(".svg")) return "svg";
   if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
@@ -927,6 +922,6 @@ export function pickMode(path: string): ModeName {
 type ModeName =
   | "markdown" | "rich" | "code" | "html" | "svg"
   | "image" | "imageedit" | "animation" | "pdf" | "video" | "audio"
-  | "social" | "storyboard";
+  | "social" | "storyboard" | "model" | "docx";
 
 export { isTauri };

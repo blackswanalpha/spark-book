@@ -438,6 +438,11 @@ export function useTransport(
   }), [clicks, hold, setVolume, toggleMute, setRate, shuttle, loop, toggleLoop, range, setMark, clearRange, bezel, flash, run]);
 }
 
+/** The players there are, each with how it takes the media keys, and the one
+    that has them. In Studio a song can play on behind a film. */
+const players = new Map<HTMLMediaElement, () => void>();
+let keys: HTMLMediaElement | null = null;
+
 function useMediaSession(
   el: HTMLMediaElement | null,
   meta: SessionMeta,
@@ -449,16 +454,6 @@ function useMediaSession(
   useEffect(() => {
     const ms = typeof navigator !== "undefined" ? navigator.mediaSession : undefined;
     if (!el || !ms || typeof MediaMetadata === "undefined") return;
-    try {
-      ms.metadata = new MediaMetadata({
-        title: meta.title,
-        artist: meta.artist ?? "",
-        album: meta.album ?? "",
-        artwork: meta.artwork ? [{ src: meta.artwork }] : [],
-      });
-    } catch {
-      /* some engines reject artwork URLs they cannot fetch */
-    }
     const handlers: Array<[MediaSessionAction, MediaSessionActionHandler]> = [
       ["play", () => { if (el.paused) actRef.current.toggle(); }],
       ["pause", () => { if (!el.paused) actRef.current.toggle(); }],
@@ -467,10 +462,8 @@ function useMediaSession(
       ["seekto", (d) => { if (d.seekTime != null) actRef.current.seek(d.seekTime); }],
       ["stop", () => { el.pause(); el.currentTime = 0; }],
     ];
-    for (const [action, fn] of handlers) {
-      try { ms.setActionHandler(action, fn); } catch { /* action unsupported here */ }
-    }
     const sync = () => {
+      if (keys !== el) return;
       ms.playbackState = el.paused ? "paused" : "playing";
       if (!Number.isFinite(el.duration) || typeof ms.setPositionState !== "function") return;
       try {
@@ -481,14 +474,38 @@ function useMediaSession(
     };
     const events = ["play", "pause", "seeked", "ratechange", "durationchange"];
     for (const ev of events) el.addEventListener(ev, sync);
-    sync();
+    const take = () => {
+      keys = el;
+      try {
+        ms.metadata = new MediaMetadata({
+          title: meta.title,
+          artist: meta.artist ?? "",
+          album: meta.album ?? "",
+          artwork: meta.artwork ? [{ src: meta.artwork }] : [],
+        });
+      } catch {
+        /* some engines reject artwork URLs they cannot fetch */
+      }
+      for (const [action, fn] of handlers) {
+        try { ms.setActionHandler(action, fn); } catch { /* action unsupported here */ }
+      }
+      sync();
+    };
+    players.set(el, take);
+    el.addEventListener("play", take);
+    if (!keys || keys.paused) take();
     return () => {
+      players.delete(el);
+      el.removeEventListener("play", take);
       for (const ev of events) el.removeEventListener(ev, sync);
+      if (keys !== el) return;
+      keys = null;
       for (const [action] of handlers) {
         try { ms.setActionHandler(action, null); } catch { /* ignore */ }
       }
       ms.metadata = null;
       ms.playbackState = "none";
+      [...players.values()].pop()?.();
     };
   }, [el, meta.title, meta.artist, meta.album, meta.artwork]);
 }

@@ -65,19 +65,16 @@ export function shortcutFor(e: KeyboardEvent): string | null {
   return PLAIN[key] ?? null;
 }
 
-/** What a key does in Desktop mode. No file is in sight there, so the keys
-    of tabs are the threads', and a key that has nothing to do does nothing. */
-const ON_DESK: Record<string, string | null> = {
-  "file.new": "thread.new",
-  "tab.next": "thread.next",
-  "tab.prev": "thread.prev",
-  "tab.close": null,
-  "tab.reopen": null,
-  "file.save": null,
-  "file.saveAs": null,
-  "view.home": null,
-};
-export const onDesk = (id: string): string | null => (id in ON_DESK ? ON_DESK[id] : id);
+/** The same in Studio mode, where the keys of files and tabs are the agents'
+    while no file is on the stage. */
+export function studioShortcutFor(e: KeyboardEvent, stage: boolean): string | null {
+  if ((isMac ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === ".") return "view.director";
+  const id = shortcutFor(e);
+  if (id === "file.new") return "thread.new";
+  if (!stage && id === "tab.next") return "thread.next";
+  if (!stage && id === "tab.prev") return "thread.prev";
+  return id;
+}
 
 /** Keys an editor may want first. They run only when nothing took them. */
 export const YIELDS: ReadonlySet<string> = new Set(["view.toggleSidebar"]);

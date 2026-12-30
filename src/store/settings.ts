@@ -22,8 +22,8 @@ import type { PtyPrivilege } from "@bridge/pty";
 export type Density = "comfortable" | "compact";
 export type TerminalCursorStyle = "block" | "bar" | "underline";
 
-/** Terminal is files, tabs and shells. Desktop is threads with agents. */
-export type Mode = "terminal" | "desktop";
+/** Terminal is files, tabs and shells. Studio is agents and what they make. */
+export type Mode = "terminal" | "studio";
 
 export interface WorkspaceSettings {
   mode: Mode;
@@ -126,7 +126,8 @@ function coerce(raw: unknown): Settings {
   const d = DEFAULTS;
 
   return {
-    workspace: { mode: w.mode === "desktop" ? "desktop" : "terminal" },
+    // Up to 0.14 the other mode was called "desktop".
+    workspace: { mode: ["studio", "desktop"].includes(w.mode as string) ? "studio" : "terminal" },
     appearance: {
       density: a.density === "compact" ? "compact" : "comfortable",
       uiFontScale: clamp(Number(a.uiFontScale), LIMITS.uiFontScale, d.appearance.uiFontScale),
