@@ -153,6 +153,16 @@ function coerce(raw: unknown): Settings {
   };
 }
 
+/** `raw` made valid. A section that reads as it did stays the same object,
+    because an open editor sets itself up again when its section is another. */
+function follow(prev: Settings, raw: unknown): Settings {
+  const next = coerce(raw);
+  const kept = (Object.keys(next) as (keyof Settings)[])
+    .filter((k) => JSON.stringify(next[k]) === JSON.stringify(prev[k]))
+    .map((k) => [k, prev[k]]);
+  return { ...next, ...Object.fromEntries(kept) };
+}
+
 /* ---------- Persistence ---------- */
 
 const STORE_FILE = "settings.json";
@@ -248,7 +258,7 @@ export const useSettings = create<SettingsState>((set, get) => {
 
   const patch = (section: keyof Settings, values: Record<string, unknown>) => {
     const prev = get().settings;
-    const next = coerce({ ...prev, [section]: { ...prev[section], ...values } });
+    const next = follow(prev, { ...prev, [section]: { ...prev[section], ...values } });
     if (JSON.stringify(next) === JSON.stringify(prev)) return;
     if (section === "appearance") applyAppearance(next.appearance);
     set({ settings: next });
@@ -274,8 +284,8 @@ export const useSettings = create<SettingsState>((set, get) => {
 
 /** Adopt settings written by another window without re-broadcasting. */
 function adopt(raw: unknown) {
-  const next = coerce(raw);
   const prev = useSettings.getState().settings;
+  const next = follow(prev, raw);
   if (JSON.stringify(next) === JSON.stringify(prev)) return;
   applyAppearance(next.appearance);
   useSettings.setState({ settings: next });
