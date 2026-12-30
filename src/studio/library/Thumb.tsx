@@ -92,7 +92,7 @@ export function useStill(file: Media): Still | null {
 
 function Drawn({ file }: { file: Media }) {
   const still = useStill(file);
-  if (!still) return <FileIcon name={nameOf(file.path)} size={22} />;
+  if (!still || (still.kind === "wave" && !still.cover && !still.bars.length)) return <FileIcon name={nameOf(file.path)} size={22} />;
   if (still.kind === "picture") return <img src={still.url} alt="" draggable={false} data-kind={kindOf(file.path)} data-tall={still.tall || undefined} />;
   if (still.kind === "word") return <WordPage pages={still.pages} />;
   if (still.kind === "text") return <span className="thumb__text"><b>{still.title}</b>{still.text}</span>;
@@ -103,7 +103,7 @@ function Drawn({ file }: { file: Media }) {
       <svg className="thumb__wave" viewBox={`0 0 ${still.bars.length * 3} 60`} preserveAspectRatio="none">
         {still.bars.map((b, i) => { const h = Math.max(2, (b / top) * 56); return <rect key={i} x={i * 3 + 0.5} y={30 - h / 2} width={2} height={h} />; })}
       </svg>
-      <time>{formatLength(Math.round(still.seconds))}</time>
+      {still.seconds > 0 && <time>{formatLength(Math.round(still.seconds))}</time>}
     </>
   );
 }

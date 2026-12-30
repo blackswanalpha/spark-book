@@ -1,11 +1,11 @@
 /* sparkBook · logic.test.ts
    Pure pieces of the media players: clock formatting, key map, peaks,
    tag reading and the remembered state. */
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { formatTime, formatRate, formatRemaining, stepRate, snapFps, estimateFps, evenStart, frameIndex } from "./time";
 import { keyToAction, repeats } from "./keymap";
 import { moveMark } from "./useTransport";
-import { computePeaks, resamplePeaks } from "./peaks";
+import { computePeaks, decodePeaks, resamplePeaks } from "./peaks";
 import { readTags } from "./tags";
 import { loadPrefs, savePrefs, loadResume, saveResume, RESUME_LIMIT } from "./prefs";
 import { describeMediaError } from "./source";
@@ -308,5 +308,36 @@ describe("dirOf", () => {
     expect(dirOf("/c.mp4")).toBe("/");
     expect(dirOf("C:\\Videos\\c.mp4")).toBe("C:\\Videos");
     expect(dirOf("C:\\c.mp4")).toBe("C:\\");
+  });
+});
+
+describe("decodePeaks", () => {
+  const engine = (answers: ("ok" | "never" | "no")[]) => {
+    const asked = vi.fn((_: ArrayBuffer, good: (b: object) => void, bad: (e: Error) => void) => {
+      const how = answers.shift();
+      if (how === "ok") good({ numberOfChannels: 1, duration: 2, getChannelData: () => new Float32Array([0, 1, -1, 0]) });
+      if (how === "no") bad(new Error("Decoding failed"));
+    });
+    vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = asked; });
+    return asked;
+  };
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it("asks once more when the engine does not answer, and then gives up", async () => {
+    const asked = engine(["never", "ok"]);
+    const made = decodePeaks(new Uint8Array(8), 2);
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect((await made).duration).toBe(2);
+    expect(asked).toHaveBeenCalledTimes(2);
+    engine(["never", "never"]);
+    const none = expect(decodePeaks(new Uint8Array(8), 2)).rejects.toThrow("did not answer");
+    await vi.advanceTimersByTimeAsync(22_000);
+    await none;
+  });
+  it("does not ask again for what cannot be decoded", async () => {
+    const asked = engine(["no"]);
+    await expect(decodePeaks(new Uint8Array(8), 2)).rejects.toThrow("Decoding failed");
+    expect(asked).toHaveBeenCalledTimes(1);
   });
 });

@@ -88,7 +88,7 @@ export async function pdfPage(path: string, page: number, width: number): Promis
 /** What a file looks like, small. */
 export type Still =
   | { kind: "picture"; url: string; tall?: boolean }
-  | { kind: "wave"; bars: number[]; seconds: number; title?: string; cover?: string }
+  | { kind: "wave"; /** None when it could not be decoded. */ bars: number[]; seconds: number; title?: string; cover?: string }
   | { kind: "text"; title: string; text: string }
   | { kind: "word"; pages: HTMLElement };
 
@@ -149,13 +149,18 @@ async function draw(path: string, type: keyof typeof MAX_STILL): Promise<Still |
     const bytes = await bytesOf(path, MAX_STILL.audio);
     const tags = readTags(bytes);
     const cover = tags?.picture && await smallOf(tags.picture.data, `cover.${tags.picture.mime.split("/")[1]}`, 160).catch(() => null);
-    const { peaks, duration } = await decodePeaks(bytes, bytes.length / LEAST);
-    return { kind: "wave", bars: [...resamplePeaks(peaks, BARS)], seconds: duration, title: tags?.title, cover: cover?.url };
+    const of = { kind: "wave", title: tags?.title, cover: cover?.url } as const;
+    const sound = await decodePeaks(bytes, bytes.length / LEAST).catch(() => null);
+    return sound ? { ...of, bars: [...resamplePeaks(sound.peaks, BARS)], seconds: sound.duration } : { ...of, bars: [], seconds: 0 };
   }
   if (type === "image") return { kind: "picture", ...await smallOf(await bytesOf(path, MAX_STILL.image), path, 320) };
   const { canvas } = await pdfPage(path, 1, 320);
   return canvas && { kind: "picture", url: canvas.toDataURL("image/png"), tall: canvas.height > canvas.width };
 }
+
+/** The next one waits this long for one that is large or stuck, which goes on
+    by itself. */
+const TURN_MS = 15_000;
 
 /** At a start the files of the last session go first: both are read and drawn
     where the window is. */
@@ -173,8 +178,13 @@ export function stillOf(path: string, modified: number, size: number): Promise<S
   if (known) return known;
   const type = typeOf(path);
   if (!type || size > MAX_STILL[type]) return Promise.resolve(null);
-  const made = turn.then(settled).then(() => draw(path, type)).catch(() => null);
-  turn = made;
+  const made = new Promise<Still | null>((done) => {
+    turn = turn.then(settled).then(() => {
+      const drawn = draw(path, type).catch(() => null);
+      void drawn.then(done);
+      return Promise.race([drawn, new Promise((go) => setTimeout(go, TURN_MS))]);
+    });
+  });
   stills.set(key, made);
   if (stills.size > MAX_KEPT) stills.delete(stills.keys().next().value!);
   return made;
