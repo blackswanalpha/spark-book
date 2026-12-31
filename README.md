@@ -248,6 +248,7 @@ check whenever you like from **Help → Check for Updates**.
 | Show or hide the sidebar | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>B</kbd> |
 | Terminal or Studio | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd> |
 | Show or hide the terminal | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>`</kbd> |
+| Show or hide the console | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>.</kbd> |
 | Close tab / bring it back | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>W</kbd> / <kbd>Shift</kbd> + <kbd>T</kbd> |
 
 ---

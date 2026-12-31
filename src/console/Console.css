@@ -1,0 +1,76 @@
+/* ============================================================
+   sparkBook · src/console/Console.css
+   One surface, hairlines between its parts, and no boxes in boxes.
+   Colour says how something stands and nothing else.
+   ============================================================ */
+.console { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; color: var(--text); font-size: var(--size-sm); }
+.console__head { flex: none; display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 6px 0 8px; border-bottom: 1px solid var(--border); }
+:root[data-density="compact"] .console__head { height: 34px; }
+.console__tabs { flex: 1; min-width: 0; display: flex; gap: 2px; }
+.console__tab { height: 26px; padding: 0 9px; border-radius: var(--radius-md); color: var(--text-muted); font-size: var(--size-sm); font-weight: 500; cursor: pointer; }
+.console__tab[aria-selected="true"] { background: var(--surface-3); color: var(--text); }
+.console__view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* The part of a view that scrolls. What stands above it stays. */
+.console__scroll { flex: 1; min-height: 0; padding-bottom: 16px; overflow-y: auto; scrollbar-width: thin; }
+
+.console__btn { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--radius-sm); color: var(--text-muted); cursor: pointer; }
+.console__btn:disabled { opacity: 0.45; cursor: default; }
+.console__link { flex: none; color: var(--accent); font-size: var(--size-sm); font-weight: 500; cursor: pointer; }
+.console__more { margin: 4px 14px 0; padding: 0; min-height: 24px; }
+.console__none { padding: 14px; color: var(--text-muted); line-height: var(--lh-base); }
+.console__trouble { display: flex; align-items: flex-start; gap: 8px; margin: 8px 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); line-height: var(--lh-base); }
+.console__trouble svg { flex: none; margin-top: 2px; color: var(--warning); }
+.console__trouble p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.console__trouble p span { color: var(--text-muted); }
+
+.csec + .csec, .console__trouble + .csec { margin-top: 14px; }
+.csec__head { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 14px; }
+.csec__head h3 { flex: 1; font-size: var(--size-sm); font-weight: 600; color: var(--text); }
+.csec__head h3:has(+ .csec__count) { flex: none; }
+.csec__count { flex: 1; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+/* The colour of a link is left to what works and to links in a sentence. */
+.csec__head > .console__link { padding: 4px 6px; border-radius: var(--radius-sm); color: var(--text-muted); }
+/* What it says ends where the rows end, and its box goes on beyond that. */
+.csec__head > :is(.console__link, .console__btn):last-child { margin-right: -6px; }
+
+.crows { margin: 0; padding: 0 6px; list-style: none; }
+.crow1 { --row: transparent; position: relative; border-radius: var(--radius-md); background: var(--row); }
+.crow1__main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+  row-gap: 1px;
+  align-items: baseline;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: inherit;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+:root[data-density="compact"] .crow1__main { padding-block: 2px; }
+.crow1__main:has(> .crow1__lead) { grid-template-columns: 16px minmax(0, 1fr) auto; }
+.crow1__lead { align-self: center; display: grid; place-items: center; width: 16px; height: 16px; color: var(--text-muted); }
+.crow1__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--size-md); }
+.crow1__aside { color: var(--text-muted); font-size: var(--size-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.crow1__about { grid-column: 1 / -1; display: flex; gap: 8px; min-width: 0; overflow: hidden; color: var(--text-muted); font-size: var(--size-sm); white-space: nowrap; }
+.crow1__note { grid-column: 1 / -1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--text-muted); font-size: var(--size-sm); line-height: 1.45; overflow-wrap: anywhere; }
+.crow1__main:has(> .crow1__lead) :is(.crow1__about, .crow1__note) { grid-column: 2 / -1; }
+.crow1__about > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.crow1[data-tone="attention"] :is(.crow1__lead, .crow1__aside) { color: var(--warning); }
+.crow1[data-tone="busy"] :is(.crow1__lead, .crow1__aside) { color: var(--accent); }
+.crow1[data-tone="failed"] :is(.crow1__lead, .crow1__aside) { color: var(--danger); }
+.crow1[data-tone="quiet"] .crow1__title { color: var(--text-muted); }
+/* Over the end of the first line, in the colour of the row. */
+.crow1__acts { position: absolute; top: 2px; right: 4px; display: flex; padding-left: 4px; border-radius: var(--radius-sm); background: var(--row); opacity: 0; pointer-events: none; }
+:root[data-density="compact"] .crow1__acts { top: 0; }
+.crow1:focus-within { --row: var(--surface-3); }
+.crow1:focus-within .crow1__acts { opacity: 1; pointer-events: auto; }
+@media (hover: hover) and (pointer: fine) {
+  .console__tab:hover, .console__btn:not(:disabled):hover { background: var(--surface-3); color: var(--text); }
+  .console__link:hover { text-decoration: underline; text-underline-offset: 2px; }
+  .csec__head > .console__link:hover { background: var(--surface-3); color: var(--text); text-decoration: none; }
+  .crow1:hover { --row: var(--surface-3); }
+  .crow1:hover .crow1__acts { opacity: 1; pointer-events: auto; }
+  .crow1__acts .console__btn:hover { background: var(--surface-4); }
+}

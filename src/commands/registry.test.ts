@@ -10,6 +10,7 @@ import { useDocs, type DocMode } from "@store/documents";
 import { onHistoryCommand } from "@editor/shared/text/historyCommand";
 import { useSettings } from "@store/settings";
 import { useTerminal } from "@store/terminal";
+import { useConsole } from "@/console/layout";
 import { buildCommands } from "./registry";
 
 const s = () => useDocs.getState();
@@ -93,5 +94,27 @@ describe("in Studio mode", () => {
     expect(mode()).toBe("terminal");
     void run("view.mode");
     expect(mode()).toBe("studio");
+  });
+
+  it("the console is opened there too, and its key stays the agent's", () => {
+    const shortcut = () => buildCommands().find((c) => c.id === "view.toggleConsole")!.shortcut;
+    const commands = buildCommands();
+    const kept = commands.find((c) => c.id === "view.toggleConsole")!;
+    for (const open of [false, true]) {
+      useSettings.getState().setMode("studio");
+      useConsole.setState({ open });
+      expect([shortcut(), kept.shortcut]).toEqual([undefined, undefined]);
+      void run("view.toggleConsole");
+      expect([mode(), useConsole.getState().open]).toEqual(["terminal", true]);
+    }
+    expect(kept.shortcut).toMatch(/\.$/);
+    void run("view.toggleConsole");
+    expect(useConsole.getState().open).toBe(false);
+  });
+
+  it("a view of the console can be gone to by name", () => {
+    void run("console.history");
+    expect(mode()).toBe("terminal");
+    expect(useConsole.getState()).toMatchObject({ open: true, view: "history" });
   });
 });

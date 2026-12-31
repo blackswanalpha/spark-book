@@ -1,0 +1,118 @@
+/* ============================================================
+   sparkBook · src/console/views/History.css
+   Days stand out to the left. The gutter beside the rows says which ones
+   are open, and holds the box that marks one.
+   ============================================================ */
+.hist { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+.hist__find {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  margin: 8px 8px 0;
+  padding: 0 3px 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+}
+.hist__find:focus-within { border-color: var(--accent); }
+.hist__find input { flex: 1; min-width: 0; height: 100%; color: var(--text); font-size: var(--size-md); }
+/* The box around it shows the focus. */
+.hist__find input:focus-visible { box-shadow: none; }
+.hist__find input::placeholder { color: var(--text-muted); }
+.hist__find .console__btn { width: 24px; height: 24px; }
+
+.hist__filters { flex: none; display: flex; gap: 2px; min-width: 0; padding: 6px 8px 0; }
+.hist__filter {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: var(--size-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hist__filter span { overflow: hidden; text-overflow: ellipsis; }
+.hist__filter svg { flex: none; }
+.hist__filter[data-state="open"], .hist__filter[data-on] { background: var(--surface-3); color: var(--text); }
+.hist__filter--pulls { flex: none; }
+.hist__filters:where(:not([data-from~="340"])) .hist__filter--pulls span { display: none; }
+
+.hist__scroll { position: relative; margin-top: 4px; scroll-padding: 30px 0 8px; }
+/* The row that is chosen shows it. */
+.hist__list:focus-visible { box-shadow: none; }
+.hist__day {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 14px;
+  background: var(--surface-1);
+  color: var(--text-muted);
+  font-size: var(--size-sm);
+  font-weight: 500;
+}
+[role="rowgroup"] + [role="rowgroup"] > .hist__day { margin-top: 6px; }
+
+.hrow {
+  display: flex;
+  margin: 0 6px;
+  padding: 6px 8px 7px 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  user-select: none;
+}
+.hrow[data-chosen] { background: var(--surface-3); }
+.hrow[aria-selected="true"] { background: var(--accent-soft); }
+.hist__list:focus-visible .hrow[data-chosen] { box-shadow: inset 0 0 0 2px var(--accent); }
+
+.hrow__gutter { flex: none; display: flex; width: 26px; }
+.hrow__box { display: flex; width: 26px; height: 24px; padding: 2px 0 0 4px; cursor: pointer; }
+.hrow__dot { width: 7px; height: 7px; margin: 7px 0 0 8px; border-radius: 50%; background: var(--text-muted); }
+.hrow[data-tone="busy"] .hrow__dot { background: var(--accent); }
+.hrow[data-tone="attention"] .hrow__dot { background: var(--warning); }
+
+.hrow__body { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.hrow__top { display: flex; min-width: 0; }
+.hrow__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--size-md); line-height: 20px; }
+.hrow__line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); line-height: 17px; }
+/* Said somewhere inside, and shown to tell this session from others. */
+.hrow__line.is-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.hrow__line b { font-weight: 500; }
+.hrow :is(.hrow__title, .hrow__line, .hrow__branch) mark { background: none; color: var(--accent); font-weight: 600; }
+/* What has no room goes to a second line, which is not seen: half a number
+   says something wrong. The branch gives way first, down to its first letters. */
+.hrow__meta { display: flex; flex-wrap: wrap; gap: 0 8px; height: 16px; overflow: hidden; color: var(--text-faint); font-size: var(--size-xs); line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hrow__meta > * { flex: none; display: inline-flex; align-items: center; gap: 3px; }
+.hrow__meta > .hrow__branch { flex: 1 1 40px; min-width: 40px; max-width: max-content; }
+.hrow__branch bdi { overflow: hidden; text-overflow: ellipsis; }
+.hrow__meta svg { flex: none; }
+.hrow__stand { font-weight: 500; }
+.hrow[data-tone="busy"] .hrow__stand { color: var(--accent); }
+.hrow[data-tone="attention"] .hrow__stand { color: var(--warning); }
+
+/* Taller than the line it stands on, which must not grow when it comes. */
+.hrow__acts { flex: none; display: flex; align-items: center; margin: -3px -4px -3px 4px; }
+.hrow__acts b { padding: 0 6px; color: var(--accent); font-size: var(--size-sm); font-weight: 500; }
+
+.hist__more { padding: 6px 14px 6px 32px; }
+.hist__more button { padding: 0; }
+.hist__says { padding: 0 14px; color: var(--text-muted); line-height: var(--lh-base); }
+.hist__says p { padding: 10px 0 0; overflow-wrap: anywhere; }
+.hist__says .console__link { display: block; margin-top: 6px; padding: 0; }
+
+.hist__bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 8px; border-top: 1px solid var(--border); }
+
+@media (hover: hover) and (pointer: fine) {
+  .hist__filter:hover { background: var(--surface-3); color: var(--text); }
+  .hrow__acts .console__btn:hover { background: var(--surface-4); }
+}

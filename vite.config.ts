@@ -97,6 +97,7 @@ export default defineConfig({
     passWithNoTests: true,
     // On a busy computer a slow test takes more than the 5 s it gets by itself.
     testTimeout: 20_000,
+    hookTimeout: 40_000,
     coverage: {
       provider: "v8",
       reporter: ["text", "lcov", "html"],

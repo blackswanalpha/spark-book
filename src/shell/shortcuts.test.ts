@@ -65,8 +65,8 @@ describe("in Studio mode", () => {
     expect(key("d", true, { shiftKey: true })).toBe("view.mode");
   });
 
-  it("Ctrl+. shows and hides the agent, and is left to editors and shells in Terminal mode", () => {
+  it("Ctrl+. shows and hides the agent, and the console in Terminal mode", () => {
     expect(key(".", true)).toBe("view.director");
-    expect(press(".")).toBeNull();
+    expect(press(".")).toBe("view.toggleConsole");
   });
 });

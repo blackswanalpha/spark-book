@@ -33,6 +33,7 @@ const PLAIN: Record<string, string> = {
   s: "file.save",
   w: "tab.close",
   ",": "view.settings",
+  ".": "view.toggleConsole",
   "=": "view.zoomIn",
   "+": "view.zoomIn",
   "-": "view.zoomOut",

@@ -329,6 +329,7 @@ describe("appShortcut — keys a focused terminal must not swallow", () => {
     expect(appShortcut(k({ key: "~", code: "Backquote", ctrlKey: true, shiftKey: true }))).toBe("app");
     expect(appShortcut(k({ key: "P", ctrlKey: true, shiftKey: true }))).toBe("app");
     expect(appShortcut(k({ key: "E", ctrlKey: true, shiftKey: true }))).toBe("app");
+    expect(appShortcut(k({ key: ".", ctrlKey: true }))).toBe("app");
   });
 
   it("maps Ctrl+PageUp/PageDown to tab switching", () => {
@@ -340,6 +341,9 @@ describe("appShortcut — keys a focused terminal must not swallow", () => {
     expect(appShortcut(k({ key: "p", ctrlKey: true }))).toBeNull();
     expect(appShortcut(k({ key: "e", ctrlKey: true }))).toBeNull();
     expect(appShortcut(k({ key: "PageDown" }))).toBeNull();
+    // Ctrl+Shift+. is ">", and Alt+. the last word of the line before.
+    expect(appShortcut(k({ key: ">", ctrlKey: true, shiftKey: true }))).toBeNull();
+    expect(appShortcut(k({ key: ".", altKey: true }))).toBeNull();
     expect(appShortcut(k({ key: "`", code: "Backquote", ctrlKey: true, altKey: true }))).toBeNull();
   });
 });

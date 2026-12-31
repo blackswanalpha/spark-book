@@ -28,9 +28,12 @@ import {
   findByCwd,
   nextActiveAfterClose,
   patchSession,
+  takenOver,
+  type Takeover,
   type TerminalSession,
 } from "@shell/Terminal/sessions";
-import type { PtyPrivilege, PtySessionInfo } from "@bridge/pty";
+import type { ShellUse } from "@bridge/console";
+import { wasTypedInto, type PtyPrivilege, type PtySessionInfo } from "@bridge/pty";
 import type { TerminalStatus } from "@shell/Terminal/TerminalView";
 
 /** Floating panel geometry. Lives here rather than in TerminalDialog's
@@ -58,6 +61,8 @@ export interface NewSessionOptions {
   name?: string;
   /** Typed into the shell once it starts. */
   initialInput?: string;
+  /** But not again when that is restarted. */
+  once?: boolean;
   /** Instead of the one in Settings. */
   privilege?: PtyPrivilege;
   /** `initialInput` goes to another machine, and `name` is its name. */
@@ -110,6 +115,9 @@ interface TerminalState extends TerminalGroup {
   ensureSession: (cwd: string) => void;
   /** The "+" button: always a new tab, always focused. */
   addSession: (cwd: string, opts?: NewSessionOptions) => void;
+  /** Give a tab of the front project that nobody has used a new shell and
+      something to run, and show it. */
+  takeSession: (id: string, to: Takeover) => void;
   closeSession: (id: string) => void;
   setActiveSession: (id: string) => void;
   /** Focus the next (1) or previous (-1) tab, wrapping. */
@@ -186,6 +194,17 @@ export function hostSession(s: Pick<TerminalState, "statuses">, session: Termina
   if (status?.phase === "running") return status.id;
   // Its view has not taken it over yet.
   return isLive(status) && session.restartKey === 0 ? session.adopt : undefined;
+}
+
+/** Nobody has done anything in this tab: a shell of the user's own on this
+    computer that is up, that nothing was typed into, and with no command to
+    start with. Such a command is typed a moment after the shell is there.
+    `uses` is what the host says about its shells. */
+export function isUnused(s: Pick<TerminalState, "statuses">, session: TerminalSession, uses: readonly ShellUse[]): boolean {
+  if (session.privilege !== "user" || session.remote || session.initialInput || s.statuses[session.id]?.phase !== "running") return false;
+  const use = uses.find((u) => u.id === hostSession(s, session));
+  // What was typed just now is not in the answer of the host yet.
+  return use !== undefined && !use.used && !use.busy && !wasTypedInto(use.id);
 }
 
 /** Drop what is kept per session for every session that is gone, or it
@@ -273,10 +292,24 @@ export const useTerminal = create<TerminalState>((set) => ({
       ...appended(s, cwd, {
         name: cleanName(opts?.name),
         initialInput: opts?.initialInput,
+        ...(opts?.once && { once: true }),
         ...(opts?.privilege && { privilege: opts.privilege }),
         ...(opts?.remote && { remote: true }),
         ...(opts?.adopt && { adopt: opts.adopt.id, privilege: opts.adopt.privilege }),
       }),
+      restoredOpen: false,
+    })),
+
+  // The changed key ends the old shell and mounts a view that starts the
+  // new one. Until that has reported, no running shell is known, or the old
+  // one would still be found by its id.
+  takeSession: (id, to) =>
+    set((s) => ({
+      sessions: s.sessions.map((x) => (x.id === id ? takenOver(x, to) : x)),
+      statuses: { ...s.statuses, [id]: { phase: "starting" } },
+      activeId: id,
+      isOpen: true,
+      spawned: true,
       restoredOpen: false,
     })),
 

@@ -11,6 +11,7 @@ import { ViewSwitch } from "@shell/ViewSwitch";
 import { SideBar } from "@shell/SideBar";
 import { TerminalDrawer } from "@shell/TerminalPanel";
 import { SettingsDialog } from "@shell/Settings/SettingsDialog";
+import { ConsoleRow } from "@/console/ConsoleRow";
 import { Tabs } from "@ui/Tabs";
 import { Icon } from "@ui/Icon";
 import { StatusBar } from "@ui/StatusBar";
@@ -492,24 +493,26 @@ function Shell() {
             {studio ? <FrontTools /> : activeDoc && <ViewSwitch doc={activeDoc} />}
           </TopBar>
         {/* The terminal can fill this area, so it needs a box of its own. */}
-        <div className="app__work" {...(studio ? { inert: "" } : {})}>
-          {tabs}
-          <div className="app__editor">
-            {/* In the Studio the file is on the stage, and never in two places. */}
-            {studio ? null : activeDoc ? (
-              <>
-                {activeDoc.conflict && <ConflictBanner doc={activeDoc} />}
-                <div key={activeDoc.id + activeDoc.mode} className="app__surface" ref={surfaceRef}>
-                  <DocSurface doc={activeDoc} />
-                </div>
-              </>
-            ) : (
-              bootReady && <Home project={activeProject} />
-            )}
+        <ConsoleRow inert={studio}>
+          <div className="app__work">
+            {tabs}
+            <div className="app__editor">
+              {/* In the Studio the file is on the stage, and never in two places. */}
+              {studio ? null : activeDoc ? (
+                <>
+                  {activeDoc.conflict && <ConflictBanner doc={activeDoc} />}
+                  <div key={activeDoc.id + activeDoc.mode} className="app__surface" ref={surfaceRef}>
+                    <DocSurface doc={activeDoc} />
+                  </div>
+                </>
+              ) : (
+                bootReady && <Home project={activeProject} />
+              )}
+            </div>
+            {/* Never inside a condition: unmounting it ends every shell. */}
+            <TerminalDrawer />
           </div>
-          {/* Never inside a condition: unmounting it ends every shell. */}
-          <TerminalDrawer />
-        </div>
+        </ConsoleRow>
         {/* Under the Studio its row stays as it was, or the shells above it
             would change size with every file on the stage. */}
         {studio ? hadStatus.current && <div className="statusbar" aria-hidden /> : showStatus && <FrontStatus />}

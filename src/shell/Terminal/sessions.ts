@@ -38,6 +38,9 @@ export interface TerminalSession {
   remote?: boolean;
   /** Typed into the shell once it starts — a task's command line. */
   initialInput?: string;
+  /** Not again when the shell is restarted: by then the session it goes on
+      with can be open elsewhere. */
+  once?: boolean;
   /** A live host session to attach to instead of spawning — set on a tab
       that was moved from another window. Only the first mount uses it; a
       restart spawns fresh. */
@@ -185,7 +188,24 @@ export function tabsOfLive<T extends { adopt?: string }>(
 /** The session with a new shell in its place. That one is on this computer,
     so the name of another machine goes. */
 export function restarted(s: TerminalSession): TerminalSession {
-  return { ...s, restartKey: s.restartKey + 1, ...(s.remote && { name: null, remote: false }) };
+  return {
+    ...s, restartKey: s.restartKey + 1,
+    ...(s.remote && { name: null, remote: false }),
+    ...(s.once && { initialInput: undefined, once: undefined }),
+  };
+}
+
+/** What a tab is given that nobody has used. */
+export type Takeover = Required<Pick<TerminalSession, "cwd" | "initialInput">> & { name: string };
+
+/** The session with a new shell in `cwd` that `initialInput` is typed into.
+    The folder can be the one it has, so it is `restartKey` that makes the
+    view start again, and nothing that the old shell reported stays. */
+export function takenOver(s: TerminalSession, { cwd, name, initialInput }: Takeover): TerminalSession {
+  return {
+    ...s, cwd, initialInput, once: true, name: cleanName(name), restartKey: s.restartKey + 1,
+    adopt: undefined, title: null, liveCwd: undefined,
+  };
 }
 
 /** What a tab that comes back is called. It keeps the name of another

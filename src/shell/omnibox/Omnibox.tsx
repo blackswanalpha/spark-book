@@ -1,8 +1,8 @@
 /* ============================================================
    sparkBook · src/shell/omnibox/Omnibox.tsx
 
-   Ctrl+K: one box for files, projects, commands and starting
-   something new. Ctrl+Shift+P opens it on commands alone. It takes
+   Ctrl+K: one box for files, projects, sessions with agents, commands
+   and starting something new. Ctrl+Shift+P opens it on commands alone. It takes
    keys from its first frame and goes without motion: it is used too
    often to wait for.
    ============================================================ */
@@ -14,6 +14,7 @@ import { Icon } from "@ui/Icon";
 import { useFocusReturn } from "@ui/useFocusReturn";
 import { listProjectFiles } from "@bridge/commands";
 import { hostErrorMessage } from "@bridge/checkpoint";
+import { consoleSessions, type SessionCard } from "@bridge/console";
 import type { CommandSpec } from "@commands/registry";
 import { useProjects, type Project } from "@store/projects";
 import { useRecents } from "@store/recents";
@@ -22,18 +23,27 @@ import { openPathAt } from "@shell/openDocument";
 import { activateProject } from "@shell/projectSession";
 import { highlightRuns } from "@shell/project/fuzzy";
 import { avatarIndex, initials } from "@shell/projects/model";
+import { goOn } from "@/console/launch";
 import { rowsFor, type Action, type Row } from "./rows";
 import "./Omnibox.css";
 
 export const OPEN_EVENT = "spark:omnibox:open";
 
 const NO_FILES: string[] = [];
+const NO_SESSIONS: SessionCard[] = [];
 
 export const Omnibox = memo(function Omnibox({ commands }: { commands: CommandSpec[] }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [cursor, setCursor] = useState(0);
+  /** The id of the row the user went to. Null is the first, whatever that is. */
+  const [picked, setPicked] = useState<string | null>(null);
   const [listing, setListing] = useState<{ root: string; files: string[] } | null>(null);
+  const [history, setHistory] = useState<{ root: string; cards: SessionCard[] } | null>(null);
+  /** They came after something was typed: they are listed, but Enter keeps
+      doing what it did. */
+  const [late, setLate] = useState(false);
+  const typed = useRef(false);
+  const known = useRef<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const returnFocus = useFocusReturn(open);
@@ -48,7 +58,9 @@ export const Omnibox = memo(function Omnibox({ commands }: { commands: CommandSp
     const onOpen = (e: Event) => {
       const d = (e as CustomEvent<{ query?: string } | undefined>).detail;
       setQuery(d?.query ?? "");
-      setCursor(0);
+      setPicked(null);
+      setLate(false);
+      typed.current = false;
       pointer.current = null;
       setOpen(true);
     };
@@ -56,16 +68,23 @@ export const Omnibox = memo(function Omnibox({ commands }: { commands: CommandSp
     return () => window.removeEventListener(OPEN_EVENT, onOpen);
   }, []);
 
-  /* The list is read again on every opening. The last one shows until
+  /* Both lists are read again on every opening. The last ones show until
      then, so files are there from the first key. */
   useEffect(() => {
     if (!open || !root) return;
     let gone = false;
     listProjectFiles(root).then((r) => { if (!gone) setListing({ root, files: r.files }); }, () => {});
+    consoleSessions(root).then((cards) => {
+      if (gone) return;
+      if (known.current !== root && typed.current) setLate(true);
+      known.current = root;
+      setHistory({ root, cards });
+    }, () => {});
     return () => { gone = true; };
   }, [open, root]);
 
   const files = listing && listing.root === root ? listing.files : NO_FILES;
+  const sessions = history && history.root === root ? history.cards : NO_SESSIONS;
   const groups = useMemo(() => {
     if (!open) return [];
     const usable = commands.filter((c) => c.id !== "view.search" && c.enabled?.() !== false);
@@ -74,9 +93,13 @@ export const Omnibox = memo(function Omnibox({ commands }: { commands: CommandSp
       ...openIds.map((id) => projects.find((p) => p.id === id)).filter((p): p is Project => p !== undefined),
       ...projects.filter((p) => !openIds.includes(p.id)),
     ];
-    return rowsFor(query, { commands: usable, projects: sorted, frontId, root, files, recents });
-  }, [open, query, commands, projects, openIds, frontId, root, files, recents]);
+    return rowsFor(query, { commands: usable, projects: sorted, frontId, root, files, recents, sessions, now: Date.now() });
+  }, [open, query, commands, projects, openIds, frontId, root, files, recents, sessions]);
   const rows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
+  /* By its id: rows that arrive above it must not put another one under
+     Enter, and when it goes there is none. */
+  const first = Math.max(0, late ? rows.findIndex((r) => r.action.do !== "session") : 0);
+  const cursor = picked === null ? first : rows.findIndex((r) => r.id === picked);
 
   useEffect(() => {
     listRef.current?.querySelector(`#omni-${cursor}`)?.scrollIntoView({ block: "nearest" });
@@ -86,6 +109,7 @@ export const Omnibox = memo(function Omnibox({ commands }: { commands: CommandSp
     switch (a.do) {
       case "command": return void commands.find((c) => c.id === a.id)?.run();
       case "project": return void (await activateProject(a.project.rootPath));
+      case "session": return void (await goOn(a.card));
       case "file": return void (await openPathAt(a.path, a.line, a.col));
       case "create": return void (await create(a.kind, a.title));
       case "createFile": return void (await createNamed(a.name));
@@ -106,7 +130,8 @@ export const Omnibox = memo(function Omnibox({ commands }: { commands: CommandSp
     const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
     if (step && rows.length) {
       e.preventDefault();
-      setCursor((i) => (i + step + rows.length) % rows.length);
+      const from = cursor < 0 && step < 0 ? 0 : cursor;
+      setPicked(rows[(from + step + rows.length) % rows.length].id);
     } else if (e.key === "Enter") {
       e.preventDefault();
       choose(rows[cursor]);
@@ -118,7 +143,7 @@ export const Omnibox = memo(function Omnibox({ commands }: { commands: CommandSp
   const onPointer = (e: React.MouseEvent, i: number) => {
     const last = pointer.current;
     pointer.current = { x: e.clientX, y: e.clientY };
-    if (last && (last.x !== e.clientX || last.y !== e.clientY)) setCursor(i);
+    if (last && (last.x !== e.clientX || last.y !== e.clientY)) setPicked(rows[i].id);
   };
 
   let index = -1;
@@ -135,12 +160,12 @@ export const Omnibox = memo(function Omnibox({ commands }: { commands: CommandSp
               role="combobox"
               aria-expanded
               aria-controls="omni-list"
-              aria-activedescendant={rows.length ? `omni-${cursor}` : undefined}
-              aria-label="Search files, projects and commands, or create something"
+              aria-activedescendant={rows[cursor] ? `omni-${cursor}` : undefined}
+              aria-label="Search files, projects, sessions and commands, or create something"
               placeholder="Find a file, switch project, run a command, or type “post Launch day”"
               spellCheck={false}
               value={query}
-              onChange={(e) => { setQuery(e.target.value); setCursor(0); }}
+              onChange={(e) => { setQuery(e.target.value); setPicked(null); setLate(false); typed.current = true; }}
               onKeyDown={onKeyDown}
             />
           </div>

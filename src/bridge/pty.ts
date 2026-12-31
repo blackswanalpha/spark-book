@@ -139,7 +139,13 @@ export function ptySpawn(opts: {
   });
 }
 
-export const ptyWrite = (id: string, data: string) => host<void>("pty_write", { id, data });
+/** Shells that got more from this page than word of the focus. */
+const typedInto = new Set<string>();
+export const wasTypedInto = (id: string) => typedInto.has(id);
+export const ptyWrite = (id: string, data: string) => {
+  if (data !== "\x1b[I" && data !== "\x1b[O") typedInto.add(id);
+  return host<void>("pty_write", { id, data });
+};
 export const ptyResize = (id: string, rows: number, cols: number) =>
   host<void>("pty_resize", { id, rows, cols });
 export const ptyRefresh = (id: string) => host<void>("pty_refresh", { id });
@@ -481,7 +487,9 @@ export function clipboardIntent(
  * shell instead of closing the panel, and the palette and project
  * switcher could not be reached until the mouse moved focus elsewhere.
  * Kept to chords shells have no real use for; Ctrl+P and Ctrl+E stay
- * readline's (previous history, end of line).
+ * readline's (previous history, end of line). Ctrl+. shows the console. It
+ * has no bytes of its own, only programs that ask for them get some, and
+ * neither Claude Code nor Codex does anything with it.
  *
  * "app" means: do not encode, let the window's keybindings have it.
  */
@@ -496,6 +504,7 @@ export function appShortcut(
   if (e.key === "PageUp" && !e.shiftKey) return "prev-tab";
   if (e.shiftKey && (e.key === "P" || e.key === "p")) return "app";
   if (e.shiftKey && (e.key === "E" || e.key === "e")) return "app";
+  if (e.key === "." && !e.shiftKey) return "app";
   return null;
 }
 

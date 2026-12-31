@@ -1,0 +1,27 @@
+/* sparkBook · src/console/ConsoleRow.css · the editor and the console beside it. */
+.crow { position: relative; flex: 1; min-height: 0; display: flex; }
+.crow > .app__work { min-width: 0; }
+.app[data-mode="studio"] .crow__pane, .app[data-mode="studio"] .crow__divider { visibility: hidden; }
+
+.crow__pane {
+  position: absolute;
+  inset: 0 0 0 auto;
+  /* Over a terminal that fills the editor. */
+  z-index: 13;
+  width: min(var(--console), 100%);
+  min-width: 0;
+  display: flex;
+  border-left: 1px solid var(--border);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-2);
+}
+.crow[data-from~="620"] > .crow__pane { position: static; flex: none; width: min(var(--console), 100% - 320px); border-left: 0; box-shadow: none; }
+
+.crow__divider { display: none; position: relative; z-index: 14; flex: none; width: 1px; background: var(--border); cursor: col-resize; touch-action: none; }
+.crow[data-from~="620"] > .crow__divider { display: block; }
+.crow__divider::after { content: ""; position: absolute; inset: 0 -4px; }
+.crow__divider:focus-visible { border-radius: 0; box-shadow: 0 0 0 1px var(--accent); }
+.crow__divider.is-dragging { background: var(--accent); }
+body:has(.crow__divider.is-dragging) { cursor: col-resize; user-select: none; }
+body:has(.crow__divider.is-dragging) iframe { pointer-events: none; }
+@media (hover: hover) and (pointer: fine) { .crow__divider:hover { background: var(--accent); } }

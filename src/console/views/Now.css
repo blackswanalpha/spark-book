@@ -1,0 +1,81 @@
+/* ============================================================
+   sparkBook · src/console/views/Now.css
+   ============================================================ */
+
+/* ---------- The field ---------- */
+.nask { flex: none; margin: 10px 8px 6px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-1); }
+.nask:focus-within { border-color: var(--accent); }
+/* As tall as its text, through a copy of it that is not seen: the height
+   follows the width of the pane as well, and no script measures it. */
+.nask__field { display: grid; }
+.nask__field > textarea, .nask__field::after { grid-area: 1 / 1; min-width: 0; padding: 9px 12px 3px; font: inherit; font-size: var(--size-md); line-height: 20px; overflow-wrap: anywhere; }
+.nask__field::after { content: attr(data-text) " "; max-height: 92px; overflow: hidden; visibility: hidden; white-space: pre-wrap; }
+.nask__field > textarea { width: 100%; height: 100%; color: var(--text); resize: none; overflow-y: auto; scrollbar-width: thin; }
+.nask__field > textarea:focus-visible { box-shadow: none; }
+.nask__field > textarea::placeholder { color: var(--text-muted); }
+
+.nask__bar { display: flex; align-items: center; gap: 2px; padding: 2px 5px 5px; }
+.nask__choice, .nask__switch { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 7px; border-radius: var(--radius-sm); color: var(--text-muted); font-size: var(--size-sm); white-space: nowrap; cursor: pointer; }
+.nask__choice[data-state="open"] { background: var(--surface-3); color: var(--text); }
+.nask__switch > i { position: relative; width: 24px; height: 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); }
+.nask__switch > i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); transition: transform 120ms var(--ease-out); }
+.nask__switch[aria-checked="true"] { color: var(--text); }
+.nask__switch[aria-checked="true"] > i { border-color: var(--accent); background: var(--accent); }
+.nask__switch[aria-checked="true"] > i::after { background: var(--accent-fg); transform: translateX(10px); }
+.nask__start { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-left: auto; border-radius: var(--radius-md); background: var(--surface-3); color: var(--text); cursor: pointer; }
+.nask__start[data-ready] { background: var(--accent); color: var(--accent-fg); }
+.nask__start:disabled { opacity: 0.5; cursor: default; }
+.nask__start:not(:disabled):active { transform: scale(0.95); }
+
+/* ---------- Rows ---------- */
+.cnow { padding-top: 4px; }
+.cnow__works { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+/* The reason is read whole. The branch gives way, and where only a letter of
+   it would be left it wraps to a second line, which is cut off. */
+.cnow .crow1__about { flex-wrap: wrap; height: 1.5em; }
+.crow1__about > :is(.cnow__why, .cnow__who) { flex: none; max-width: 100%; }
+.crow1__about > .cnow__branch { flex: 1 1 64px; max-width: max-content; }
+.cnow__why { font-weight: 500; }
+.crow1[data-tone="attention"] .cnow__why { color: var(--warning); }
+.crow1[data-tone="failed"] .cnow__why { color: var(--danger); }
+.cnow__branch { display: flex; align-items: center; gap: 3px; }
+.cnow__branch > svg { flex: none; }
+.cnow__branch > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cnow__tab { display: flex; align-items: baseline; gap: 8px; }
+.cnow__tab > span { overflow: hidden; text-overflow: ellipsis; }
+.cnow__tab > :first-child { flex: none; max-width: 65%; }
+.cnow__tab > :last-child { min-width: 0; color: var(--text-muted); font-size: var(--size-sm); }
+.cnow__more { height: 26px; margin: 2px 6px 0; padding: 0 8px; border-radius: var(--radius-md); color: var(--text-muted); font-size: var(--size-sm); cursor: pointer; }
+
+/* ---------- Tasks ---------- */
+.cnow__tasks { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 2px 14px 0; list-style: none; }
+.cnow__tasks > li { min-width: 0; }
+.cnow__tasks button { display: flex; align-items: center; gap: 5px; max-width: 100%; height: 26px; padding: 0 9px; border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--text); font-size: var(--size-sm); cursor: pointer; }
+.cnow__tasks svg { flex: none; color: var(--text-muted); }
+.cnow__tasks span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- Activity ---------- */
+.nact { --day: 3px; margin: 0 14px; }
+.nact:where([data-from~="336"]) { --day: 4px; }
+.nact:where([data-from~="420"]) { --day: 5px; }
+.nact:where([data-from~="504"]) { --day: 6px; }
+.nact:where([data-from~="588"]) { --day: 7px; }
+.nact > p { font-variant-numeric: tabular-nums; }
+.nact__plot { width: calc(84 * var(--day)); margin-top: 8px; }
+.nact__days { display: flex; height: 44px; border-bottom: 1px solid var(--border-strong); border-radius: 2px; touch-action: pan-y; }
+.nact__days > span { display: flex; align-items: flex-end; width: var(--day); padding-right: 1px; }
+.nact__days i { width: 100%; min-height: 2px; border-radius: 1px 1px 0 0; background: color-mix(in srgb, var(--accent) 75%, var(--surface-1)); }
+.nact:where([data-from~="504"]) .nact__days > span { padding-right: 2px; }
+.nact__days > [data-on] { background: var(--surface-4); }
+.nact__days > [data-on] > i { background: var(--accent); }
+.nact__axis { position: relative; height: 18px; margin-top: 3px; color: var(--text-faint); font-size: var(--size-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nact__axis > * { position: absolute; }
+.nact__axis strong { color: var(--text); font-weight: 500; }
+
+@media (hover: hover) and (pointer: fine) {
+  .nask__choice:hover, .nask__switch:hover, .cnow__more:hover { background: var(--surface-3); color: var(--text); }
+  .nask__start:not(:disabled, [data-ready]):hover { background: var(--surface-4); }
+  .nask__start[data-ready]:not(:disabled):hover { background: var(--accent-hover); }
+  .cnow__tasks button:hover { border-color: var(--border-strong); background: var(--surface-2); }
+}
+@media (prefers-reduced-motion: reduce) { .nask__switch > i::after { transition: none; } }
