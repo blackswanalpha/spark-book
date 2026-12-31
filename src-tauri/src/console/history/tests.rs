@@ -314,14 +314,12 @@ fn finds_a_title_far_from_the_end_and_past_very_long_lines() {
 fn a_session_always_has_a_title() {
     let store = Store::new();
     let root = store.project("app");
-    let long = "x".repeat(700_000);
-    let lines = [
-        reply(&root, 1, "ok"),
-        result(&root, 2, "t", false, &long),
-        result(&root, 3, "t", false, &long),
-    ];
+    // More than is read from its beginning and its end together.
+    let long = "x".repeat(1 << 20);
+    let mut lines = vec![reply(&root, 1, "ok")];
+    lines.extend((2..12).map(|s| result(&root, s, "t", false, &long)));
     store.claude(&root, "quiet", &lines);
-    let asked = json!({ "display": "/compact", "timestamp": at(1), "project": root, "sessionId": "quiet" });
+    let asked = json!({ "display": "go on", "timestamp": at(1), "project": root, "sessionId": "quiet" });
     store.write("my claude/history.jsonl", &[format!("{asked}\n")]);
     let cards = store.history.sessions(&root);
     assert_eq!(cards.len(), 1);

@@ -120,7 +120,7 @@ export function Now({ root }: { root: string }) {
                   {again.map((c) => (
                     <Row
                       key={`${c.agent} ${c.id}`} thing={`${c.agent} ${c.id}`} title={c.title} aside={age(c.updated, now)}
-                      note={c.recap ?? (c.lastPrompt && `“${c.lastPrompt}”`)}
+                      note={c.recap ?? (c.lastPrompt && c.lastPrompt !== c.title && `“${c.lastPrompt}”`)}
                       openLabel={`${c.title}\nResume with ${agentName(c.agent)} in a terminal`}
                       onOpen={() => void goOn(c)}
                       acts={[...lookAt(c), { id: "fork", label: "Fork", icon: "git-fork", run: () => void goOn(c, "fork") }]}
