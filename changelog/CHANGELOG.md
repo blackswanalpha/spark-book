@@ -8,6 +8,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+---
+
+## [0.16.0] — 2027-01-01
+
+The Console shows a project's agents, sessions and results in one pane, and goes on with a session in one press.
+
 ### Added
 
 - **The Console, on the right of the editor.** It holds what there is to know about the project in front, and does things from there. Open it with `Ctrl+.`, also from inside a terminal, with the button in the title bar or from the View menu. A dot on the button says that something needs you.
@@ -635,7 +641,8 @@ Initial public scaffolding. Usable in Vite (browser mock FS) and via Tauri when 
 - Session restore (`app_data_dir/recents.json`, window geometry) — host commands exist, renderer boot wiring is best-effort.
 - Single window, single user, local files only — no sync, no LSP/DAP, no collaboration (by design — see `explanation.md:7`).
 
-[Unreleased]: https://github.com/blackswanalpha/spark-book/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/blackswanalpha/spark-book/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.16.0
 [0.15.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.15.0
 [0.14.1]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.14.1
 [0.14.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.14.0
