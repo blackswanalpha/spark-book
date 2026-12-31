@@ -33,7 +33,7 @@ import {
   type TerminalSession,
 } from "@shell/Terminal/sessions";
 import type { ShellUse } from "@bridge/console";
-import type { PtyPrivilege, PtySessionInfo } from "@bridge/pty";
+import { wasTypedInto, type PtyPrivilege, type PtySessionInfo } from "@bridge/pty";
 import type { TerminalStatus } from "@shell/Terminal/TerminalView";
 
 /** Floating panel geometry. Lives here rather than in TerminalDialog's
@@ -61,6 +61,8 @@ export interface NewSessionOptions {
   name?: string;
   /** Typed into the shell once it starts. */
   initialInput?: string;
+  /** But not again when that is restarted. */
+  once?: boolean;
   /** Instead of the one in Settings. */
   privilege?: PtyPrivilege;
   /** `initialInput` goes to another machine, and `name` is its name. */
@@ -201,7 +203,8 @@ export function hostSession(s: Pick<TerminalState, "statuses">, session: Termina
 export function isUnused(s: Pick<TerminalState, "statuses">, session: TerminalSession, uses: readonly ShellUse[]): boolean {
   if (session.privilege !== "user" || session.remote || session.initialInput || s.statuses[session.id]?.phase !== "running") return false;
   const use = uses.find((u) => u.id === hostSession(s, session));
-  return use !== undefined && !use.used && !use.busy;
+  // What was typed just now is not in the answer of the host yet.
+  return use !== undefined && !use.used && !use.busy && !wasTypedInto(use.id);
 }
 
 /** Drop what is kept per session for every session that is gone, or it
@@ -289,6 +292,7 @@ export const useTerminal = create<TerminalState>((set) => ({
       ...appended(s, cwd, {
         name: cleanName(opts?.name),
         initialInput: opts?.initialInput,
+        ...(opts?.once && { once: true }),
         ...(opts?.privilege && { privilege: opts.privilege }),
         ...(opts?.remote && { remote: true }),
         ...(opts?.adopt && { adopt: opts.adopt.id, privilege: opts.adopt.privilege }),

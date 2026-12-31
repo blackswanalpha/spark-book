@@ -4,7 +4,7 @@
    which is gone while one session is looked at.
    ============================================================ */
 import { create } from "zustand";
-import { useConsole } from "../../layout";
+import { keepKeyboard, useConsole } from "../../layout";
 import { NO_MARKS, type Filters, type Marks } from "./find";
 
 /** As many sessions as are drawn at first, and as come with each scroll. */
@@ -43,6 +43,8 @@ export function goBack() {
   const { view, look } = useConsole.getState();
   returning = view === "history";
   look(null);
+  // The other views know their row themselves, if there was one.
+  if (!returning) keepKeyboard();
 }
 /** Whether the list has to take the keyboard back. Says so once. */
 export function takesKeysBack(): boolean {

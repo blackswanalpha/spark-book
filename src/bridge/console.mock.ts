@@ -25,8 +25,8 @@ function sessions(root: string): SessionCard[] {
 }
 
 const live = (root: string): LiveAgent[] => [
-  { agent: "claude", session: "5b0e7a52-3c1f-4d0e-9a53-0c7a1f7f2a01", pid: 41201, cwd: root, name: "species index", status: "busy", since: start - 4 * MIN, terminal: null },
-  { agent: "claude", session: "5b0e7a52-3c1f-4d0e-9a53-0c7a1f7f2a02", pid: 41377, cwd: root, name: null, status: "waiting", since: start - 6 * MIN, terminal: null },
+  { agent: "claude", session: "5b0e7a52-3c1f-4d0e-9a53-0c7a1f7f2a01", pid: 41201, cwd: root, name: "species index", status: "busy", since: start - 4 * MIN, terminal: null, attended: true },
+  { agent: "claude", session: "5b0e7a52-3c1f-4d0e-9a53-0c7a1f7f2a02", pid: 41377, cwd: root, name: null, status: "waiting", since: start - 6 * MIN, terminal: null, attended: true },
 ];
 
 function detail(id: string): SessionDetail {

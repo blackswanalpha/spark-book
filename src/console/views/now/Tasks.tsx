@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { Icon } from "@ui/Icon";
 import { lastTaskFor, runTask, type ProjectTask } from "@shell/project/tasks";
+import { makeWay } from "../../layout";
 import { Section } from "../../parts";
 
 const MOST = 6;
@@ -36,7 +37,7 @@ export function Tasks({ root, tasks }: { root: string; tasks: readonly ProjectTa
           const name = mixed ? t.label : t.id.slice(t.source.length + 1);
           return (
             <li key={t.id}>
-              <button type="button" aria-label={`Run ${name}`} title={`${t.id === last ? "Run again" : "Run"}: ${t.command}`} onClick={() => runTask(root, t)}>
+              <button type="button" aria-label={`Run ${name}`} title={`${t.id === last ? "Run again" : "Run"}: ${t.command}`} onClick={() => { runTask(root, t); makeWay(); }}>
                 {t.id === last && <Icon name="refresh" size={12} />}
                 <span>{name}</span>
               </button>

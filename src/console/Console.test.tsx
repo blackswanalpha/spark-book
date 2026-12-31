@@ -3,7 +3,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { useProjects } from "@store/projects";
 import { ConsoleRow } from "./ConsoleRow";
-import { toggleConsole, useConsole } from "./layout";
+import { makeWay, toggleConsole, useConsole } from "./layout";
 
 const field = () => screen.queryByPlaceholderText("What should an agent do?");
 
@@ -26,6 +26,35 @@ it("gives the field the keyboard on the first opening and on every other one", a
     act(toggleConsole);
     expect(field()).toBeNull();
   }
+});
+
+it("gives the keyboard back to what had it, unless something else took it", async () => {
+  vi.stubGlobal("requestAnimationFrame", (then: FrameRequestCallback) => setTimeout(() => then(0)));
+  render(<ConsoleRow inert={false}><textarea aria-label="the editor" /><button type="button">other</button></ConsoleRow>);
+  const editor = screen.getByLabelText("the editor");
+  editor.focus();
+  act(toggleConsole);
+  await waitFor(() => expect(document.activeElement).toBe(field()));
+  act(toggleConsole);
+  await waitFor(() => expect(document.activeElement).toBe(editor));
+  act(toggleConsole);
+  await waitFor(() => expect(document.activeElement).toBe(field()));
+  act(toggleConsole);
+  screen.getByText("other").focus();
+  await new Promise((r) => setTimeout(r, 20));
+  expect(document.activeElement).toBe(screen.getByText("other"));
+});
+
+it("makes way for what it opened only where it lies over the editor", () => {
+  render(<ConsoleRow inert={false}><p>editor</p></ConsoleRow>);
+  const wide = (px: number) => Object.defineProperty(document.querySelector(".crow")!, "clientWidth", { value: px, configurable: true });
+  act(() => useConsole.getState().setOpen(true));
+  wide(900);
+  act(makeWay);
+  expect(useConsole.getState().open).toBe(true);
+  wide(600);
+  act(makeWay);
+  expect(useConsole.getState().open).toBe(false);
 });
 
 it("closes a session with its project", () => {

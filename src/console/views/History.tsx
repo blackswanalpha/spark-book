@@ -18,7 +18,9 @@ import { useLive, useSessions } from "../data";
 import { FOCUS_EVENT, useConsole } from "../layout";
 import { byDay, entriesOf, keyOf, wayOn } from "../model";
 import { Empty, Trouble } from "../parts";
-import { copy, copyCommand, resume, resumeAll } from "./history/acts";
+import { copy } from "../does";
+import { useHeld, usePointerHold } from "../useHeld";
+import { copyCommand, resume, resumeAll } from "./history/acts";
 import { Filters } from "./history/Filters";
 import { choices, insideOf, itemOf, markOne, markTo, matches, NO_MARKS, passes, wordsOf, type Item } from "./history/find";
 import { change, FIRST_FOUND, narrow, PAGE, placeOf, scrolls, takesKeysBack, usePlace } from "./history/place";
@@ -44,7 +46,10 @@ export function History({ root }: { root: string }) {
 
   const query = place.query.trim();
   const words = useMemo(() => wordsOf(query), [query]);
-  const entries = useMemo(() => entriesOf(sessions.data ?? [], live.data ?? [], threads), [sessions.data, live.data, threads]);
+  // The session that was written to last is the first. Not under a pointer.
+  const pointing = usePointerHold();
+  const cards = useHeld(sessions.data, pointing.held && sessions.data !== null);
+  const entries = useMemo(() => entriesOf(cards ?? [], live.data ?? [], threads), [cards, live.data, threads]);
   const from = useMemo(() => choices(entries), [entries]);
   // A filter whose choice is gone would hide everything, with no way to see why.
   const agent = place.agent && from.agents.includes(place.agent) ? place.agent : null;
@@ -284,6 +289,7 @@ export function History({ root }: { root: string }) {
                 role="grid"
                 aria-label="Sessions"
                 aria-multiselectable
+                {...pointing.on}
                 aria-activedescendant={current ? `hist-${current.key}` : undefined}
                 tabIndex={0}
                 onFocus={(e) => { if (e.target === e.currentTarget && !placeOf(root).chosen) choose(0); }}
@@ -331,7 +337,7 @@ export function History({ root }: { root: string }) {
           {!looking && !search.error && nothing && (
             <p>
               {query ? `Nothing found for “${query}”${filtered ? " with this filter" : ""}.` : "No session passes this filter."}
-              {filtered && <button type="button" className="console__link" onClick={() => only({ agent: null, branch: null, pulls: false })}>Clear the filter</button>}
+              {filtered && <button type="button" className="console__link" onClick={() => { only({ agent: null, branch: null, pulls: false }); field.current?.focus(); }}>Clear the filter</button>}
             </p>
           )}
           {search.data?.truncated && <p>The search stopped early, so there may be more. Another word narrows it down.</p>}

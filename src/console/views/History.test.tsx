@@ -36,7 +36,7 @@ const card = (id: string, to: Partial<SessionCard> = {}): SessionCard => ({
   started: NOW - HOUR, updated: NOW - HOUR, prompts: 1, pulls: [], cost: null, bytes: 1, ...to,
 });
 const running = (session: string, terminal: string | null): LiveAgent =>
-  ({ agent: "claude", session, pid: 1, cwd: "/p", name: null, status: "idle", since: 0, terminal });
+  ({ agent: "claude", session, pid: 1, cwd: "/p", name: null, status: "idle", since: 0, terminal, attended: true });
 
 // What a project was asked and where the user was in it are kept, so each test has its own.
 let root = "";
@@ -71,7 +71,8 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   useConsole.setState({ view: "history", session: null });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); });
+// The last timers let go of what was pressed, or the next test could not press it.
+afterEach(() => { cleanup(); vi.runOnlyPendingTimers(); vi.useRealTimers(); vi.clearAllMocks(); });
 
 describe("going on with a session", () => {
   it("takes three presses from the field: a word, down, Enter", async () => {
@@ -137,6 +138,10 @@ describe("going on with a session", () => {
     fireEvent.click(row("Session a"));
     expect(goOn).toHaveBeenCalledTimes(1);
     await act(async () => { done(); });
+    // The second half of a double click that was quick to start one.
+    fireEvent.click(row("Session a"));
+    expect(goOn).toHaveBeenCalledTimes(1);
+    await pass(600);
     fireEvent.click(row("Session a"));
     expect(goOn).toHaveBeenCalledTimes(2);
   });
@@ -162,6 +167,32 @@ describe("going on with a session", () => {
     // It leaves, and Enter in the field starts nothing that nobody sees.
     fireEvent.mouseLeave(grid());
     expect(chosen()).toBeNull();
+  });
+});
+
+describe("a list that changes by itself", () => {
+  const move = (y: number) => fireEvent(grid(), new MouseEvent("pointermove", { bubbles: true, clientX: 5, clientY: y }));
+  /** Another session was written to, so it is the first now. */
+  const turn = async () => { host.cards = [card("b", { updated: NOW }), card("a")]; await act(async () => { document.dispatchEvent(new Event("visibilitychange")); }); };
+
+  it("stays as it is under a pointer that is about to press, and only for so long", async () => {
+    await show([card("a"), card("b")]);
+    move(5);
+    await turn();
+    expect(titles()).toEqual(["Session a", "Session b"]);
+    // Something moved under it, which is no movement of its own.
+    await pass(1500);
+    move(5);
+    await pass(600);
+    expect(titles()).toEqual(["Session b", "Session a"]);
+  });
+
+  it("moves on when the pointer has left", async () => {
+    await show([card("a"), card("b")]);
+    move(5);
+    await turn();
+    fireEvent(grid(), new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body }));
+    expect(titles()).toEqual(["Session b", "Session a"]);
   });
 });
 

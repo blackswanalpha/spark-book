@@ -17,8 +17,10 @@ import { setMode } from "@studio/mode";
 import { plural } from "@studio/director/words";
 import { MAX_COMMAND, quoteArg, type Shell } from "@/content/clips";
 import { ADAPTERS } from "../agents";
-import { handOver, useTalks } from "../agents/runtime";
+import { handOver, openThread, useTalks } from "../agents/runtime";
 import type { AgentId } from "../agents/thread";
+import { makeWay } from "./layout";
+import { keyOf } from "./model";
 import { agentName } from "./views/now/standing";
 
 /* ---------- Telling the user ---------- */
@@ -65,9 +67,10 @@ async function launch({ cwd, name, command }: Errand, project: Project | null): 
     t.takeSession(tab.id, { cwd, ...input });
   } else {
     t.open();
-    t.addSession(cwd, { ...input, privilege: "user" });
+    t.addSession(cwd, { ...input, once: true, privilege: "user" });
   }
   const id = useTerminal.getState().activeId as string;
+  makeWay();
   giveKeys(id);
   return { tab: id, how: tab ? "unused" : "new" };
 }
@@ -96,6 +99,7 @@ async function showTab({ project, id }: { project: string; id: string }) {
   if (t.project !== project) return;
   t.open();
   t.setActiveSession(id);
+  makeWay();
   giveKeys(id);
 }
 
@@ -123,23 +127,35 @@ export function commandFor({ agent, id }: Pick<SessionCard, "agent" | "id">, way
   return agent === "claude" ? `${ADAPTERS.claude.terminal(id)} --fork-session` : `codex fork ${id}`;
 }
 
-const keyOf = (c: Pick<SessionCard, "agent" | "id">) => `${c.agent} ${c.id}`;
 const programOf = (c: SessionCard, live: readonly LiveAgent[]) => live.find((l) => l.agent === c.agent && l.session === c.id);
+const threadOf = (c: SessionCard) => useThreads.getState().threads.find((t) => t.agent === c.agent && t.session === c.id);
 /** The thread of the Studio whose program has this session open. */
-const holderOf = (c: SessionCard) =>
-  useThreads.getState().threads.find((t) => t.agent === c.agent && t.session === c.id && useTalks.getState().talks[t.id]?.running);
+const holderOf = (c: SessionCard) => {
+  const thread = threadOf(c);
+  return thread && useTalks.getState().talks[thread.id]?.running ? thread : undefined;
+};
+/** Wherever they are: one can have gone to another folder since it started. */
+const everyAgent = () => consoleLive("/");
 
 /** Sessions on their way into a terminal, so that a second click does not
     open one again. */
 const starting = new Set<string>();
-/** The host sees an agent some seconds after it was started. Until then its
-    session is known by the tab it was given. */
-const begun = new Map<string, { tab: string; at: number }>();
+/** The host sees an agent some seconds after it was started, and on some
+    systems never. Its session is known by the tab it was given too. */
+const begun = new Map<string, { tab: string; turn: number; at: number }>();
 const UNSEEN = 20_000;
-const justBegun = (c: SessionCard) => {
+/** The tab that this session was started in, while it can still be open there. */
+function begunIn(c: SessionCard, uses: readonly ShellUse[] | null) {
   const b = begun.get(keyOf(c));
-  return b && Date.now() - b.at < UNSEEN ? findTab((s) => s.id === b.tab) : null;
-};
+  const tab = b ? findTab((s) => s.id === b.tab && s.restartKey === b.turn) : null;
+  if (!b || !tab || !uses || Date.now() - b.at < UNSEEN) return tab;
+  const t = useTerminal.getState();
+  const host = terminalsOf(t, tab.project).sessions.filter((s) => s.id === tab.id).map((s) => hostSession(t, s))[0];
+  const use = uses.find((u) => u.id === host);
+  // Where the program has no name it is taken for the agent.
+  return use?.busy && (use.program === null || use.program === c.agent) ? tab : null;
+}
+const usesNow = () => ptyUse().catch(() => null);
 
 /** The command, once it is known that it can run. */
 async function ready(card: SessionCard, way: Way): Promise<string> {
@@ -151,14 +167,19 @@ async function ready(card: SessionCard, way: Way): Promise<string> {
 async function start(card: SessionCard, way: Way, project: Project | null) {
   const command = await ready(card, way);
   const { tab } = await launch({ cwd: card.cwd, name: card.title, command }, project);
-  if (way === "resume") begun.set(keyOf(card), { tab, at: Date.now() });
+  const turn = useTerminal.getState().sessions.find((s) => s.id === tab)?.restartKey ?? 0;
+  if (way === "resume") begun.set(keyOf(card), { tab, turn, at: Date.now() });
 }
 
 /** Shows a session that is open already, or tells where it is. False when it
     can be started, which for one that a thread holds is after that let go. */
-async function isOpen(card: SessionCard, project: Project | null): Promise<boolean> {
-  const live = programOf(card, await consoleLive(project?.rootPath ?? card.cwd));
+async function isOpen(card: SessionCard): Promise<boolean> {
+  const [all, uses] = await Promise.all([everyAgent(), usesNow()]);
+  const live = programOf(card, all);
   if (live?.terminal && goToTerminal(live.terminal)) return true;
+  // Whether a thread still has its program is known once it was read.
+  const known = threadOf(card);
+  if (known) await openThread(known.id);
   const thread = holderOf(card);
   if (thread) {
     // The thread keeps its program when nothing can follow it.
@@ -167,11 +188,12 @@ async function isOpen(card: SessionCard, project: Project | null): Promise<boole
     return false;
   }
   if (live) {
-    const where = live.terminal ? "in another window of sparkBook" : `outside sparkBook, in ${live.cwd} (process ${live.pid})`;
+    const where = live.terminal ? "in another window of sparkBook"
+      : `${live.attended ? "outside sparkBook" : "in the background"}, in ${live.cwd} (process ${live.pid})`;
     toast("info", "This session is open already", `It runs ${where}. Fork goes on with a copy of it here.`);
     return true;
   }
-  const tab = justBegun(card);
+  const tab = begunIn(card, uses);
   if (tab) await showTab(tab);
   return tab !== null;
 }
@@ -187,7 +209,7 @@ export async function goOn(card: SessionCard, way: Way = "resume"): Promise<void
   try {
     if (way === "resume") {
       starting.add(key);
-      if (await isOpen(card, project)) return;
+      if (await isOpen(card)) return;
     }
     await start(card, way, project);
   } catch (e) {
@@ -202,7 +224,7 @@ export async function resumeLast(): Promise<void> {
   const root = front()?.rootPath;
   if (!root) return;
   try {
-    const [cards, live] = await Promise.all([consoleSessions(root), consoleLive(root)]);
+    const [cards, live] = await Promise.all([consoleSessions(root), everyAgent()]);
     const last = cards.find((c) => !programOf(c, live) && !holderOf(c));
     if (last) await goOn(last);
     else toast("info", "There is no session to go on with", cards.length ? "All of them run already." : "No agent was started in this project yet.");
@@ -220,11 +242,11 @@ export async function goOnAll(cards: SessionCard[]): Promise<void> {
   const left = new Map<string, string[]>();
   let started = 0;
   try {
-    const live = await consoleLive(project?.rootPath ?? "/");
+    const [live, uses] = await Promise.all([everyAgent(), usesNow()]);
     for (const card of cards) {
       let why: string | null = null;
       const key = keyOf(card);
-      if (programOf(card, live) || holderOf(card) || starting.has(key) || justBegun(card)) why = "Running already";
+      if (programOf(card, live) || holderOf(card) || starting.has(key) || begunIn(card, uses)) why = "Running already";
       else if (started === AT_ONCE) why = `Only ${AT_ONCE} start at a time`;
       else {
         starting.add(key);

@@ -44,7 +44,7 @@ describe("takenOver", () => {
   it("is the same tab with another shell, and nothing of the one before", () => {
     const was = { ...createSession("/a", "user", 2), restartKey: 3, adopt: "pty-7", title: "me@host", liveCwd: "/a/b" };
     expect(takenOver(was, { cwd: "/a", name: "  Fix   the map ", initialInput: "claude\r" })).toEqual({
-      ...createSession("/a", "user", 2), restartKey: 4, name: "Fix the map", initialInput: "claude\r",
+      ...createSession("/a", "user", 2), restartKey: 4, once: true, name: "Fix the map", initialInput: "claude\r",
     });
   });
 });

@@ -61,10 +61,10 @@ it("every shell runs on while the console opens and closes and the mode changes"
   expect(shells).toEqual({ up: 2, ended: 0 });
 });
 
-it("its button says when an agent of this project waits", () => {
+it("its button says when something in this project needs the user", () => {
   const thread = (project: string, stand: ThreadInfo["stand"]) =>
     act(() => useThreads.setState({ threads: [{ id: "t", project, root: project, agent: "claude", title: "", stand, seen: true, settled: false } as ThreadInfo] }));
-  const waits = () => /waits/.test(button().getAttribute("aria-label")!);
+  const waits = () => /needs you/.test(button().getAttribute("aria-label")!);
   thread("/other", "waiting");
   expect(waits()).toBe(false);
   thread("/demo", "waiting");

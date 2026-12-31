@@ -79,6 +79,8 @@ const GIT_AT_ONCE: usize = 4;
 const MAX_REPOS: usize = 12;
 const MAX_CHANGED: usize = 300;
 const MAX_COMMITS: usize = 500;
+/// More than this is no list that anybody looks at.
+const MAX_SAID: u64 = 64 << 20;
 
 /// Set when sparkBook was started from a git hook or alias, and then they
 /// point at another repository.
@@ -139,15 +141,20 @@ fn run(mut cmd: Command, until: Instant) -> io::Result<Option<Ran>> {
     let mut child = cmd.spawn()?;
     let (out_tx, out_rx) = channel();
     let (err_tx, err_rx) = channel();
-    if let (Some(mut out), Some(err)) = (child.stdout.take(), child.stderr.take()) {
+    if let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) {
         std::thread::spawn(move || {
             let mut all = Vec::new();
-            let _ = out_tx.send(out.read_to_end(&mut all).map(|_| all));
+            let _ = out_tx.send(out.take(MAX_SAID).read_to_end(&mut all).map(|_| all));
         });
         std::thread::spawn(move || err_tx.send(tail(err)));
     }
     // It ends its output when it ends, so there is nothing to poll for.
     let out = out_rx.recv_timeout(left());
+    if matches!(&out, Ok(Ok(all)) if all.len() as u64 == MAX_SAID) {
+        end_group(child.id(), true);
+        child.wait()?;
+        return Err(io::Error::other("there is too much to list"));
+    }
     let err = err_rx.recv_timeout(left());
     let mut status = child.try_wait()?;
     while status.is_none() && !left().is_zero() {
@@ -198,6 +205,16 @@ enum Patience {
 /// What git prints in `dir`. The folder is never one of the arguments, so
 /// it is never taken for an option.
 fn git(dir: &Path, args: &[&str], patience: Patience) -> Result<Vec<u8>, Miss> {
+    git_with(dir, args, &[], patience)
+}
+
+/// `config` counts more than what is in any file.
+fn git_with(
+    dir: &Path,
+    args: &[&str],
+    config: &[(String, &str)],
+    patience: Patience,
+) -> Result<Vec<u8>, Miss> {
     let program = find_in(search_path(), "git").ok_or(Miss::NoGit)?;
     let mut cmd = Command::new(program);
     // A repository can name a program here that git then runs, and one that
@@ -214,6 +231,16 @@ fn git(dir: &Path, args: &[&str], patience: Patience) -> Result<Vec<u8>, Miss> {
         .env("LC_ALL", "C");
     for name in GIT_PLACE {
         cmd.env_remove(name);
+    }
+    if !config.is_empty() {
+        // Not with `-c`, which takes a name with a `=` in it for another one.
+        let set = std::env::var("GIT_CONFIG_COUNT");
+        let set: usize = set.ok().and_then(|n| n.parse().ok()).unwrap_or(0);
+        for (i, (key, value)) in config.iter().enumerate() {
+            cmd.env(format!("GIT_CONFIG_KEY_{}", set + i), key)
+                .env(format!("GIT_CONFIG_VALUE_{}", set + i), value);
+        }
+        cmd.env("GIT_CONFIG_COUNT", (set + config.len()).to_string());
     }
     let _inside = GATE.enter();
     let until = match patience {
@@ -234,6 +261,51 @@ fn git(dir: &Path, args: &[&str], patience: Patience) -> Result<Vec<u8>, Miss> {
             Err(Miss::Failed(fatal.unwrap_or("git failed").to_string()))
         }
     }
+}
+
+/// What `git status` says in `dir`, with `--branch` or without.
+///
+/// To tell whether a file changed, git runs it through the filters it is
+/// given, and those are programs. The user's own stay, as that of git-lfs. Those
+/// that only the repository names do not run, and submodules, which have a
+/// config of their own, are not looked into.
+fn status(dir: &Path, branch: bool, patience: Patience) -> Result<Vec<u8>, Miss> {
+    // The second one is in every repository, so no answer is never an answer.
+    const KEYS: &str = r"^(filter\..*|core\.repositoryformatversion)$";
+    let list = [
+        "config",
+        "--show-scope",
+        "-z",
+        "--name-only",
+        "--get-regexp",
+        KEYS,
+    ];
+    let said = git(dir, &list, patience)?;
+    let said = String::from_utf8_lossy(&said);
+    let said: Vec<&str> = said.split('\0').collect();
+    let named = said.chunks_exact(2).filter_map(|c| {
+        let of_repository = matches!(c[0], "local" | "worktree");
+        let filter = c[1].strip_prefix("filter.").filter(|_| of_repository)?;
+        Some(filter.rsplit_once('.')?.0)
+    });
+    let named: HashSet<&str> = named.collect();
+    let off = |name: &str| {
+        let key = |what: &str| format!("filter.{name}.{what}");
+        [
+            (key("clean"), ""),
+            (key("process"), ""),
+            (key("required"), "false"),
+        ]
+    };
+    let off: Vec<_> = named.into_iter().flat_map(off).collect();
+    let mut args = vec![
+        "status",
+        "--porcelain=v2",
+        "-z",
+        "--ignore-submodules=dirty",
+    ];
+    args.extend(branch.then_some("--branch"));
+    git_with(dir, &args, &off, patience)
 }
 
 fn internal(message: impl Into<String>) -> HostError {
@@ -363,8 +435,7 @@ fn read_repo(top: &Path) -> Result<(Option<PathBuf>, Repo), Miss> {
     std::thread::scope(|s| {
         let others = s.spawn(|| worktrees(top));
         let web = s.spawn(|| page(top));
-        let status = ["status", "--porcelain=v2", "--branch", "-z"];
-        let said = git(top, &status, Patience::For(GIT_WAIT))?;
+        let said = status(top, true, Patience::For(GIT_WAIT))?;
         let Status {
             branch,
             upstream,
@@ -494,12 +565,7 @@ fn worktrees(top: &Path) -> (Option<PathBuf>, Vec<Worktree>) {
     let others: Vec<Listed> = listed.into_iter().filter(there).collect();
     let until = Instant::now() + WORKTREES_WAIT;
     let count = |path: &Path| {
-        let said = git(
-            path,
-            &["status", "--porcelain=v2", "-z"],
-            Patience::Until(until),
-        )
-        .ok()?;
+        let said = status(path, false, Patience::Until(until)).ok()?;
         Some(parse_status(&said, path).total)
     };
     let count = &count;
@@ -1307,11 +1373,40 @@ mod tests {
             assert!(sh(&dir, &["config", key, &trap]));
         }
         assert!(sh(&dir, &["config", "log.showSignature", "true"]));
-        repos_of(&dir).unwrap();
-        assert_eq!(commits_of(&[lossy(&dir)], 5).unwrap().len(), 1);
+        // One of them has a name that is hard to turn off.
+        for (i, name) in ["plain", "a=b.c", "long"].iter().enumerate() {
+            let how = if *name == "long" { "process" } else { "clean" };
+            assert!(sh(
+                &dir,
+                &["config", &format!("filter.{name}.{how}"), &trap]
+            ));
+            assert!(sh(
+                &dir,
+                &["config", &format!("filter.{name}.required"), "true"]
+            ));
+            fs::write(dir.join(format!("{i}.txt")), "one\n").unwrap();
+        }
+        assert!(sh(&dir, &["add", "."]) && sh(&dir, &["commit", "-m", "Filtered"]));
+        let attributes = "0.txt filter=plain\n1.txt filter=a=b.c\n2.txt filter=long\n";
+        fs::write(dir.join(".git/info/attributes"), attributes).unwrap();
+        // The same words again, so only a look inside tells that nothing changed.
+        let later = std::time::SystemTime::now() + Duration::from_secs(60);
+        for i in 0..3 {
+            let file = fs::File::options()
+                .append(true)
+                .open(dir.join(format!("{i}.txt")));
+            file.unwrap().set_modified(later).unwrap();
+        }
+        // Getting here ran some of them already.
+        let _ = fs::remove_file(&ran);
+        assert_eq!(repos_of(&dir).unwrap()[0].total, 0);
+        assert_eq!(commits_of(&[lossy(&dir)], 5).unwrap().len(), 2);
         let caught = ran.exists();
+        // The filters are a trap: git by itself walks into it.
+        sh(&dir, &["-c", "core.fsmonitor=false", "status"]);
+        let trapped = ran.exists();
         let _ = (fs::remove_file(ran), fs::remove_dir_all(dir));
-        assert!(!caught);
+        assert_eq!((caught, trapped), (false, true));
     }
 
     #[test]
@@ -1392,6 +1487,13 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn what_says_too_much_is_ended() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "yes & wait"]);
+        assert!(run(cmd, Instant::now() + Duration::from_secs(60)).is_err());
+    }
+
     #[test]
     fn what_takes_too_long_is_ended() {
         let started = Instant::now();

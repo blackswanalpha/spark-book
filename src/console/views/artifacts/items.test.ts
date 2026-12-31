@@ -7,7 +7,7 @@ import { isOf, itemsOf, matches, type Found, type Kind } from "./items";
 const card = (id: string, started: number, updated: number, more: Partial<SessionCard> = {}): SessionCard => ({
   agent: "claude", id, cwd: "/app", title: id, lastPrompt: null, recap: null, branch: null, started, updated, prompts: 1, pulls: [], cost: null, bytes: 1, ...more,
 });
-const live = (session: string, status: LiveAgent["status"]): LiveAgent => ({ agent: "claude", session, status, pid: 1, cwd: "/app", name: null, since: 0, terminal: null });
+const live = (session: string, status: LiveAgent["status"]): LiveAgent => ({ agent: "claude", session, status, pid: 1, cwd: "/app", name: null, since: 0, terminal: null, attended: true });
 const media = (path: string, modified: number) => ({ path, modified, size: 1 });
 
 describe("onlyAtWork", () => {

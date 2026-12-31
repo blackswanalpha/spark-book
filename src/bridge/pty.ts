@@ -139,7 +139,13 @@ export function ptySpawn(opts: {
   });
 }
 
-export const ptyWrite = (id: string, data: string) => host<void>("pty_write", { id, data });
+/** Shells that got more from this page than word of the focus. */
+const typedInto = new Set<string>();
+export const wasTypedInto = (id: string) => typedInto.has(id);
+export const ptyWrite = (id: string, data: string) => {
+  if (data !== "\x1b[I" && data !== "\x1b[O") typedInto.add(id);
+  return host<void>("pty_write", { id, data });
+};
 export const ptyResize = (id: string, rows: number, cols: number) =>
   host<void>("pty_resize", { id, rows, cols });
 export const ptyRefresh = (id: string) => host<void>("pty_refresh", { id });

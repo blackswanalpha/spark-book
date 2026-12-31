@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { LiveAgent, SessionCard } from "@bridge/console";
 import type { ThreadInfo } from "@store/threads";
-import { byDay, dayName, dollars, entriesOf, moment, standing, wayOn, when } from "./model";
+import { byDay, dayName, dollars, entriesOf, sameEntry, moment, standing, wayOn, when } from "./model";
 
 const was = process.env.TZ;
 // Its clocks change, which those of the computer that runs this may not.
@@ -16,7 +16,7 @@ const card = (to: Partial<SessionCard> = {}): SessionCard => ({
   started: 0, updated: 0, prompts: null, pulls: [], cost: null, bytes: 0, ...to,
 });
 const live = (to: Partial<LiveAgent> = {}): LiveAgent =>
-  ({ agent: "claude", session: "a", pid: 1, cwd: "/p", name: null, status: "idle", since: 0, terminal: null, ...to });
+  ({ agent: "claude", session: "a", pid: 1, cwd: "/p", name: null, status: "idle", since: 0, terminal: null, attended: true, ...to });
 const thread = (to: Partial<ThreadInfo> = {}) => ({ id: "t", agent: "claude", session: "a", stand: "done", ...to }) as ThreadInfo;
 
 describe("days", () => {
@@ -83,6 +83,20 @@ describe("sessions", () => {
     expect(wayOn({ live: live(), thread: null })).toEqual({ label: "Fork", way: "fork" });
     // Its process is the Studio's own, which hands it over.
     expect(wayOn({ live: live(), thread: thread() })).toEqual({ label: "Resume", way: "resume" });
+  });
+
+  it("says when nobody sees the program that has it open", () => {
+    expect(standing({ live: live({ status: "busy", attended: false }), thread: null })?.says).toBe("Working in the background");
+    expect(wayOn({ live: live({ attended: false }), thread: null }).way).toBe("fork");
+  });
+
+  it("knows what of a session can be seen in a list", () => {
+    const pulls = [{ number: 1, url: "u", repo: "a/b" }];
+    const [was] = entriesOf([card({ pulls })], [live({ status: "busy" })], []);
+    const now = (c: Partial<SessionCard>, l: Partial<LiveAgent>) => entriesOf([card({ pulls: [...pulls], ...c })], [live({ status: "busy", ...l })], [])[0];
+    expect(sameEntry(was, now({}, { since: 99 }))).toBe(true);
+    expect([now({ title: "Else" }, {}), now({ pulls: [] }, {}), now({}, { status: "waiting" }), now({}, { terminal: "3" })].map((e) => sameEntry(was, e)))
+      .toEqual([false, false, false, false]);
   });
 
   it("writes a cost with as much detail as it deserves", () => {

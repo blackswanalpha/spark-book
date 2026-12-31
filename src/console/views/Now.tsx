@@ -3,7 +3,7 @@
    What runs, what waits for the user and what to do next. A part is only
    there when it has something in it, but for the field that starts an agent.
    ============================================================ */
-import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useReducer, useState, type ReactNode } from "react";
 import type { LiveAgent, Repo, SessionCard } from "@bridge/console";
 import { isUnder } from "@store/explorer";
 import { useThreads } from "@store/threads";
@@ -13,10 +13,14 @@ import { showThread } from "@studio/mode";
 import { age, plural, span, useNow } from "@studio/director/words";
 import { Icon } from "@ui/Icon";
 import { useActivity, useLive, useRepos, useSessions, useShells } from "../data";
-import { goOn, goToTerminal } from "../launch";
-import { useConsole } from "../layout";
+import { goToTerminal } from "../launch";
+import { focusConsole, useConsole, type View } from "../layout";
+import { keyOf } from "../model";
 import { Empty, Row, Rows, Section, Trouble, type Act } from "../parts";
+import { useHeld, usePointerHold } from "../useHeld";
 import { usePolled } from "../usePolled";
+import { useScrolled } from "./artifacts/place";
+import { resume } from "./history/acts";
 import { Activity } from "./now/Activity";
 import { Ask } from "./now/Ask";
 import { useKeptFocus } from "./now/keepFocus";
@@ -32,9 +36,11 @@ const REPOS = 6;
 const TOGETHER = 400;
 
 const { show, look } = useConsole.getState();
+/** The button that was pressed goes away with this view. */
+const goTo = (view: View) => { show(view); focusConsole(); };
 
 export function Now({ root }: { root: string }) {
-  const scroll = useRef<HTMLDivElement>(null);
+  const scroll = useScrolled(`now ${root}`);
   useKeptFocus(scroll);
   const sessions = useSessions(root);
   const live = useLive(root);
@@ -47,8 +53,10 @@ export function Now({ root }: { root: string }) {
 
   const cards = sessions.data ?? NONE;
   const agents = live.data ?? NONE;
-  const { needs, working, ready } = useMemo(
-    () => standing({ root, cards, live: agents, threads, tabs }), [root, cards, agents, threads, tabs]);
+  const stands = useMemo(() => standing({ root, cards, live: agents, threads, tabs }), [root, cards, agents, threads, tabs]);
+  // What comes and goes here moves all that is below it.
+  const pointing = usePointerHold();
+  const { needs, working, ready } = useHeld(stands, pointing.held);
 
   const runs = needs.length + working.length > 0;
   const tick = useNow(60_000, runs);
@@ -76,7 +84,7 @@ export function Now({ root }: { root: string }) {
   return (
     <>
       <Ask root={root} inRepo={inRepo} />
-      <div className="console__scroll cnow" ref={scroll}>
+      <div className="console__scroll cnow" ref={scroll} {...pointing.on}>
         {(answered || late) && (
           <>
             {failed.length > 0 && (
@@ -115,15 +123,15 @@ export function Now({ root }: { root: string }) {
               </Section>
             )}
             {again.length > 0 && (
-              <Section title="Pick up again" action={<button type="button" className="console__link" onClick={() => show("history")}>All sessions</button>}>
+              <Section title="Pick up again" action={<button type="button" className="console__link" onClick={() => goTo("history")}>All sessions</button>}>
                 <Rows>
                   {again.map((c) => (
                     <Row
-                      key={`${c.agent} ${c.id}`} thing={`${c.agent} ${c.id}`} title={c.title} aside={age(c.updated, now)}
+                      key={keyOf(c)} thing={keyOf(c)} title={c.title} aside={age(c.updated, now)}
                       note={c.recap ?? (c.lastPrompt && c.lastPrompt !== c.title && `“${c.lastPrompt}”`)}
                       openLabel={`${c.title}\nResume with ${agentName(c.agent)} in a terminal`}
-                      onOpen={() => void goOn(c)}
-                      acts={[...lookAt(c), { id: "fork", label: "Fork", icon: "git-fork", run: () => void goOn(c, "fork") }]}
+                      onOpen={() => void resume(c, "resume")}
+                      acts={[...lookAt(c), { id: "fork", label: "Fork", icon: "git-fork", run: () => void resume(c, "fork") }]}
                     />
                   ))}
                 </Rows>
@@ -198,7 +206,7 @@ function Repositories({ repos }: { repos: readonly Repo[] }) {
     <Section
       title={one ? "Repository" : "Repositories"}
       count={one ? undefined : repos.length}
-      action={repos.length > REPOS && <button type="button" className="console__link" onClick={() => show("changes")}>All repositories</button>}
+      action={repos.length > REPOS && <button type="button" className="console__link" onClick={() => goTo("changes")}>All repositories</button>}
     >
       <Rows>
         {repos.slice(0, REPOS).map((r) => {
@@ -210,7 +218,7 @@ function Repositories({ repos }: { repos: readonly Repo[] }) {
               aside={r.total ? `${plural(r.total, "file")} changed` : "No changes"}
               about={<>{!one && <Branch name={branch} />}<span>{sync(r)}</span></>}
               openLabel={`${r.name}, ${branch}\nSee what changed`}
-              onOpen={() => show("changes")}
+              onOpen={() => goTo("changes")}
             />
           );
         })}

@@ -138,6 +138,24 @@ describe("Omnibox", () => {
     });
     afterEach(() => { act(() => useProjects.setState({ projects: [], openIds: [], activeId: null })); host.sessions = []; });
 
+    it("do not take Enter from what was typed when they come late", async () => {
+      let read!: (cards: unknown[]) => void;
+      host.sessions = [new Promise((r) => { read = r; })];
+      useProjects.setState({ activeId: "/other" });
+      render(<Shell />);
+      await open();
+      fireEvent.change(screen.getByRole("combobox"), { target: { value: "session" } });
+      const was = active().textContent;
+      await act(async () => read([card("a"), card("b")]));
+      expect(titles()).toContain("Session a");
+      expect(active().textContent).toBe(was);
+      // The next key is typed with them on screen.
+      fireEvent.change(screen.getByRole("combobox"), { target: { value: "session b" } });
+      expect(active().textContent).toContain("Session b");
+      press("Escape");
+      await closed();
+    });
+
     it("come when they are read, and Enter still means the row it was on", async () => {
       let read!: (cards: unknown[]) => void;
       host.sessions = [new Promise((r) => { read = r; })];

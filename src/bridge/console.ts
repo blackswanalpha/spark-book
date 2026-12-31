@@ -85,6 +85,9 @@ export interface LiveAgent {
   since: number;
   /** The host's id of the sparkBook terminal it runs in, if it does. */
   terminal: string | null;
+  /** A person has it in front of them. The others run in the background or for
+      a program, and have their session open all the same. */
+  attended: boolean;
 }
 
 /** What a terminal of this window is being used for. */

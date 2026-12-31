@@ -12,7 +12,7 @@ vi.mock("@bridge/console", () => ({
   consoleActivity: async () => host.days, ptyUse: host.ptyUse,
 }));
 vi.mock("../launch", () => ({ ask: host.ask, goOn: host.goOn, goToTerminal: host.goToTerminal }));
-vi.mock("@studio/mode", () => ({ showThread: host.showThread }));
+vi.mock("@studio/mode", () => ({ showThread: host.showThread, useStudioMode: () => false }));
 
 import { useTerminal } from "@store/terminal";
 import { useThreads, type ThreadInfo } from "@store/threads";
@@ -29,7 +29,7 @@ const card = (id: string, over: Partial<SessionCard> = {}): SessionCard => ({
   started: 0, updated: Date.now() - 60 * MIN, prompts: 1, pulls: [], cost: null, bytes: 1, ...over,
 });
 const agent = (session: string, status: LiveAgent["status"], ago: number, over: Partial<LiveAgent> = {}): LiveAgent =>
-  ({ agent: "claude", session, pid: 1, cwd: root, name: null, status, since: Date.now() - ago, terminal: null, ...over });
+  ({ agent: "claude", session, pid: 1, cwd: root, name: null, status, since: Date.now() - ago, terminal: null, attended: true, ...over });
 const thread = (id: string, ago: number, over: Partial<ThreadInfo> = {}): ThreadInfo => ({
   id, project: root, root, agent: "claude", title: `Thread ${id}`, model: null, access: "ask", session: null,
   created: 0, updated: Date.now() - ago, stand: "waiting", seen: true, settled: false, draft: "", ...over,
@@ -205,6 +205,27 @@ describe("what needs the user", () => {
 });
 
 describe("sessions to go on with", () => {
+  it("do not move under a pointer when an agent above them ends", async () => {
+    host.cards = [card("asks"), card("one")];
+    host.live = [agent("asks", "waiting", MIN)];
+    const { container } = await show();
+    fireEvent(container.querySelector(".cnow")!, new MouseEvent("pointermove", { bubbles: true, clientX: 5, clientY: 5 }));
+    host.live = [];
+    await poll();
+    expect(screen.getByRole("region", { name: "Needs you" })).toBeTruthy();
+    fireEvent(container.querySelector(".cnow")!, new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body }));
+    expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
+  });
+
+  it("leave out one that runs without a screen, which nobody can answer", async () => {
+    host.cards = [card("script"), card("one")];
+    host.live = [agent("script", "busy", MIN, { attended: false })];
+    await show();
+    expect(screen.queryByRole("region", { name: "Working" })).toBeNull();
+    expect(screen.queryByText("About script")).toBeNull();
+    expect(screen.getByText("About one")).toBeTruthy();
+  });
+
   it("are the last three that nobody has open, with where they stand", async () => {
     host.cards = [card("open"), card("one", { recap: "The test is green." }), card("two", { lastPrompt: "and the plates" }), card("three"), card("four")];
     host.live = [agent("open", "idle", MIN)];
@@ -214,9 +235,10 @@ describe("sessions to go on with", () => {
     expect(section.getByText("The test is green.")).toBeTruthy();
     expect(section.getByText("“and the plates”")).toBeTruthy();
     fireEvent.click(section.getByRole("button", { name: /About one/ }));
-    expect(host.goOn).toHaveBeenCalledWith(host.cards[1]);
-    fireEvent.click(section.getAllByRole("button", { name: "Fork" })[1]);
+    expect(host.goOn).toHaveBeenCalledWith(host.cards[1], "resume");
+    for (let press = 0; press < 2; press++) fireEvent.click(section.getAllByRole("button", { name: "Fork" })[1]);
     expect(host.goOn).toHaveBeenCalledWith(host.cards[2], "fork");
+    expect(host.goOn).toHaveBeenCalledTimes(2);
     fireEvent.click(section.getByRole("button", { name: "All sessions" }));
     expect(useConsole.getState().view).toBe("history");
   });

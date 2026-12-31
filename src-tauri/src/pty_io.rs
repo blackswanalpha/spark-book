@@ -241,6 +241,9 @@ pub enum Front {
     Program(Option<String>),
 }
 
+/// What a startup file may `exec` that is still a shell.
+const SHELLS: [&str; 7] = ["bash", "zsh", "fish", "sh", "dash", "ksh", "nu"];
+
 #[cfg(target_os = "linux")]
 mod jobs {
     use std::cell::OnceCell;
@@ -249,13 +252,10 @@ mod jobs {
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
 
-    use super::Front;
+    use super::{Front, SHELLS};
 
     /// Shells that send the hangup on to every job they know of.
     const PASS_IT_ON: [&str; 3] = ["bash", "zsh", "fish"];
-
-    /// What a startup file may `exec` that is still a shell.
-    const SHELLS: [&str; 7] = ["bash", "zsh", "fish", "sh", "dash", "ksh", "nu"];
 
     #[derive(Clone)]
     pub struct Process {
@@ -590,7 +590,23 @@ mod jobs {
 /// keyboard is known. Windows ends what is left in a console itself.
 #[cfg(not(target_os = "linux"))]
 mod jobs {
-    use super::Front;
+    use super::{Front, SHELLS};
+
+    /// What the system calls the program, if it tells.
+    #[cfg(target_os = "macos")]
+    fn called(pid: u32) -> Option<String> {
+        let mut name = [0u8; 256];
+        // SAFETY: no more than the length of `name` is written into it.
+        let len =
+            unsafe { libc::proc_name(pid as i32, name.as_mut_ptr().cast(), name.len() as u32) };
+        let name = name.get(..usize::try_from(len).ok()?)?;
+        (!name.is_empty()).then(|| String::from_utf8_lossy(name).into_owned())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn called(_: u32) -> Option<String> {
+        None
+    }
 
     pub struct Table;
 
@@ -599,11 +615,14 @@ mod jobs {
             Self
         }
 
-        pub fn front(&self, shell: u32, _: &str, foreground: i32) -> Front {
-            if foreground == shell as i32 {
-                Front::Shell
-            } else {
-                Front::Program(None)
+        pub fn front(&self, shell: u32, name: &str, foreground: i32) -> Front {
+            if foreground != shell as i32 {
+                return Front::Program(None);
+            }
+            match called(shell) {
+                // Another program took its place with `exec`.
+                Some(c) if c != name && !SHELLS.contains(&c.as_str()) => Front::Program(Some(c)),
+                _ => Front::Shell,
             }
         }
 

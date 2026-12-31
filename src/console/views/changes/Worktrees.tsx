@@ -9,7 +9,7 @@ import { nameOf } from "@studio/kinds";
 import { Icon } from "@ui/Icon";
 import { goOn, run } from "../../launch";
 import { Row, Rows, Section } from "../../parts";
-import { copy, once } from "../artifacts/does";
+import { copy, once } from "../../does";
 import { Folder } from "../artifacts/Folder";
 import { lastIn, uncommitted } from "./words";
 
@@ -39,9 +39,9 @@ function Tree({ tree, where, last }: { tree: Worktree; where: string; last: Sess
         onOpen={terminal} openLabel={`Open a terminal in ${path}`} buttons={3}
         acts={[
           { id: "terminal", label: "Open a terminal here", icon: "terminal", run: terminal },
-          { id: "claude", label: "Start Claude Code here", icon: "robot", run: () => void once(`start ${path}`, "Could not start Claude Code", () => run({ cwd: path, name, command: "claude" })) },
+          { id: "claude", label: "Start Claude Code here", icon: "robot", run: () => void once(`start ${path}`, () => run({ cwd: path, name, command: "claude" }), "Could not start Claude Code") },
           { id: "project", label: "Open as a project", icon: "app-window", run: () => void activateProject(path) },
-          { id: "copy", label: "Copy the path", icon: "copy-path", run: () => void copy("path", path) },
+          { id: "copy", label: "Copy the path", icon: "copy-path", run: () => void copy(path, "the path") },
         ]}
       />
       {last && (

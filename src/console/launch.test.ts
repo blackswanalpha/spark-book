@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   uses: [] as unknown[], live: [] as unknown[], cards: [] as unknown[],
   gone: new Set<string>(), broken: new Set<string>(), did: [] as string[], shell: "/bin/bash",
-  meanwhile: () => {},
+  meanwhile: () => {}, opened: () => {},
 }));
 const { answer } = vi.hoisted(() => ({
   answer: <T,>(name: string, value: () => T) => async () => {
@@ -15,7 +15,7 @@ const { answer } = vi.hoisted(() => ({
 }));
 vi.mock("@bridge/console", () => ({
   ptyUse: answer("ptyUse", () => { h.meanwhile(); return h.uses; }),
-  consoleLive: answer("consoleLive", () => h.live),
+  consoleLive: vi.fn(answer("consoleLive", () => h.live)),
   consoleSessions: answer("consoleSessions", () => h.cards),
 }));
 vi.mock("@bridge/commands", async (original) => ({
@@ -43,9 +43,11 @@ vi.mock("@shell/projectSession", () => ({
 vi.mock("../agents/runtime", async (original) => ({
   ...(await original<typeof import("../agents/runtime")>()),
   handOver: async (id: string) => { h.did.push(`ended ${id}`); return null; },
+  openThread: async () => { h.opened(); },
 }));
 
-import type { LiveAgent, SessionCard, SessionDetail, ShellUse } from "@bridge/console";
+import { consoleLive, type LiveAgent, type SessionCard, type SessionDetail, type ShellUse } from "@bridge/console";
+import { ptyWrite } from "@bridge/pty";
 import { useProjects } from "@store/projects";
 import { useSettings } from "@store/settings";
 import { useTerminal, allSessions, DEFAULT_PANEL } from "@store/terminal";
@@ -77,7 +79,7 @@ const card = (more: Partial<SessionCard> = {}): SessionCard => ({
   started: 1, updated: 2, prompts: 3, pulls: [], cost: null, bytes: 1, ...more,
 });
 const live = (c: SessionCard, more: Partial<LiveAgent> = {}) =>
-  h.live.push({ agent: c.agent, session: c.id, pid: 41, cwd: c.cwd, name: null, status: "idle", since: 1, terminal: null, ...more });
+  h.live.push({ agent: c.agent, session: c.id, pid: 41, cwd: c.cwd, name: null, status: "idle", since: 1, terminal: null, attended: true, ...more });
 const thread = (c: SessionCard, running: boolean) => {
   useThreads.setState({ threads: [{ id: "t1", agent: c.agent, session: c.id, title: c.title, root: A, project: A, stand: "done" } as ThreadInfo] });
   useTalks.setState({ talks: { t1: { ...NO_TALK, running } } });
@@ -85,7 +87,7 @@ const thread = (c: SessionCard, running: boolean) => {
 const errand = { cwd: "/a/site", name: "Fix the map", command: "claude --resume x" };
 
 beforeEach(() => {
-  Object.assign(h, { uses: [], live: [], cards: [], did: [], shell: "/bin/bash", meanwhile: () => {} });
+  Object.assign(h, { uses: [], live: [], cards: [], did: [], shell: "/bin/bash", meanwhile: () => {}, opened: () => {} });
   h.gone.clear();
   h.broken.clear();
   toasts = [];
@@ -162,6 +164,25 @@ describe("run", () => {
     h.broken.add("ptyUse");
     expect(await run(errand)).toBe("new");
     expect(typed().filter(Boolean)).toHaveLength(2);
+  });
+
+  it("leaves one alone that was typed into just now, after the host had answered", async () => {
+    const id = shell();
+    const other = shell();
+    t().setActiveSession(id);
+    void ptyWrite(`pty-${other}`, "\x1b[I").catch(() => {});
+    void ptyWrite(`pty-${id}`, "l").catch(() => {});
+    await run(errand);
+    expect([tab(id).initialInput, tab(other).initialInput]).toEqual([undefined, "claude --resume x\r"]);
+  });
+
+  it("types nothing again when the shell is restarted", async () => {
+    const taken = shell();
+    await run(errand);
+    await run(errand);
+    for (const s of t().sessions) t().restartSession(s.id);
+    expect(tab(taken).cwd).toBe("/a/site");
+    expect(typed()).toEqual([undefined, undefined]);
   });
 
   it("prefers the terminal in front, then the first", async () => {
@@ -284,6 +305,43 @@ describe("goOn", () => {
     live(other);
     await goOn(other);
     expect([t().sessions.length, toasts.length]).toEqual([1, 1]);
+  });
+
+  it("starts nothing for one that runs in the background, wherever that is by now", async () => {
+    const c = card();
+    live(c, { attended: false, cwd: "/elsewhere" });
+    await goOn(c);
+    expect(t().sessions).toEqual([]);
+    expect(toasts[0].body).toMatch(/background, in \/elsewhere/);
+    expect(consoleLive).toHaveBeenLastCalledWith("/");
+  });
+
+  it("finds out that a thread still has its program after the page was read anew", async () => {
+    const c = card();
+    thread(c, false);
+    live(c, { attended: false });
+    h.opened = () => useTalks.setState({ talks: { t1: { ...NO_TALK, running: true } } });
+    await goOn(c);
+    expect([h.did, typed()]).toEqual([["ended t1"], [`claude --resume ${c.id}\r`]]);
+  });
+
+  it("shows the tab it was started in for as long as it can be open there, also when the host never sees the agent", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const c = card();
+      await goOn(c);
+      const id = t().activeId!;
+      const use = { id: `pty-${id}`, used: true, busy: true, program: null as string | null };
+      t().setStatus(id, { phase: "running", id: use.id, shell: "bash", privilege: "user" });
+      h.uses.push(use);
+      vi.setSystemTime(Date.now() + 3_600_000);
+      for (const program of [null, "claude"]) { use.program = program; await goOn(c); }
+      expect(t().sessions).toHaveLength(1);
+      // Something else runs there now.
+      use.program = "vim";
+      await goOn(c);
+      expect(t().sessions).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
   });
 
   it("starts nothing when it cannot tell whether the session runs", async () => {

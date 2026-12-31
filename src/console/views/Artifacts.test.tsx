@@ -41,6 +41,7 @@ beforeEach(() => {
   host.live.mockResolvedValue([]);
   host.stat.mockResolvedValue({});
   useConsole.setState({ session: null });
+  useSettings.getState().setMode("terminal");
 });
 const ids = (count: number) => Array.from({ length: count }, (_, i) => card(`${n}-${i}`, i + 1));
 
@@ -102,9 +103,8 @@ describe("reading transcripts", () => {
     mode("studio");
     host.sessions.mockResolvedValue(ids(2));
     render(<Artifacts root={root} />);
-    await screen.findByText("Reading session 1 of 2…");
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
-    expect(host.session).not.toHaveBeenCalled();
+    expect([host.sessions, host.session].map((f) => f.mock.calls.length)).toEqual([0, 0]);
     mode("terminal");
     expect(await screen.findByText("All 2 sessions read")).toBeTruthy();
   });

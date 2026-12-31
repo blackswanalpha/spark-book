@@ -29,6 +29,9 @@ pub struct LiveAgent {
     pub since: u64,
     /// Our terminal that it runs in.
     pub terminal: Option<String>,
+    /// A person has it in front of them. Another one has its session open too,
+    /// so nobody else may go on with that.
+    pub attended: bool,
 }
 
 /// How long the transcript of Codex rests before Codex counts as idle. It
@@ -160,14 +163,12 @@ fn live(claude: &Path, codex: &Path, root: &Path, shells: &[(String, u32)]) -> V
     };
     let mut agents = Vec::new();
     for e in entries {
-        if !e.is_attended()
-            || !is_within(Path::new(&e.cwd), root)
-            || !now.runs(e.pid, &e.proc_start)
-        {
+        if !is_within(Path::new(&e.cwd), root) || !now.runs(e.pid, &e.proc_start) {
             continue;
         }
         agents.push(LiveAgent {
             agent: "claude",
+            attended: e.is_attended(),
             terminal: terminal(e.pid),
             status: match e.status.as_deref() {
                 Some("busy") => "busy",
@@ -187,7 +188,7 @@ fn live(claude: &Path, codex: &Path, root: &Path, shells: &[(String, u32)]) -> V
     }
     let sessions = codex.join("sessions");
     let sessions = sessions.canonicalize().unwrap_or(sessions);
-    for pid in now.called("codex").filter(|pid| has_screen(*pid)) {
+    for pid in now.called("codex") {
         let Some((thread, written)) = open_thread(pid, &sessions) else {
             continue;
         };
@@ -197,6 +198,7 @@ fn live(claude: &Path, codex: &Path, root: &Path, shells: &[(String, u32)]) -> V
         let quiet = written.elapsed().is_ok_and(|e| e >= CODEX_PAUSE);
         agents.push(LiveAgent {
             agent: "codex",
+            attended: has_screen(pid),
             terminal: terminal(pid),
             status: if quiet { "idle" } else { "busy" },
             // When it began to work is not told.
@@ -322,12 +324,18 @@ mod tests {
             status: "busy",
             since: 3_000,
             terminal: Some("pty-7".into()),
+            attended: true,
         };
-        assert_eq!(found(&dir, &shells), [want]);
+        let (seen, unseen): (Vec<_>, Vec<_>) =
+            found(&dir, &shells).into_iter().partition(|a| a.attended);
+        assert_eq!(seen, [want]);
+        let mut unseen: Vec<_> = unseen.into_iter().map(|a| a.session).collect();
+        unseen.sort();
+        assert_eq!(unseen, ["background.json", "thread.json"]);
 
         // By a link to the project it is the same one.
         std::os::unix::fs::symlink(dir.join("project"), dir.join("link")).unwrap();
-        assert_eq!(live(&dir, &dir, &dir.join("link"), &[]).len(), 1);
+        assert_eq!(live(&dir, &dir, &dir.join("link"), &[]).len(), 3);
 
         // Over, and then also gone for good.
         agent.kill().unwrap();
@@ -433,7 +441,13 @@ mod tests {
                 .cloned()
                 .unwrap()
         };
-        assert_eq!((busy.len(), quiet.len()), (2, 2), "{busy:?}");
+        assert_eq!((busy.len(), quiet.len()), (4, 4), "{busy:?}");
+        let mut unseen: Vec<_> = busy.iter().filter(|a| !a.attended).collect();
+        unseen.sort_by_key(|a| &a.session);
+        assert_eq!(
+            unseen.iter().map(|a| &a.session).collect::<Vec<_>>(),
+            ["script.jsonl", "thread.jsonl"]
+        );
         let mine = of(&busy, "mine.jsonl");
         assert_eq!((mine.agent, mine.pid), ("codex", all[0].id()));
         assert_eq!(

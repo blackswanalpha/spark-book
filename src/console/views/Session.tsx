@@ -5,22 +5,22 @@
    conversation itself is still read.
    ============================================================ */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { openUrl, stat } from "@bridge/commands";
 import type { Prompt, SessionDetail, TouchedFile } from "@bridge/console";
 import { basename } from "@store/documents";
 import { useThreads } from "@store/threads";
 import { Button } from "@ui/Button";
 import { FileIcon } from "@ui/FileIcon";
 import { Icon } from "@ui/Icon";
-import { openPath } from "@shell/openDocument";
 import { useShortPath } from "@shell/projects/homeDir";
 import { inside, plural, span, useNow } from "@studio/director/words";
 import { useLive, useSession, useSessions } from "../data";
+import { copy, once, openFile, openPage } from "../does";
 import { ask, handTo } from "../launch";
 import { FOCUS_EVENT, type Opened } from "../layout";
 import { dollars, entriesOf, moment, roughly, standing, wayOn, when, type Entry } from "../model";
 import { Empty, Row, Rows, Section, Trouble } from "../parts";
-import { attempt, copy, copyCommand, once, resume } from "./history/acts";
+import { useGone } from "../useGone";
+import { copyCommand, resume } from "./history/acts";
 import { goBack } from "./history/place";
 import { agentName } from "./now/standing";
 import "./Session.css";
@@ -123,7 +123,7 @@ function Conversation({ root, entry, now }: { root: string; entry: Entry; now: n
         <Section title="Pages it published" count={detail.links.length}>
           <Rows label="Pages it published">
             {detail.links.map((l) => (
-              <Row key={l.url} lead={<Icon name="mode-html" size={14} />} title={l.title ?? bare(l.url)} about={l.title && <span>{bare(l.url)}</span>} openLabel="Open in the browser" onOpen={() => void visit(l.url)} buttons={0} />
+              <Row key={l.url} lead={<Icon name="mode-html" size={14} />} title={l.title ?? bare(l.url)} about={l.title && <span>{bare(l.url)}</span>} openLabel="Open in the browser" onOpen={() => openPage(l.url)} buttons={0} />
             ))}
           </Rows>
         </Section>
@@ -132,7 +132,7 @@ function Conversation({ root, entry, now }: { root: string; entry: Entry; now: n
         <Section title="Pull requests" count={pulls.length}>
           <Rows label="Pull requests">
             {pulls.map((p) => (
-              <Row key={p.url} lead={<Icon name="git-pull-request" size={14} />} title={`#${p.number}`} aside={p.repo} openLabel="Open in the browser" onOpen={() => void visit(p.url)} buttons={0} />
+              <Row key={p.url} lead={<Icon name="git-pull-request" size={14} />} title={`#${p.number}`} aside={p.repo} openLabel="Open in the browser" onOpen={() => openPage(p.url)} buttons={0} />
             ))}
           </Rows>
         </Section>
@@ -142,7 +142,6 @@ function Conversation({ root, entry, now }: { root: string; entry: Entry; now: n
 }
 
 const bare = (url: string) => url.replace(/^https?:\/\//, "");
-const visit = (url: string) => attempt("Could not open the page", () => openUrl(url));
 
 /** What is known in numbers. What is not known is left out. */
 function Facts({ entry, detail }: { entry: Entry; detail: SessionDetail | null }) {
@@ -229,7 +228,7 @@ function Files({ files, root }: { files: TouchedFile[]; root: string }) {
   const [all, setAll] = useState(false);
   const short = useShortPath();
   const shown = all ? files : files.slice(0, SOME_FILES);
-  const gone = useGone(shown);
+  const [gone] = useGone(shown.map((f) => f.path));
   return (
     <Section title="Files changed" count={files.length}>
       <Rows label="Files changed">
@@ -244,7 +243,7 @@ function Files({ files, root }: { files: TouchedFile[]; root: string }) {
               aside={gone.has(path) ? "Gone" : plural(edits, "edit")}
               tone={gone.has(path) ? "quiet" : undefined}
               openLabel={path}
-              onOpen={() => void attempt(`Could not open ${name}`, () => openPath(path))}
+              onOpen={() => void openFile(path)}
               buttons={0}
             />
           );
@@ -257,19 +256,4 @@ function Files({ files, root }: { files: TouchedFile[]; root: string }) {
       )}
     </Section>
   );
-}
-
-/** Which of them are not there any more. One that cannot be looked at is not gone. */
-function useGone(files: TouchedFile[]): ReadonlySet<string> {
-  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
-  const paths = files.map((f) => f.path).join("\n");
-  useEffect(() => {
-    let left = false;
-    void Promise.all(paths.split("\n").map((path) => stat(path).then(
-      (s) => (s.isFile || s.isDir ? null : path),
-      (e: { kind?: string } | null) => (e?.kind === "NotFound" ? path : null),
-    ))).then((all) => { if (!left) setGone(new Set(all.filter((p): p is string => p !== null))); });
-    return () => { left = true; };
-  }, [paths]);
-  return gone;
 }

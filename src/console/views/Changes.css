@@ -10,7 +10,6 @@
 .chg h2 + .chg__branch { font-size: var(--size-sm); font-weight: 400; }
 .chg__stand { color: var(--text-muted); line-height: var(--lh-base); }
 .chg__none { padding: 2px 14px 4px; color: var(--text-muted); line-height: var(--lh-base); }
-.chg__more { margin: 4px 14px 0; padding: 0; min-height: 24px; }
 
 .chg__kind { font-family: var(--font-code); font-size: var(--size-sm); font-weight: 600; }
 .chg__kind:is([data-kind="added"], [data-kind="untracked"]) { color: var(--success); }

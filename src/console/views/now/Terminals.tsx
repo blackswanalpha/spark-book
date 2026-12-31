@@ -9,6 +9,7 @@ import { isUnused, useTerminal } from "@store/terminal";
 import { Icon } from "@ui/Icon";
 import { newShell } from "@shell/agents";
 import { goToTerminal } from "../../launch";
+import { makeWay } from "../../layout";
 import { Row, Rows, Section } from "../../parts";
 import { firstTabs, tabsIn, topicOf, shellOf, type Tab } from "./standing";
 
@@ -33,6 +34,7 @@ export function goToTab(tab: Tab) {
   const { open, setActiveSession } = useTerminal.getState();
   open();
   setActiveSession(tab.id);
+  makeWay();
 }
 
 /** Closes the tabs in which nothing was ever done. The host is asked again,
@@ -73,7 +75,7 @@ export function Terminals({ tabs, shells, live, cards }: {
               Close {unused.size} unused
             </button>
           )}
-          <button type="button" className="console__btn" aria-label="New terminal" title="New terminal" onClick={newShell}>
+          <button type="button" className="console__btn" aria-label="New terminal" title="New terminal" onClick={() => { newShell(); makeWay(); }}>
             <Icon name="plus" size={14} />
           </button>
         </>

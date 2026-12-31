@@ -261,7 +261,7 @@ describe("takeSession", () => {
     t().setStatus(first.id, { phase: "running", id: "pty-1", shell: "bash", privilege: "user" });
     t().takeSession(first.id, { cwd: "/a", name: "Fix the map", initialInput: "claude\r" });
     expect(t()).toMatchObject({ activeId: first.id, isOpen: true, spawned: true, restoredOpen: false });
-    expect(t().sessions).toEqual([{ ...first, name: "Fix the map", initialInput: "claude\r", restartKey: 1, adopt: undefined, liveCwd: undefined }, second]);
+    expect(t().sessions).toEqual([{ ...first, name: "Fix the map", initialInput: "claude\r", once: true, restartKey: 1, adopt: undefined, liveCwd: undefined }, second]);
     // The shell that is on its way out is not found by its id any more.
     expect(hostSession(t(), t().sessions[0])).toBeUndefined();
   });

@@ -120,8 +120,8 @@ export function TopBar({ project, folder, file, dirty, sidebarHidden, onShowSide
           type="button"
           className="topbar__btn topbar__console"
           aria-pressed={consoleOpen}
-          aria-label={waiting ? "Console, an agent waits for you" : "Console"}
-          title="Console (Ctrl+.)"
+          aria-label={waiting ? "Console, something needs you" : "Console"}
+          title={waiting ? "Console (Ctrl+.)\nSomething needs you" : "Console (Ctrl+.)"}
           onClick={toggleConsole}
         >
           <Icon name="sidebar-simple" size={16} />

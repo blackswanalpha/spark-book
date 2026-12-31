@@ -9,7 +9,7 @@ import { Icon } from "@ui/Icon";
 import { useCommits, useLive, useRepos, useSessions } from "../data";
 import { FOCUS_EVENT } from "../layout";
 import { Empty, Trouble } from "../parts";
-import { openPage } from "./artifacts/does";
+import { openPage } from "../does";
 import { useScrolled } from "./artifacts/place";
 import { useReading } from "./artifacts/reading";
 import { Commits } from "./changes/Commits";

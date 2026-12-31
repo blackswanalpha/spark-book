@@ -4,13 +4,16 @@
 import type { Pull, Repo } from "@bridge/console";
 import { Icon } from "@ui/Icon";
 import { useConsole } from "../../layout";
-import { Row, Rows, Section } from "../../parts";
-import { copy, openPage } from "../artifacts/does";
+import { copy, openPage } from "../../does";
+import { FirstRows, Row, Section } from "../../parts";
 import { UNASKED, usePullChecks } from "./pulls";
 import { CHECKS, STATES, checked, type KnownPull } from "./words";
 
+/** Shown at once. A long history has hundreds. */
+const FIRST = 8;
+
 const mark = <Icon name="git-pull-request" size={16} />;
-const copyOf = (url: string) => ({ id: "copy", label: "Copy the address", icon: "link", run: () => void copy("address", url) });
+const copyOf = (url: string) => ({ id: "copy", label: "Copy the address", icon: "link", run: () => void copy(url, "the address") });
 
 export function Pulls({ repo, known, now }: { repo: Repo; known: readonly KnownPull[]; now: number }) {
   const { pulls, at, busy, error } = usePullChecks((s) => s.repos[repo.root]) ?? UNASKED;
@@ -39,10 +42,12 @@ export function Pulls({ repo, known, now }: { repo: Repo; known: readonly KnownP
         </div>
       )}
       {count > 0 ? (
-        <Rows label="Pull requests">
-          {pulls?.map((p) => <Asked key={p.url} pull={p} />)}
-          {rest.map((k) => <Known key={k.url} pull={k} elsewhere={!repo.web?.endsWith(`/${k.repo}`)} />)}
-        </Rows>
+        <FirstRows label="Pull requests" most={FIRST}>
+          {[
+            ...(pulls ?? []).map((p) => <Asked key={p.url} pull={p} />),
+            ...rest.map((k) => <Known key={k.url} pull={k} elsewhere={!repo.web?.endsWith(`/${k.repo}`)} />),
+          ]}
+        </FirstRows>
       ) : <p className="chg__none">{pulls ? "There are none." : "No session here opened one."}</p>}
     </Section>
   );

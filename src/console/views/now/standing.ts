@@ -11,6 +11,7 @@ import { needsYou, type ThreadInfo } from "@store/threads";
 import { AGENTS } from "@shell/agents";
 import { displayName } from "@shell/Terminal/sessions";
 import type { AgentId } from "../../../agents/thread";
+import { keyOf } from "../../model";
 
 export const agentName = (id: AgentId) => AGENTS.find((a) => a.id === id)?.name ?? id;
 
@@ -70,7 +71,6 @@ export interface Standing { needs: Thing[]; working: Thing[]; ready: SessionCard
 /** Nothing was said in it yet, or the host does not know what. */
 const UNTITLED = "Untitled session";
 
-const sessionKey = (agent: AgentId, id: string) => `${agent} ${id}`;
 const longestFirst = (a: Thing, b: Thing) => (a.since ?? Infinity) - (b.since ?? Infinity) || 0;
 
 export function standing({ root, cards, live, threads, tabs }: {
@@ -80,31 +80,36 @@ export function standing({ root, cards, live, threads, tabs }: {
   threads: readonly ThreadInfo[];
   tabs: readonly Tab[];
 }): Standing {
-  const byKey = new Map(cards.map((c) => [sessionKey(c.agent, c.id), c]));
+  const byKey = new Map(cards.map((c) => [keyOf(c), c]));
   const needs: Thing[] = [], working: Thing[] = [];
   const taken = new Set<string>();
   // The Studio runs its agents in no terminal, so one that is in a terminal
   // has left it, whatever its thread still says.
-  const left = new Set(live.flatMap((l) => (l.terminal ? [sessionKey(l.agent, l.session)] : [])));
+  const left = new Set(live.flatMap((l) => (l.terminal ? [keyOf({ agent: l.agent, id: l.session })] : [])));
 
   for (const thread of threads) {
-    if (!isUnder(thread.root, root) || (thread.session && left.has(sessionKey(thread.agent, thread.session)))) continue;
+    if (!isUnder(thread.root, root) || (thread.session && left.has(keyOf({ agent: thread.agent, id: thread.session })))) continue;
     const works = thread.stand === "working";
     const needed = !thread.settled && needsYou(thread);
     // One that is put away while it asks is still not free to go on with.
-    if (thread.session && (works || needed || thread.stand === "waiting")) taken.add(sessionKey(thread.agent, thread.session));
+    if (thread.session && (works || needed || thread.stand === "waiting")) taken.add(keyOf({ agent: thread.agent, id: thread.session }));
     if (!works && !needed) continue;
     (works ? working : needs).push({
       kind: "thread", key: `thread ${thread.id}`, title: thread.title, since: thread.updated, thread,
-      card: thread.session ? byKey.get(sessionKey(thread.agent, thread.session)) ?? null : null,
+      card: thread.session ? byKey.get(keyOf({ agent: thread.agent, id: thread.session })) ?? null : null,
     });
   }
 
   const inTab = new Map<string, LiveAgent>();
   for (const agent of live) {
-    const key = sessionKey(agent.agent, agent.session);
+    const key = keyOf({ agent: agent.agent, id: agent.session });
     // The Studio runs its agents as programs too. There the thread knows more.
     if (taken.has(key)) continue;
+    if (!agent.attended) {
+      // Nobody can go on with it now, but a thread can be taken over.
+      if (!threads.some((t) => t.agent === agent.agent && t.session === agent.session)) taken.add(key);
+      continue;
+    }
     taken.add(key);
     if (agent.terminal) inTab.set(agent.terminal, agent);
     if (agent.status === "idle") continue;
@@ -121,9 +126,9 @@ export function standing({ root, cards, live, threads, tabs }: {
     const agent = tab.host ? inTab.get(tab.host) ?? null : null;
     // It is listed already, or it has gone on since it rang.
     if (agent && agent.status !== "idle") continue;
-    const card = agent ? byKey.get(sessionKey(agent.agent, agent.session)) ?? null : null;
+    const card = agent ? byKey.get(keyOf({ agent: agent.agent, id: agent.session })) ?? null : null;
     needs.push({
-      kind: "bell", key: agent ? sessionKey(agent.agent, agent.session) : `tab ${tab.id}`,
+      kind: "bell", key: agent ? keyOf({ agent: agent.agent, id: agent.session }) : `tab ${tab.id}`,
       title: agent ? titleOf(agent, card) : tab.name, since: agent?.since ?? null, tab, live: agent, card,
     });
   }
@@ -131,7 +136,7 @@ export function standing({ root, cards, live, threads, tabs }: {
   return {
     needs: needs.sort(longestFirst),
     working: working.sort(longestFirst),
-    ready: cards.filter((c) => !taken.has(sessionKey(c.agent, c.id))),
+    ready: cards.filter((c) => !taken.has(keyOf(c))),
   };
 }
 

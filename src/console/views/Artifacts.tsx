@@ -3,8 +3,7 @@
    Everything that came of the work in this project, whichever session
    made it: changed files, media, published pages and pull requests.
    ============================================================ */
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { stat } from "@bridge/commands";
+import { useEffect, useMemo, useRef, type KeyboardEvent } from "react";
 import type { SessionCard } from "@bridge/console";
 import { useShortPath } from "@shell/projects/homeDir";
 import { isUnder } from "@store/explorer";
@@ -15,10 +14,11 @@ import { useStudioMode } from "@studio/mode";
 import { FileIcon } from "@ui/FileIcon";
 import { Icon } from "@ui/Icon";
 import { useLive, useMade, useSessions } from "../data";
+import { copy, openFile, openPage, showInFolder } from "../does";
 import { FOCUS_EVENT, useConsole } from "../layout";
 import { byDay } from "../model";
 import { Empty, Row, Trouble, onRowsKey, type Act } from "../parts";
-import { copy, openFile, openPage, showInFolder } from "./artifacts/does";
+import { useGone } from "../useGone";
 import { Folder } from "./artifacts/Folder";
 import { KINDS, isOf, itemsOf, matches, type Item, type Kind } from "./artifacts/items";
 import { usePlace, useScrolled } from "./artifacts/place";
@@ -28,25 +28,6 @@ import "./Artifacts.css";
 /** Drawn at once. More come with the button under them. */
 const PAGE = 60;
 const FRESH = { query: "", kind: null as Kind | null, rows: PAGE, sessions: STEP };
-
-/** Which of `paths` are not there any more. */
-function useGone(paths: string[]): [ReadonlySet<string>, () => void] {
-  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
-  const key = paths.join("\n");
-  const look = useCallback(async () => {
-    const missing = await Promise.all(key.split("\n").filter(Boolean).map((p) =>
-      stat(p).then(() => [], (e: { kind?: string } | null) => (e?.kind === "NotFound" ? [p] : []))));
-    return new Set(missing.flat());
-  }, [key]);
-  useEffect(() => {
-    let left = false;
-    const ask = () => void look().then((g) => { if (!left) setGone(g); });
-    ask();
-    window.addEventListener("focus", ask);
-    return () => { left = true; window.removeEventListener("focus", ask); };
-  }, [look]);
-  return [gone, () => void look().then(setGone)];
-}
 
 export function Artifacts({ root }: { root: string }) {
   const sessions = useSessions(root);
@@ -172,7 +153,7 @@ function ItemRow({ item, where, gone, onMissing }: { item: Item; where: string; 
   const acts: Act[] = [
     ...(session ? [{ id: "session", label: "Open the session", icon: "agents", run: () => look(session) }] : []),
     ...(file && !gone ? [{ id: "folder", label: "Show in the folder", icon: "folder", run: () => showInFolder(id) }] : []),
-    { id: "copy", label: file ? "Copy the path" : "Copy the address", icon: file ? "copy-path" : "link", run: () => void copy(file ? "path" : "address", id) },
+    { id: "copy", label: file ? "Copy the path" : "Copy the address", icon: file ? "copy-path" : "link", run: () => void copy(id, file ? "the path" : "the address") },
   ];
   const picture = file && item.media && kindOf(id) === "image" ? item.media : null;
   return (

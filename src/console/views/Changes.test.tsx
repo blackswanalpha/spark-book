@@ -79,6 +79,14 @@ describe("changed files", () => {
     expect(screen.getByText(/16 more are not listed/)).toBeTruthy();
     await waitFor(() => expect(document.activeElement?.textContent).toContain("f12.ts"));
   });
+
+  it("keeps the keyboard when the first of the others was deleted", async () => {
+    const changed = files(15).map((f, i): ChangedFile => (i === 12 ? { ...f, kind: "deleted" } : f));
+    host.repos.mockResolvedValue([repo({ total: 15, changed })]);
+    render(<Changes root={root} />);
+    fireEvent.click(await screen.findByText("Show all 15"));
+    await waitFor(() => expect(document.activeElement?.textContent).toContain("f13.ts"));
+  });
 });
 
 describe("worktrees", () => {
@@ -120,6 +128,16 @@ describe("pull requests", () => {
     expect(row("Pull 6").textContent).not.toMatch(/Checks/);
     // The answer took its place.
     expect(screen.queryByText("Pull request #7")).toBeNull();
+  });
+
+  it("folds those of a long history", async () => {
+    const pulls = Array.from({ length: 20 }, (_, i) => ({ number: i, url: `${WEB}/pull/${i}`, repo: "a/app" }));
+    host.sessions.mockResolvedValue([card("a", 1, { pulls })]);
+    render(<Changes root={root} />);
+    const list = await screen.findByRole("list", { name: "Pull requests" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(8);
+    fireEvent.click(screen.getByText("Show all 20"));
+    expect(within(list).getAllByRole("listitem")).toHaveLength(20);
   });
 
   it("reads no transcript to find more of them", async () => {

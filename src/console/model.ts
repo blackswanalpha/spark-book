@@ -11,9 +11,20 @@ import type { Way } from "./launch";
 export interface Entry extends SessionCard { live: LiveAgent | null; thread: ThreadInfo | null }
 
 export function entriesOf(cards: readonly SessionCard[], live: readonly LiveAgent[], threads: readonly ThreadInfo[]): Entry[] {
-  const running = new Map(live.map((l) => [`${l.agent} ${l.session}`, l]));
-  const held = new Map(threads.flatMap((t) => (t.session ? [[`${t.agent} ${t.session}`, t] as const] : [])));
-  return cards.map((c) => ({ ...c, live: running.get(`${c.agent} ${c.id}`) ?? null, thread: held.get(`${c.agent} ${c.id}`) ?? null }));
+  const running = new Map(live.map((l) => [keyOf({ agent: l.agent, id: l.session }), l]));
+  const held = new Map(threads.flatMap((t) => (t.session ? [[keyOf({ agent: t.agent, id: t.session }), t] as const] : [])));
+  return cards.map((c) => ({ ...c, live: running.get(keyOf(c)) ?? null, thread: held.get(keyOf(c)) ?? null }));
+}
+
+/** Whether they look the same in a list. An agent at work changes something
+    about its session all the time, and most of that is on no row. */
+export function sameEntry(a: Entry, b: Entry): boolean {
+  if (a === b) return true;
+  const { live, thread, pulls, ...rest } = a;
+  return (Object.keys(rest) as (keyof typeof rest)[]).every((k) => a[k] === b[k])
+    && live?.status === b.live?.status && live?.terminal === b.live?.terminal && live?.attended === b.live?.attended
+    && thread?.id === b.thread?.id && thread?.stand === b.thread?.stand
+    && pulls.length === b.pulls.length && pulls.every((p, i) => p.url === b.pulls[i].url);
 }
 
 const dayOf = (t: number) => new Date(t).setHours(0, 0, 0, 0);
@@ -66,7 +77,7 @@ export function standing({ live, thread }: Pick<Entry, "live" | "thread">): { sa
   const at = thread?.stand === "working" ? "busy" : thread?.stand === "waiting" ? "waiting" : live?.status;
   if (!at) return null;
   // Neither in a terminal of sparkBook nor a thread of it.
-  const where = thread || live?.terminal ? "" : " elsewhere";
+  const where = thread || live?.terminal ? "" : live?.attended === false ? " in the background" : " elsewhere";
   if (at === "busy") return { says: `Working${where}`, tone: "busy" };
   if (at === "waiting") return { says: `Waits for you${where}`, tone: "attention" };
   return { says: `Open${where}`, tone: "quiet" };

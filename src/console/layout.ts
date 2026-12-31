@@ -5,6 +5,7 @@
    ============================================================ */
 import { create } from "zustand";
 import { useProjects } from "@store/projects";
+import { BORROWERS, giveKeyboard } from "@ui/useFocusReturn";
 import type { AgentId } from "../agents/thread";
 
 export const VIEWS = ["now", "history", "artifacts", "changes"] as const;
@@ -15,6 +16,8 @@ export const CONSOLE_MAX = 640;
 export const CONSOLE_DEFAULT = 380;
 /** What is left of the editor beside it. */
 export const WORK_MIN = 320;
+/** From here on there is room for both. Below it the console lies over the editor. */
+export const BESIDE = WORK_MIN + CONSOLE_MIN;
 const KEY = "spark.console";
 
 /** A session looked at from close by. */
@@ -52,12 +55,34 @@ export const useConsole = create<ConsoleLayout>((set, get) => {
   return {
     ...read(),
     session: null,
-    setOpen: (open) => put({ open }),
+    setOpen: (open) => {
+      const had = !open && document.activeElement?.closest(".console");
+      put({ open });
+      if (had) whenLost(() => { if (outside?.isConnected) giveKeyboard(outside); });
+    },
     setWidth: (px) => put({ width: fit(px) }),
     show: (view) => put({ open: true, view, session: null }),
     look: (session) => put(session ? { open: true, session } : { session: null }),
   };
 });
+
+/** What had the keyboard last beside the console. The top bar has it only to
+    open and close things. */
+let outside: HTMLElement | null = null;
+document.addEventListener("focusin", ({ target }) => {
+  if (target instanceof HTMLElement && !target.closest(`.console, .topbar, ${BORROWERS}`)) outside = target;
+});
+
+/** Does it when what has the keyboard now goes away and nothing else takes it. */
+function whenLost(run: () => void) {
+  requestAnimationFrame(() => { if (!document.activeElement || document.activeElement === document.body) run(); });
+}
+
+/** What was opened from the console must not lie under it. */
+export function makeWay() {
+  const room = document.querySelector(".crow")?.clientWidth;
+  if (room && room < BESIDE && useConsole.getState().open) useConsole.getState().setOpen(false);
+}
 
 /* A session belongs to one project, also while the console is closed. */
 useProjects.subscribe((now, before) => {
@@ -76,6 +101,9 @@ export function focusConsole() {
   // What shows now is drawn on the next frame.
   requestAnimationFrame(giveFocus);
 }
+
+/** For a button that goes away with its press. */
+export const keepKeyboard = () => whenLost(focusConsole);
 
 /** Called by the console too, once it is there. */
 export function giveFocus() {

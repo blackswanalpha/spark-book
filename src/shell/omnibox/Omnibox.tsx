@@ -39,6 +39,11 @@ export const Omnibox = memo(function Omnibox({ commands }: { commands: CommandSp
   const [picked, setPicked] = useState<string | null>(null);
   const [listing, setListing] = useState<{ root: string; files: string[] } | null>(null);
   const [history, setHistory] = useState<{ root: string; cards: SessionCard[] } | null>(null);
+  /** They came after something was typed: they are listed, but Enter keeps
+      doing what it did. */
+  const [late, setLate] = useState(false);
+  const typed = useRef(false);
+  const known = useRef<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const returnFocus = useFocusReturn(open);
@@ -54,6 +59,8 @@ export const Omnibox = memo(function Omnibox({ commands }: { commands: CommandSp
       const d = (e as CustomEvent<{ query?: string } | undefined>).detail;
       setQuery(d?.query ?? "");
       setPicked(null);
+      setLate(false);
+      typed.current = false;
       pointer.current = null;
       setOpen(true);
     };
@@ -67,7 +74,12 @@ export const Omnibox = memo(function Omnibox({ commands }: { commands: CommandSp
     if (!open || !root) return;
     let gone = false;
     listProjectFiles(root).then((r) => { if (!gone) setListing({ root, files: r.files }); }, () => {});
-    consoleSessions(root).then((cards) => { if (!gone) setHistory({ root, cards }); }, () => {});
+    consoleSessions(root).then((cards) => {
+      if (gone) return;
+      if (known.current !== root && typed.current) setLate(true);
+      known.current = root;
+      setHistory({ root, cards });
+    }, () => {});
     return () => { gone = true; };
   }, [open, root]);
 
@@ -84,8 +96,10 @@ export const Omnibox = memo(function Omnibox({ commands }: { commands: CommandSp
     return rowsFor(query, { commands: usable, projects: sorted, frontId, root, files, recents, sessions, now: Date.now() });
   }, [open, query, commands, projects, openIds, frontId, root, files, recents, sessions]);
   const rows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
-  /* By its id: rows that arrive above it must not put another one under Enter. */
-  const cursor = Math.max(0, rows.findIndex((r) => r.id === picked));
+  /* By its id: rows that arrive above it must not put another one under
+     Enter, and when it goes there is none. */
+  const first = Math.max(0, late ? rows.findIndex((r) => r.action.do !== "session") : 0);
+  const cursor = picked === null ? first : rows.findIndex((r) => r.id === picked);
 
   useEffect(() => {
     listRef.current?.querySelector(`#omni-${cursor}`)?.scrollIntoView({ block: "nearest" });
@@ -116,7 +130,8 @@ export const Omnibox = memo(function Omnibox({ commands }: { commands: CommandSp
     const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
     if (step && rows.length) {
       e.preventDefault();
-      setPicked(rows[(cursor + step + rows.length) % rows.length].id);
+      const from = cursor < 0 && step < 0 ? 0 : cursor;
+      setPicked(rows[(from + step + rows.length) % rows.length].id);
     } else if (e.key === "Enter") {
       e.preventDefault();
       choose(rows[cursor]);
@@ -145,12 +160,12 @@ export const Omnibox = memo(function Omnibox({ commands }: { commands: CommandSp
               role="combobox"
               aria-expanded
               aria-controls="omni-list"
-              aria-activedescendant={rows.length ? `omni-${cursor}` : undefined}
+              aria-activedescendant={rows[cursor] ? `omni-${cursor}` : undefined}
               aria-label="Search files, projects, sessions and commands, or create something"
               placeholder="Find a file, switch project, run a command, or type “post Launch day”"
               spellCheck={false}
               value={query}
-              onChange={(e) => { setQuery(e.target.value); setPicked(null); }}
+              onChange={(e) => { setQuery(e.target.value); setPicked(null); setLate(false); typed.current = true; }}
               onKeyDown={onKeyDown}
             />
           </div>

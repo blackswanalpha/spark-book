@@ -11,7 +11,7 @@ import { memo, type MouseEvent } from "react";
 import { Icon } from "@ui/Icon";
 import { age } from "@studio/director/words";
 import { ADAPTERS } from "../../../agents";
-import { dollars, standing, wayOn } from "../../model";
+import { dollars, sameEntry, standing, wayOn } from "../../model";
 import { excerpt, pieces, type Item } from "./find";
 
 export const Found = ({ text, words }: { text: string; words: readonly string[] }) => (
@@ -32,6 +32,11 @@ interface RowProps {
   naming: boolean;
   on: (act: RowAct, item: Item, e: MouseEvent) => void;
 }
+
+const looksSame = (a: RowProps, b: RowProps) =>
+  a.now === b.now && a.chosen === b.chosen && a.marked === b.marked && a.marking === b.marking && a.naming === b.naming && a.on === b.on
+  && a.item.words === b.item.words && a.item.line?.text === b.item.line?.text && a.item.line?.who === b.item.line?.who
+  && sameEntry(a.item.entry, b.item.entry);
 
 export const SessionRow = memo(function SessionRow({ item, now, chosen, marked, marking, naming, on }: RowProps) {
   const { entry, line, words } = item;
@@ -90,4 +95,4 @@ export const SessionRow = memo(function SessionRow({ item, now, chosen, marked, 
       </span>
     </div>
   );
-});
+}, looksSame);

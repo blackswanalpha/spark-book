@@ -6,7 +6,7 @@ import { useConsole } from "../../layout";
 import { byDay } from "../../model";
 import { Row, Section, onRowsKey, type Act } from "../../parts";
 import { onlyAtWork } from "../artifacts/atWork";
-import { copy, openPage } from "../artifacts/does";
+import { copy, openPage } from "../../does";
 
 /** Shown at once, and so many more with each click. */
 const PAGE = 30;
@@ -46,7 +46,7 @@ export function Commits({ commits, repos, cards, live, now }: { commits: readonl
 }
 
 function CommitRow({ commit: { hash, subject, refs }, web, session, repo, author }: { commit: Commit; web: string | null; session: SessionCard | null; repo?: string; author?: string }) {
-  const copyHash = () => void copy("hash", hash);
+  const copyHash = () => void copy(hash, "the hash");
   const acts: Act[] = [
     ...(session ? [{ id: "session", label: "Open the session", icon: "agents", run: () => useConsole.getState().look({ agent: session.agent, id: session.id }) }] : []),
     { id: "copy", label: "Copy the hash", icon: "copy", run: copyHash },

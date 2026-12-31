@@ -8,13 +8,10 @@
 import { Suspense, lazy, memo, useRef, type ReactNode, type RefObject } from "react";
 import { useProjects } from "@store/projects";
 import { useWidthSteps } from "@ui/useWidthSteps";
-import { CONSOLE_DEFAULT, CONSOLE_MAX, CONSOLE_MIN, WORK_MIN, useConsole } from "./layout";
+import { CONSOLE_DEFAULT, CONSOLE_MAX, CONSOLE_MIN, WORK_MIN, BESIDE, useConsole } from "./layout";
 import "./ConsoleRow.css";
 
 const Console = lazy(() => import("./Console"));
-
-/** From here on there is room for both. Below it the console lies over the editor. */
-const BESIDE = WORK_MIN + CONSOLE_MIN;
 
 export const ConsoleRow = memo(function ConsoleRow({ inert, children }: { inert: boolean; children: ReactNode }) {
   const row = useRef<HTMLDivElement>(null);
