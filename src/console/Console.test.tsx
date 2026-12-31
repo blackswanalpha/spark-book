@@ -1,0 +1,38 @@
+/* sparkBook · src/console/Console.test.tsx · the keyboard finds the field, also when the console is still being read. */
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { useProjects } from "@store/projects";
+import { ConsoleRow } from "./ConsoleRow";
+import { toggleConsole, useConsole } from "./layout";
+
+const field = () => screen.queryByPlaceholderText("What should an agent do?");
+
+// Reading it takes long on a busy computer. The row still gets it a moment late.
+beforeAll(async () => { await import("./Console"); }, 120_000);
+beforeEach(() => {
+  useConsole.setState({ open: false, view: "now", session: null });
+  useProjects.getState().openProject("/demo");
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it("gives the field the keyboard on the first opening and on every other one", async () => {
+  // The frame is there before the console, as it is on a slow computer.
+  vi.stubGlobal("requestAnimationFrame", (then: FrameRequestCallback) => { then(0); return 0; });
+  render(<ConsoleRow inert={false}><p>editor</p></ConsoleRow>);
+  for (let time = 0; time < 2; time++) {
+    act(toggleConsole);
+    await waitFor(() => expect(document.activeElement).toBe(field()));
+    expect(field()).not.toBeNull();
+    act(toggleConsole);
+    expect(field()).toBeNull();
+  }
+});
+
+it("leaves the keyboard alone when it was closed before it was there", async () => {
+  render(<ConsoleRow inert={false}><p>editor</p></ConsoleRow>);
+  act(() => { toggleConsole(); toggleConsole(); });
+  act(() => useConsole.getState().setOpen(true));
+  await screen.findByPlaceholderText("What should an agent do?");
+  await new Promise((r) => requestAnimationFrame(() => r(null)));
+  expect(document.activeElement).toBe(document.body);
+});

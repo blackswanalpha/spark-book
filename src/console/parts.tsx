@@ -3,7 +3,7 @@
    What every view of the console is made of: sections, rows, and words
    for when there is nothing or something went wrong.
    ============================================================ */
-import type { KeyboardEvent, ReactNode } from "react";
+import { useId, type KeyboardEvent, type ReactNode } from "react";
 import { ContextMenu, type ContextMenuEntry } from "@ui/ContextMenu";
 import { Icon } from "@ui/Icon";
 
@@ -55,13 +55,16 @@ export interface Act { id: string; label: string; icon: string; run: () => void;
 /** One thing in a list. A click does what is done most with it, the first
     of `acts` are buttons that show under the pointer, and all of them are
     in its menu. */
-export function Row({ lead, title, about, aside, tone, onOpen, openLabel, acts = [], buttons = 2, current }: {
+export function Row({ lead, title, about, note, aside, tone, onOpen, openLabel, acts = [], buttons = 2, current, thing }: {
   /** A mark of 16 px. */
   lead?: ReactNode;
   title: ReactNode;
+  /** Facts, side by side on one line. */
   about?: ReactNode;
+  /** A sentence, on two lines at most. */
+  note?: ReactNode;
   aside?: ReactNode;
-  tone?: "attention" | "busy" | "quiet";
+  tone?: "attention" | "busy" | "failed" | "quiet";
   onOpen: () => void;
   /** What a click does, for who does not see the row. */
   openLabel?: string;
@@ -69,23 +72,27 @@ export function Row({ lead, title, about, aside, tone, onOpen, openLabel, acts =
   /** How many of `acts` get a button. */
   buttons?: number;
   current?: boolean;
+  /** Names what the row is about, for whoever has to find it again. */
+  thing?: string;
 }) {
+  const id = useId();
   const entries: ContextMenuEntry[] = acts.map(({ id, label, icon, destructive, disabled }) => ({ id, label, icon, destructive, disabled }));
   const main = (
-    <button type="button" data-row className="crow1__main" onClick={onOpen} title={openLabel} aria-current={current || undefined}>
+    <button type="button" id={id} data-row className="crow1__main" onClick={onOpen} title={openLabel} aria-current={current || undefined}>
       {lead && <span className="crow1__lead" aria-hidden>{lead}</span>}
       <span className="crow1__title">{title}</span>
       {aside && <span className="crow1__aside">{aside}</span>}
-      {about && <span className="crow1__about">{about}</span>}
+      {about && <span className="crow1__about">{typeof about === "string" ? <span>{about}</span> : about}</span>}
+      {note && <span className="crow1__note">{note}</span>}
     </button>
   );
   return (
-    <li className="crow1" data-tone={tone}>
+    <li className="crow1" data-tone={tone} data-thing={thing}>
       {entries.length ? <ContextMenu entries={entries} onSelect={(id) => acts.find((a) => a.id === id)?.run()}>{main}</ContextMenu> : main}
       {buttons > 0 && acts.length > 0 && (
         <span className="crow1__acts">
           {acts.slice(0, buttons).map((a) => (
-            <button key={a.id} type="button" className="console__btn" aria-label={a.label} title={a.label} disabled={a.disabled} onClick={a.run}>
+            <button key={a.id} type="button" className="console__btn" aria-label={a.label} aria-describedby={id} title={a.label} disabled={a.disabled} onClick={a.run}>
               <Icon name={a.icon} size={14} />
             </button>
           ))}

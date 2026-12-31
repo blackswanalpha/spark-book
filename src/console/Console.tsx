@@ -5,11 +5,11 @@
    conversations with agents, Artifacts what came of them, Changes how
    the repositories stand.
    ============================================================ */
-import { useRef, type KeyboardEvent } from "react";
+import { useEffect, useRef, type KeyboardEvent } from "react";
 import type { Project } from "@store/projects";
 import { Icon } from "@ui/Icon";
 import { Empty } from "./parts";
-import { VIEWS, useConsole, type View } from "./layout";
+import { VIEWS, giveFocus, useConsole, type View } from "./layout";
 import { Now } from "./views/Now";
 import { History } from "./views/History";
 import { Session } from "./views/Session";
@@ -26,6 +26,8 @@ export default function Console({ project }: { project: Project | null }) {
   const { show, setOpen } = useConsole.getState();
   const tabs = useRef<HTMLDivElement>(null);
   const root = project?.rootPath ?? null;
+  // The view listens by now: a child's effects come before these.
+  useEffect(giveFocus, []);
 
   const onKey = (e: KeyboardEvent) => {
     const at = VIEWS.indexOf(view);
