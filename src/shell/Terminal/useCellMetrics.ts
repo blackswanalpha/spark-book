@@ -7,7 +7,7 @@
    numbers, and a wrong cell size shows up as a shell that thinks
    the window is a different width than it looks.
    ============================================================ */
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 export interface CellMetrics {
   width: number;
@@ -61,38 +61,57 @@ export function measureCell(
   return { width, height };
 }
 
+/* ---------- One measurement for every terminal ----------
+   Reading a size makes the page lay out all that changed since the last
+   read. Eight terminals that each measured for themselves did that eight
+   times for every step of the font slider, and the window stood still. */
+
+let cells = new Map<string, CellMetrics>();
+/** What was measured before the last change to the window or its fonts. */
+let before = new Map<string, CellMetrics>();
+const views = new Set<() => void>();
+
+function cellOf(fontFamily: string, fontSize: number, lineHeight: number): CellMetrics {
+  const key = `${fontSize}/${lineHeight}/${fontFamily}`;
+  const known = cells.get(key);
+  if (known) return known;
+  const now = measureCell(fontFamily, fontSize, lineHeight);
+  const was = before.get(key);
+  // The same object for the same size, so a view has nothing to redraw.
+  const same = was && Math.abs(was.width - now.width) < 0.01 && Math.abs(was.height - now.height) < 0.01;
+  const cell = same ? was : now;
+  cells.set(key, cell);
+  return cell;
+}
+
+function measureAgain() {
+  before = cells;
+  cells = new Map();
+  views.forEach((look) => look());
+}
+
+function watch(look: () => void): () => void {
+  // document.fonts is absent in older webviews and in jsdom.
+  const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+  if (views.size === 0) {
+    window.addEventListener("resize", measureAgain);
+    fonts?.addEventListener?.("loadingdone", measureAgain);
+    fonts?.ready?.then(measureAgain).catch(() => {});
+  }
+  views.add(look);
+  return () => {
+    views.delete(look);
+    if (views.size > 0) return;
+    window.removeEventListener("resize", measureAgain);
+    fonts?.removeEventListener?.("loadingdone", measureAgain);
+  };
+}
+
 /**
  * Cell metrics that re-measure once webfonts finish loading — the first
  * measurement usually lands on the fallback font, which is a different
  * width and would leave the grid mis-sized until the next resize.
  */
 export function useCellMetrics(fontFamily: string, fontSize: number, lineHeight: number): CellMetrics {
-  const [metrics, setMetrics] = useState<CellMetrics>(() =>
-    measureCell(fontFamily, fontSize, lineHeight),
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    const remeasure = () => {
-      if (cancelled) return;
-      const next = measureCell(fontFamily, fontSize, lineHeight);
-      setMetrics((prev) =>
-        Math.abs(prev.width - next.width) < 0.01 && Math.abs(prev.height - next.height) < 0.01
-          ? prev
-          : next,
-      );
-    };
-
-    remeasure();
-    // document.fonts is absent in older webviews and in jsdom.
-    const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
-    fonts?.ready?.then(remeasure).catch(() => {});
-    window.addEventListener("resize", remeasure);
-    return () => {
-      cancelled = true;
-      window.removeEventListener("resize", remeasure);
-    };
-  }, [fontFamily, fontSize, lineHeight]);
-
-  return metrics;
+  return useSyncExternalStore(watch, () => cellOf(fontFamily, fontSize, lineHeight));
 }

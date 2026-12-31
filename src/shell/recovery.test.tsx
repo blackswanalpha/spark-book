@@ -93,6 +93,18 @@ describe("a page loaded in place of one that died", () => {
     expect(cache.projects[0].workspace.terminal.tabs[0].session).toBe("pty-9-7");
   });
 
+  it("names a tab after another machine only while its shell there runs", async () => {
+    const forge = (session: string) => ({ ...shell(session), name: "Forge", remote: true });
+    const ws = saved([]);
+    left({ "/docs": { ...ws, terminal: { ...ws.terminal, tabs: [forge("pty-9-1"), forge("pty-9-2")] } } });
+    host.live = [running("pty-9-1")];
+    await bootProjects();
+    expect(term().sessions.map((s) => s.name)).toEqual(["Forge", null]);
+    expect(captureWorkspace("/docs").terminal.tabs.map((t) => t.remote)).toEqual([true, undefined]);
+    term().restartSession(term().sessions[0].id);
+    expect(term().sessions[0].name).toBeNull();
+  });
+
   it("shows the views of shells that run behind a closed panel", async () => {
     left({ "/docs": saved(["pty-9-1"], false) });
     host.live = [running("pty-9-1")];

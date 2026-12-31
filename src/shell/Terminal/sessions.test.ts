@@ -1,6 +1,6 @@
 /* Session helpers shared by the docked panel and the pop-out window. */
 import { describe, it, expect } from "vitest";
-import { cleanName, createSession, currentCwd, cycleFrom, displayName, sessionTooltip } from "./sessions";
+import { cleanName, createSession, currentCwd, cycleFrom, displayName, sessionTooltip, takenOver } from "./sessions";
 
 describe("displayName", () => {
   it("prefers the user's name, then where the shell is now, then the label", () => {
@@ -37,5 +37,14 @@ describe("cleanName", () => {
     expect(cleanName("")).toBeNull();
     expect(cleanName(null)).toBeNull();
     expect(cleanName("x".repeat(100))).toHaveLength(60);
+  });
+});
+
+describe("takenOver", () => {
+  it("is the same tab with another shell, and nothing of the one before", () => {
+    const was = { ...createSession("/a", "user", 2), restartKey: 3, adopt: "pty-7", title: "me@host", liveCwd: "/a/b" };
+    expect(takenOver(was, { cwd: "/a", name: "  Fix   the map ", initialInput: "claude\r" })).toEqual({
+      ...createSession("/a", "user", 2), restartKey: 4, once: true, name: "Fix the map", initialInput: "claude\r",
+    });
   });
 });

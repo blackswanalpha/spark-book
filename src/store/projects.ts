@@ -54,6 +54,8 @@ export interface TerminalTabSnapshot {
   label: string;
   /** Name the user gave the tab; absent when it has none. */
   name?: string;
+  /** The name is that of another machine, where the shell ran. */
+  remote?: boolean;
   /** The host's id of the shell that ran in it. It is still running if the
       page died and the app did not. */
   session?: string;
@@ -218,6 +220,7 @@ function coerceTerminal(raw: unknown): TerminalSnapshot {
         privilege: t.privilege === "root" ? "root" : "user",
         label: str(t.label) ?? `Terminal ${tabs.length + 1}`,
         ...(name ? { name } : {}),
+        ...(t.remote === true ? { remote: true } : {}),
         ...(session ? { session } : {}),
       });
       if (tabs.length >= MAX_RESTORE_SHELLS) break;

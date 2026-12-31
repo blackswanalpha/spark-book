@@ -11,7 +11,7 @@ import { useDocs, type OpenDoc } from "@store/documents";
 import { saveAs } from "./save";
 import "./ConflictBanner.css";
 
-export function ConflictBanner({ doc }: { doc: OpenDoc }) {
+export function ConflictBanner({ doc }: { doc: Pick<OpenDoc, "id" | "name"> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

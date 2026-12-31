@@ -28,6 +28,11 @@
 }
 .topbar__btn:active { transform: scale(0.96); }
 .topbar__btn[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
+.topbar__console { position: relative; }
+/* The console is on the right. */
+.topbar__console .icon { transform: scaleX(-1); }
+.topbar__waits { position: absolute; top: 3px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); box-shadow: 0 0 0 2px var(--surface-1); }
+.topbar__console[aria-pressed="true"] .topbar__waits { box-shadow: 0 0 0 2px var(--surface-3); }
 .topbar__window { flex: none; display: flex; margin-left: 6px; }
 
 .topbar__where {

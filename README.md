@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/blackswanalpha/spark-book/releases"><img alt="Release" src="https://img.shields.io/badge/release-v0.15.0-5b8def"></a>
+  <a href="https://github.com/blackswanalpha/spark-book/releases"><img alt="Release" src="https://img.shields.io/badge/release-v0.16.0-5b8def"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-ready-1f2937">
   <img alt="Offline" src="https://img.shields.io/badge/works%20offline-always-2ea043">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-f2a33c">
@@ -248,6 +248,7 @@ check whenever you like from **Help → Check for Updates**.
 | Show or hide the sidebar | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>B</kbd> |
 | Terminal or Studio | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd> |
 | Show or hide the terminal | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>`</kbd> |
+| Show or hide the console | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>.</kbd> |
 | Close tab / bring it back | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>W</kbd> / <kbd>Shift</kbd> + <kbd>T</kbd> |
 
 ---

@@ -22,6 +22,8 @@
 .tv__screen {
   position: relative;
   outline: none;
+  /* A bullet in italic text stays round. */
+  font-synthesis-style: none;
   white-space: pre;
   font-variant-ligatures: none;
   font-kerning: none;

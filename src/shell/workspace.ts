@@ -123,6 +123,7 @@ export function captureWorkspace(project = useDocs.getState().project): Workspac
         privilege: s.privilege,
         label: s.label,
         ...(s.name ? { name: s.name } : {}),
+        ...(s.remote ? { remote: true } : {}),
         ...(running(s) ? { session: running(s) } : {}),
       })),
       activeIndex: terminalActive >= 0 ? terminalActive : t.sessions.length ? 0 : -1,

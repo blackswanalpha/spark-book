@@ -3,16 +3,20 @@
    What the search box offers for a query. Pure: the box gathers the
    sources, this ranks them, and the row says what to do.
    ============================================================ */
+import type { SessionCard } from "@bridge/console";
 import type { CommandSpec } from "@commands/registry";
 import type { Project } from "@store/projects";
+import { AGENTS } from "@shell/agents";
 import { CREATE, isFileName, type CreateKind } from "@shell/create";
 import { fuzzyMatch, parseQuickOpen, rankFiles } from "@shell/project/fuzzy";
 import { filterRows } from "@shell/projects/model";
+import { age } from "@studio/director/words";
 
 export type Action =
   | { do: "command"; id: string }
   | { do: "project"; project: Project }
   | { do: "file"; path: string; line?: number; col?: number }
+  | { do: "session"; card: SessionCard }
   | { do: "create"; kind: CreateKind; title: string }
   | { do: "createFile"; name: string };
 
@@ -39,9 +43,12 @@ export interface Sources {
   files: string[];
   /** Absolute paths, newest first. */
   recents: string[];
+  /** What agents were asked in the front project, the latest first. */
+  sessions: SessionCard[];
+  now: number;
 }
 
-const MAX = { files: 8, projects: 5, commands: 7 };
+const MAX = { files: 8, projects: 5, commands: 7, sessions: 5 };
 
 const nameOf = (path: string) => path.split(/[\\/]/).pop() ?? path;
 const folderOf = (path: string) => path.slice(0, -nameOf(path).length).replace(/[\\/]$/, "");
@@ -66,6 +73,24 @@ function matchCommands(commands: CommandSpec[], q: string): { score: number; row
       if (near) return [{ score: m.score, row: commandRow(c, m.positions) }];
       const word = c.keywords?.some((k) => k.toLowerCase().startsWith(needle));
       return word || c.title.toLowerCase().includes(needle) ? [{ score: 1, row: commandRow(c) }] : [];
+    })
+    .sort((a, b) => b.score - a.score);
+}
+
+const sessionRow = (card: SessionCard, now: number, hits: number[] = []): Row => ({
+  id: `session:${card.agent}:${card.id}`, title: card.title, hits,
+  detail: [AGENTS.find((a) => a.id === card.agent)?.name, card.branch, age(card.updated, now)].filter(Boolean).join(" · "),
+  icon: "comment", action: { do: "session", card },
+});
+
+/** By title, then by what the user said last. The later one of two that match alike. */
+function matchSessions(sessions: SessionCard[], q: string, now: number): { score: number; row: Row }[] {
+  const needle = q.toLowerCase();
+  return sessions
+    .flatMap((c) => {
+      const m = fuzzyMatch(q, c.title);
+      if (m && m.score > q.length * 2) return [{ score: m.score, row: sessionRow(c, now, m.positions) }];
+      return q.length > 2 && c.lastPrompt?.toLowerCase().includes(needle) ? [{ score: 1, row: sessionRow(c, now) }] : [];
     })
     .sort((a, b) => b.score - a.score);
 }
@@ -119,6 +144,7 @@ export function rowsFor(input: string, s: Sources): Group[] {
     return [
       { title: "Create", rows: CREATE.map((c) => createRow(c.id, "")) },
       { title: "Recent files", rows: s.recents.slice(0, 5).map((p) => fileRow(p)) },
+      { title: "Sessions", rows: s.sessions.slice(0, 3).map((c) => sessionRow(c, s.now)) },
       { title: "Projects", rows: others.slice(0, MAX.projects).map((p) => projectRow(p)) },
     ].filter((g) => g.rows.length > 0);
   }
@@ -146,6 +172,7 @@ export function rowsFor(input: string, s: Sources): Group[] {
   const projects = lead(filterRows(s.projects, q).filter((m) => m.nameHits.length > 0 || q.length > 2), isNext);
 
   const commands = matchCommands(s.commands, q);
+  const sessions = matchSessions(s.sessions, q, s.now);
   const groups: (Group & { score: number })[] = [
     { title: "Create", score: wanted ? 1000 : -1, rows: wanted ? [createRow(wanted.kind, wanted.title)] : [] },
     { title: "Commands", score: commands[0]?.score ?? 0, rows: commands.slice(0, MAX.commands).map((m) => m.row) },
@@ -157,6 +184,8 @@ export function rowsFor(input: string, s: Sources): Group[] {
       title: "Files", rows: fileRows,
       score: fileRows.some((r) => named(r.title)) ? 1001 : files.length ? fuzzyMatch(at.text, files[0].title)?.score ?? 0 : 0,
     },
+    // A title is a sentence, and matches by chance more often than a name.
+    { title: "Sessions", score: (sessions[0]?.score ?? 0) / 2, rows: sessions.slice(0, MAX.sessions).map((m) => m.row) },
   ];
   groups.sort((a, b) => b.score - a.score);
 

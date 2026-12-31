@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_WORKSPACE, type Project } from "@store/projects";
+import type { SessionCard } from "@bridge/console";
 import { rowsFor, type Sources } from "./rows";
 
 const project = (id: string): Project => ({ id, rootPath: id, name: id.split("/").pop()!, lastOpened: 1, workspace: EMPTY_WORKSPACE });
+const HOUR = 3_600_000;
+const NOW = 1_800_000_000_000;
+const session = (id: string, title: string, more: Partial<SessionCard> = {}): SessionCard => ({
+  agent: "claude", id, title, cwd: "/work/teaser", lastPrompt: null, recap: null, branch: "main", started: NOW - 9 * HOUR, updated: NOW - 3 * HOUR,
+  prompts: 2, pulls: [], cost: null, bytes: 1, ...more,
+});
 const command = (id: string, title: string, keywords: string[] = []) => ({ id, title, keywords, category: "View", run: () => {} });
 
 const sources: Sources = {
@@ -16,6 +23,8 @@ const sources: Sources = {
   root: "/work/teaser",
   files: ["src/save.ts", "src/app.ts", "posts/launch.post.md"],
   recents: ["/work/teaser/src/app.ts", "/home/me/notes.md"],
+  sessions: [],
+  now: NOW,
 };
 const flat = (q: string) => rowsFor(q, sources).flatMap((g) => g.rows);
 
@@ -97,5 +106,38 @@ describe("rowsFor", () => {
 
   it("offers a new file for a name with an ending", () => {
     expect(flat("src/time.ts").at(-1)?.action).toEqual({ do: "createFile", name: "src/time.ts" });
+  });
+
+  it.each(["", "post", "new post script", "script", "app", "fix the", ">", "claude"])("no two rows are the same for %j", (q) => {
+    const ids = flat(q).map((r) => r.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  describe("sessions with agents", () => {
+    const sessions = [
+      session("1", "Rework the species index", { lastPrompt: "sort it by family" }),
+      session("2", "Fix the map that jumps", { agent: "codex", branch: null, lastPrompt: "open the pull request" }),
+      session("3", "Captions for the film"), session("4", "Fix the search"),
+    ];
+    const of = (q: string) => rowsFor(q, { ...sources, sessions }).find((g) => g.title === "Sessions")?.rows ?? [];
+
+    it("are there before anything is typed: the latest three, after the recent files", () => {
+      expect(rowsFor("", { ...sources, sessions }).map((g) => g.title)).toEqual(["Create", "Recent files", "Sessions", "Projects"]);
+      expect(of("").map((r) => r.detail)).toEqual(["Claude Code · main · 3h", "Codex · 3h", "Claude Code · main · 3h"]);
+    });
+
+    it("are found by title, and by what was asked last", () => {
+      expect(of("fix the").map((r) => r.title)).toEqual(["Fix the search", "Fix the map that jumps"]);
+      expect(of("species")[0]).toMatchObject({ action: { do: "session", card: { id: "1" } }, hits: [11, 12, 13, 14, 15, 16, 17] });
+      expect(of("pull request").map((r) => r.title)).toEqual(["Fix the map that jumps"]);
+      expect(of("zebra")).toEqual([]);
+    });
+
+    it("are five at most, and never before the command that is named", () => {
+      const many = Array.from({ length: 9 }, (_, i) => session(`c${i}`, "Start Claude Code in CI"));
+      const groups = rowsFor("start claude", { ...sources, sessions: many });
+      expect(groups[0].rows[0].id).toBe("cmd:agent.claude");
+      expect(groups.find((g) => g.title === "Sessions")?.rows).toHaveLength(5);
+    });
   });
 });

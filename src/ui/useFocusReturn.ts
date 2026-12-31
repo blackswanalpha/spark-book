@@ -11,7 +11,7 @@ import { useCallback, useLayoutEffect, useRef } from "react";
 import { EditorView } from "@codemirror/view";
 
 /* Surfaces that take the keyboard for a moment and then go away. */
-const BORROWERS = '[role="menu"], [role="menubar"], [role="dialog"]';
+export const BORROWERS = '[role="menu"], [role="menubar"], [role="dialog"]';
 
 /** Where the keyboard last was outside of any menu or dialog. */
 let home: Element | null = null;
@@ -22,7 +22,7 @@ document.addEventListener("focusin", (e) => {
 /** A browser puts the caret at the top of a text it focuses. CodeMirror's own
     `focus` puts its selection back in the same step, before it can take the
     caret up there for a new one. */
-function focus(el: HTMLElement) {
+export function giveKeyboard(el: HTMLElement) {
   const view = EditorView.findFromDOM(el);
   if (view?.contentDOM === el) view.focus();
   else el.focus({ preventScroll: true });
@@ -48,6 +48,6 @@ export function useFocusReturn(open: boolean): () => void {
   return useCallback(() => {
     if (document.activeElement !== document.body) return;
     const back = from.current.find((el) => el !== document.body && el?.isConnected);
-    if (back instanceof HTMLElement) focus(back);
+    if (back instanceof HTMLElement) giveKeyboard(back);
   }, []);
 }

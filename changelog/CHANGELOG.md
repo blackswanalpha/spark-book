@@ -10,6 +10,34 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ---
 
+## [0.16.0] — 2027-01-01
+
+The Console shows a project's agents, sessions and results in one pane, and goes on with a session in one press.
+
+### Added
+
+- **The Console, on the right of the editor.** It holds what there is to know about the project in front, and does things from there. Open it with `Ctrl+.`, also from inside a terminal, with the button in the title bar or from the View menu. A dot on the button says that something needs you.
+  - **Now** shows what needs you, what is at work, the sessions to pick up again, the terminals and which of them are unused, the project's tasks, how the repositories stand, and how much was asked on each day. Write a prompt on top to start Claude Code or Codex on it. Claude Code can get a worktree of its own.
+  - **History** has every conversation with Claude Code and Codex in this project, also those from other terminals. Search titles, prompts and what was said inside, and filter by agent, branch or pull request. A press goes on with one. Mark several to go on with up to six at once.
+  - **A session from close by** shows where it stands, each prompt, the files, the pages and pull requests that came of it, how long it worked and what it cost where the agent wrote that down. Fork it, hand it to the other agent, ask a prompt again or copy the command.
+  - **Artifacts** lists changed files, media, published pages and pull requests by day, with the session each came from. Agents that write files with shell commands do not note them, so those are missing from the changed files.
+  - **Changes** shows the changed files, worktrees, pull requests and commits of each repository in the folder. GitHub is asked only when you press the button, with your own `gh`.
+- **Going on with a session takes an unused terminal.** That is one where nothing was typed and nothing runs. If there is none, a new tab opens. The agent starts in the folder the session belongs to. A session that is open already is shown, or forked if it runs outside sparkBook, so it does not run twice. On Windows, and for Codex on macOS, sparkBook only knows of the ones it started itself.
+- **Sessions in `Ctrl+K`**, and the command **Resume the Last Session**.
+- **Environments, in Settings below Appearance.** It lists the places where your shells and coding agents run. This computer shows which agents it has and where. Add a machine you reach over SSH, with the hosts of your `~/.ssh/config` as suggestions, and open a terminal or start an agent on it with one click. A check, when you add a machine or ask for one, says what runs there or why it cannot connect. Machines can be renamed, pinned and removed.
+
+### Changed
+
+- **The app starts with less to read.** It ships only the icons it draws, and the rich text editor is read after the start.
+- **A key in the editor no longer redraws the window around it.**
+
+### Fixed
+
+- **The app answers again after Settings is closed.** If you had looked at a second section, the closed sheet stayed over the window, unseen, and took every click, so the app seemed to have crashed.
+- **The window no longer freezes while you change the text size.** Every bullet, arrow and box line in a terminal made the engine search all installed fonts, again for each size, and with a few coding agents open the window stood still for seconds. Those signs now come with the app. A shell is told the size a drag stops at, so an agent does not print its conversation again for each one in between.
+
+---
+
 ## [0.15.0] — 2026-12-30
 
 Studio mode takes the place of Desktop mode.
@@ -613,7 +641,8 @@ Initial public scaffolding. Usable in Vite (browser mock FS) and via Tauri when 
 - Session restore (`app_data_dir/recents.json`, window geometry) — host commands exist, renderer boot wiring is best-effort.
 - Single window, single user, local files only — no sync, no LSP/DAP, no collaboration (by design — see `explanation.md:7`).
 
-[Unreleased]: https://github.com/blackswanalpha/spark-book/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/blackswanalpha/spark-book/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.16.0
 [0.15.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.15.0
 [0.14.1]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.14.1
 [0.14.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.14.0

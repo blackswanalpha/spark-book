@@ -78,15 +78,10 @@ import {
 } from "./scroll";
 import "./TerminalView.css";
 
-/* After the bundled face: fonts that carry the Powerline and Nerd Font
-   private-use glyphs prompts and status lines draw with. The engine's own
-   fallback skips the private-use area, so without naming them these
-   painted as empty boxes. Each is only used if installed. */
-const FONT_FAMILY =
-  '"JetBrains Mono Variable", "JetBrains Mono", "Symbols Nerd Font Mono", "Symbols Nerd Font", ' +
-  '"JetBrainsMono Nerd Font Mono", "MesloLGS NF", "DejaVu Sans Mono for Powerline", ' +
-  '"Noto Sans Symbols 2", ui-monospace, monospace';
+const FONT_FAMILY = "var(--font-code)";
 const PADDING = 8;
+/** How long a size has to stand before the shell is told of it. */
+const RESIZE_SETTLE = 200;
 /** Two clicks closer together than this widen the selection to a word. */
 const MULTI_CLICK_MS = 400;
 
@@ -186,6 +181,7 @@ export function TerminalView({
   const topRef = useRef(0);
   /** Size the host has actually been told about, to avoid redundant IPC. */
   const sentSizeRef = useRef({ rows: 0, cols: 0 });
+  const changedAtRef = useRef(-Infinity);
   /** Coalesced scroll intent — see the viewport scrolling section below. */
   const scrollRef = useRef<{ pending: number; absolute: number | null; busy: boolean }>({
     pending: 0,
@@ -451,11 +447,25 @@ export function TerminalView({
     const id = sessionRef.current;
     if (!id || status.phase !== "running") return;
     if (sentSizeRef.current.rows === size.rows && sentSizeRef.current.cols === size.cols) return;
-    sentSizeRef.current = { rows: size.rows, cols: size.cols };
-    // Reflow moves every cell; a selection in grid coordinates no longer
-    // covers the text it was taken from.
-    setSelection(null);
-    void ptyResize(id, size.rows, size.cols).catch(() => {});
+    const tell = () => {
+      sentSizeRef.current = { rows: size.rows, cols: size.cols };
+      // Reflow moves every cell; a selection in grid coordinates no longer
+      // covers the text it was taken from.
+      setSelection(null);
+      void ptyResize(id, size.rows, size.cols).catch(() => {});
+    };
+    /* A coding agent prints its whole conversation again for each new
+       width. A window edge or the font slider on the move goes through
+       dozens, so only the first and the one it stops at are told. */
+    const now = performance.now();
+    const still = now - changedAtRef.current > RESIZE_SETTLE;
+    changedAtRef.current = now;
+    if (still) {
+      tell();
+      return;
+    }
+    const settled = setTimeout(tell, RESIZE_SETTLE);
+    return () => clearTimeout(settled);
   }, [size.rows, size.cols, status.phase]);
 
   /* A hidden terminal needs no frames, and the shells of every project in

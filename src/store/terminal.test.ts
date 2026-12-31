@@ -1,6 +1,7 @@
 /* Terminal store: the pieces workspace restore depends on. */
 import { describe, it, expect, beforeEach } from "vitest";
-import { useTerminal, DEFAULT_PANEL } from "./terminal";
+import type { ShellUse } from "@bridge/console";
+import { hostSession, isUnused, useTerminal, DEFAULT_PANEL } from "./terminal";
 
 beforeEach(() => {
   useTerminal.setState({
@@ -246,5 +247,52 @@ describe("live cwd, names and navigation", () => {
     expect(s.activeId).toBe(s.sessions[3].id);
     useTerminal.getState().openAt("/elsewhere");
     expect(useTerminal.getState().activeId).toBe(first.id);
+  });
+});
+
+describe("takeSession", () => {
+  const t = () => useTerminal.getState();
+  it("gives the tab a new shell with something to run, and shows it", () => {
+    t().restoreTabs([
+      { cwd: "/a", privilege: "user", label: "Terminal 1", adopt: "pty-1" },
+      { cwd: "/b", privilege: "user", label: "Terminal 2" },
+    ], 1, 3, false);
+    const [first, second] = t().sessions;
+    t().setStatus(first.id, { phase: "running", id: "pty-1", shell: "bash", privilege: "user" });
+    t().takeSession(first.id, { cwd: "/a", name: "Fix the map", initialInput: "claude\r" });
+    expect(t()).toMatchObject({ activeId: first.id, isOpen: true, spawned: true, restoredOpen: false });
+    expect(t().sessions).toEqual([{ ...first, name: "Fix the map", initialInput: "claude\r", once: true, restartKey: 1, adopt: undefined, liveCwd: undefined }, second]);
+    // The shell that is on its way out is not found by its id any more.
+    expect(hostSession(t(), t().sessions[0])).toBeUndefined();
+  });
+});
+
+describe("isUnused", () => {
+  const t = () => useTerminal.getState();
+  const unused = (use: Partial<ShellUse> = {}, id = `pty-${t().sessions[0].id}`) =>
+    t().sessions.map((s) => isUnused(t(), s, [{ id, used: false, busy: false, program: null, ...use }]));
+  const up = () => t().sessions.forEach((s) => t().setStatus(s.id, { phase: "running", id: `pty-${s.id}`, shell: "bash", privilege: "user" }));
+
+  it("is a shell that is up, with nothing typed into it and nothing in it", () => {
+    t().addSession("/a", { privilege: "user" });
+    expect(unused()).toEqual([false]);
+    up();
+    expect(unused()).toEqual([true]);
+    expect(unused({ used: true })).toEqual([false]);
+    expect(unused({ busy: true, program: "vim" })).toEqual([false]);
+    // The host does not know it.
+    expect(unused({}, "pty-other")).toEqual([false]);
+    t().setStatus(t().sessions[0].id, { phase: "exited", code: 0 });
+    expect(unused()).toEqual([false]);
+  });
+
+  it.each([
+    ["starts with a command", { privilege: "user", initialInput: "npm test\r" }],
+    ["is root's", { privilege: "root" }],
+    ["is on another machine", { privilege: "user", remote: true, name: "build server" }],
+  ] as const)("is not one that %s", (_what, opts) => {
+    t().addSession("/a", opts);
+    up();
+    expect(unused()).toEqual([false]);
   });
 });

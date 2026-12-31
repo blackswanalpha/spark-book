@@ -4,19 +4,20 @@
    editor for the active file, terminal drawer and status bar.
    Which project is in front is shell/projectSession's business.
    ============================================================ */
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TopBar } from "@shell/TopBar";
 import { ViewSwitch } from "@shell/ViewSwitch";
 import { SideBar } from "@shell/SideBar";
 import { TerminalDrawer } from "@shell/TerminalPanel";
 import { SettingsDialog } from "@shell/Settings/SettingsDialog";
+import { ConsoleRow } from "@/console/ConsoleRow";
 import { Tabs } from "@ui/Tabs";
 import { Icon } from "@ui/Icon";
 import { StatusBar } from "@ui/StatusBar";
 import { Omnibox } from "@shell/omnibox/Omnibox";
 import { ConflictBanner } from "@shell/ConflictBanner";
-import { DocSurface } from "@shell/DocSurface";
+import { DocSurface, readAhead } from "@shell/DocSurface";
 import { SplashScreen } from "@shell/SplashScreen";
 import { Home } from "@shell/home/Home";
 import { openPath } from "@shell/openDocument";
@@ -26,7 +27,7 @@ import { shortcutFor, studioShortcutFor, YIELDS, isMac } from "@shell/shortcuts"
 import { useUnsavedGuard } from "@shell/useUnsavedGuard";
 import { ThemeProvider } from "@theme/ThemeProvider";
 import { ToastProvider, useToast } from "@ui/Toast";
-import { basename, docsOnlyIn, flushSurfaces, useDocs } from "@store/documents";
+import { basename, docsOnlyIn, flushSurfaces, useDocs, type OpenDoc } from "@store/documents";
 import { useTerminal } from "@store/terminal";
 import { tabsOfLive } from "@shell/Terminal/sessions";
 import { ptyList } from "@bridge/pty";
@@ -61,6 +62,21 @@ import "./App.css";
     or project in the sidebar. */
 const OPENERS = "[data-opens-file]";
 
+/** What the window shows of a file: not its text, nor where the cursor is. */
+type ShownDoc = Pick<OpenDoc, "id" | "name" | "path" | "mode" | "dirty" | "conflict">;
+
+/** The whole file in front, with its text and the cursor. Only the parts below
+    follow it, and not the window. */
+const useFront = () => useDocs((s) => (s.active ? s.docs[s.active] ?? null : null));
+
+function FrontStatus() {
+  const doc = useFront();
+  return doc && <StatusBar doc={doc} />;
+}
+
+const FrontTools = () => <StudioTools doc={useFront()} />;
+const FrontStudio = (props: Omit<ComponentProps<typeof Studio>, "doc">) => <Studio doc={useFront()} {...props} />;
+
 const requestCloseTab = (id: string) =>
   window.dispatchEvent(new CustomEvent("spark:tab:close:request", { detail: { id } }));
 const requestOpenFolder = () =>
@@ -88,14 +104,6 @@ function useWindowEvents(handlers: Record<string, Handler>) {
   }, []);
 }
 
-/** `value`, or the one from before if both say the same. A scroll or a key
-    changes the documents and not their tabs. */
-function useSteady<T>(value: T): T {
-  const kept = useRef(value);
-  if (kept.current !== value && JSON.stringify(kept.current) !== JSON.stringify(value)) kept.current = value;
-  return kept.current;
-}
-
 /** Files in the front project that have a copy on disk. */
 const frontFiles = () => {
   const { order, docs } = useDocs.getState();
@@ -104,8 +112,12 @@ const frontFiles = () => {
 
 function Shell() {
   const toast = useToast();
-  const docs = useDocs((s) => s.docs);
-  const order = useDocs((s) => s.order);
+  // One string, so that a key draws the editor and not the window.
+  const listed = useDocs((s) => JSON.stringify(s.order.map((id) => {
+    const { name, path, mode, dirty, conflict } = s.docs[id];
+    return { id, name, path, mode, dirty, conflict } satisfies ShownDoc;
+  })));
+  const docs = useMemo(() => JSON.parse(listed) as ShownDoc[], [listed]);
   const active = useDocs((s) => s.active);
   const sidebar = useSidebarLayout();
   const [showStatus, setShowStatus] = useState(true);
@@ -118,7 +130,7 @@ function Shell() {
   const projectList = useProjects((s) => s.projects);
   const activeProjectId = useProjects((s) => s.activeId);
   const activeProject = projectList.find((p) => p.id === activeProjectId) ?? null;
-  const activeDoc = active ? docs[active] ?? null : null;
+  const activeDoc = docs.find((d) => d.id === active) ?? null;
 
   const runCommand = useCallback((id: string) => {
     commands.find((c) => c.id === id)?.run();
@@ -155,6 +167,17 @@ function Shell() {
     watchResults();
     bootThreads().catch((e) => toast.error("Your threads could not be read", hostErrorMessage(e)));
   }, [toast]);
+
+  /* Not before the opening screen has gone: it would stand still meanwhile. */
+  useEffect(() => {
+    if (!bootReady) return;
+    const timer = setInterval(() => {
+      if (document.getElementById("splash")) return;
+      clearInterval(timer);
+      void readAhead();
+    }, 500);
+    return () => clearInterval(timer);
+  }, [bootReady]);
 
   /* ---------- Closing things that may hold unsaved work ---------- */
 
@@ -366,13 +389,12 @@ function Shell() {
 
   /* ---------- View ---------- */
 
-  const tabList = useSteady(useMemo(() => {
-    const names = order.map((id) => docs[id].name);
-    return order.map((id, i) => {
-      const d = docs[id];
+  const tabList = useMemo(() => {
+    const names = docs.map((d) => d.name);
+    return docs.map((d, i) => {
       const twin = names.indexOf(d.name) !== i || names.lastIndexOf(d.name) !== i;
       return {
-        id,
+        id: d.id,
         label: d.name,
         title: d.path ?? "Not saved yet",
         hint: twin && d.path ? basename(dirName(d.path)) : undefined,
@@ -380,7 +402,7 @@ function Shell() {
         closable: true,
       };
     });
-  }, [order, docs]));
+  }, [docs]);
 
   const root = activeProject?.rootPath ?? null;
   const folder = activeDoc?.path && root && isUnder(activeDoc.path, root)
@@ -412,7 +434,7 @@ function Shell() {
     </button>
   ), [active, studio]);
 
-  const tabs = order.length > 0 && (
+  const tabs = docs.length > 0 && (
     <Tabs
       tabs={tabList}
       activeId={active ?? ""}
@@ -468,31 +490,33 @@ function Shell() {
           onShowSidebar={showSidebar}
           commands={commands}
           >
-            {studio ? <StudioTools doc={activeDoc} /> : activeDoc && <ViewSwitch doc={activeDoc} />}
+            {studio ? <FrontTools /> : activeDoc && <ViewSwitch doc={activeDoc} />}
           </TopBar>
         {/* The terminal can fill this area, so it needs a box of its own. */}
-        <div className="app__work" {...(studio ? { inert: "" } : {})}>
-          {tabs}
-          <div className="app__editor">
-            {/* In the Studio the file is on the stage, and never in two places. */}
-            {studio ? null : activeDoc ? (
-              <>
-                {activeDoc.conflict && <ConflictBanner doc={activeDoc} />}
-                <div key={activeDoc.id + activeDoc.mode} className="app__surface" ref={surfaceRef}>
-                  <DocSurface doc={activeDoc} />
-                </div>
-              </>
-            ) : (
-              bootReady && <Home project={activeProject} />
-            )}
+        <ConsoleRow inert={studio}>
+          <div className="app__work">
+            {tabs}
+            <div className="app__editor">
+              {/* In the Studio the file is on the stage, and never in two places. */}
+              {studio ? null : activeDoc ? (
+                <>
+                  {activeDoc.conflict && <ConflictBanner doc={activeDoc} />}
+                  <div key={activeDoc.id + activeDoc.mode} className="app__surface" ref={surfaceRef}>
+                    <DocSurface doc={activeDoc} />
+                  </div>
+                </>
+              ) : (
+                bootReady && <Home project={activeProject} />
+              )}
+            </div>
+            {/* Never inside a condition: unmounting it ends every shell. */}
+            <TerminalDrawer />
           </div>
-          {/* Never inside a condition: unmounting it ends every shell. */}
-          <TerminalDrawer />
-        </div>
+        </ConsoleRow>
         {/* Under the Studio its row stays as it was, or the shells above it
             would change size with every file on the stage. */}
-        {studio ? hadStatus.current && <div className="statusbar" aria-hidden /> : showStatus && activeDoc && <StatusBar doc={activeDoc} />}
-        {studio && bootReady && <Studio doc={activeDoc} tabs={tabs} surfaceRef={surfaceRef} />}
+        {studio ? hadStatus.current && <div className="statusbar" aria-hidden /> : showStatus && <FrontStatus />}
+        {studio && bootReady && <FrontStudio tabs={tabs} surfaceRef={surfaceRef} />}
       </main>
 
       <SplashScreen ready={bootReady} />
@@ -539,6 +563,7 @@ function parsePoppedTabs(raw: string | null): PoppedTab[] | undefined {
           cwd: t.cwd,
           label: t.label,
           name: typeof t.name === "string" ? t.name : null,
+          remote: t.remote === true,
           privilege: t.privilege === "root" ? "root" : "user",
           adopt: typeof t.adopt === "string" ? t.adopt : undefined,
         }))
