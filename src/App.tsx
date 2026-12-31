@@ -494,24 +494,24 @@ function Shell() {
           </TopBar>
         {/* The terminal can fill this area, so it needs a box of its own. */}
         <ConsoleRow inert={studio}>
-        <div className="app__work">
-          {tabs}
-          <div className="app__editor">
-            {/* In the Studio the file is on the stage, and never in two places. */}
-            {studio ? null : activeDoc ? (
-              <>
-                {activeDoc.conflict && <ConflictBanner doc={activeDoc} />}
-                <div key={activeDoc.id + activeDoc.mode} className="app__surface" ref={surfaceRef}>
-                  <DocSurface doc={activeDoc} />
-                </div>
-              </>
-            ) : (
-              bootReady && <Home project={activeProject} />
-            )}
+          <div className="app__work">
+            {tabs}
+            <div className="app__editor">
+              {/* In the Studio the file is on the stage, and never in two places. */}
+              {studio ? null : activeDoc ? (
+                <>
+                  {activeDoc.conflict && <ConflictBanner doc={activeDoc} />}
+                  <div key={activeDoc.id + activeDoc.mode} className="app__surface" ref={surfaceRef}>
+                    <DocSurface doc={activeDoc} />
+                  </div>
+                </>
+              ) : (
+                bootReady && <Home project={activeProject} />
+              )}
+            </div>
+            {/* Never inside a condition: unmounting it ends every shell. */}
+            <TerminalDrawer />
           </div>
-          {/* Never inside a condition: unmounting it ends every shell. */}
-          <TerminalDrawer />
-        </div>
         </ConsoleRow>
         {/* Under the Studio its row stays as it was, or the shells above it
             would change size with every file on the stage. */}

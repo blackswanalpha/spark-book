@@ -20,6 +20,8 @@ import { lastTaskFor, runTask } from "@shell/project/tasks";
 import { mode, setMode, showNextInNeed, startThread, stepThread, toggleMode } from "@studio/mode";
 import { toggleDirector } from "@studio/layout";
 import { needsYou, useThreads } from "@store/threads";
+import { focusConsole, toggleConsole, useConsole, type View } from "@/console/layout";
+import { resumeLast } from "@/console/launch";
 
 export interface CommandSpec {
   id: string;
@@ -84,12 +86,14 @@ const canStep = (way: "past" | "future") => () => {
   return !shownAs("image", "pdf") || (useDocs.getState().history[doc.id]?.[way].length ?? 0) > 0;
 };
 
-/** What is about a shell, which the Studio does not show. */
-const ABOUT_SHELLS = /^(terminal\.|agent\.|view\.(toggleTerminal|terminalNew|terminalRoot|toggleStatusBar)$|project\.(runTask|rerunTask)$)/;
+/** What is about a shell or the console, which the Studio does not show. */
+const ABOUT_SHELLS = /^(terminal\.|agent\.|console\.(now|history|artifacts|changes)$|view\.(toggleTerminal|toggleConsole|terminalNew|terminalRoot|toggleStatusBar)$|project\.(runTask|rerunTask)$)/;
 
 export function buildCommands(): CommandSpec[] {
   return allCommands().map((c) => ({
     ...c,
+    // Read anew each time: a key can mean something else in the Studio.
+    get shortcut() { return c.shortcut; },
     run: () => {
       if (c.enabled?.() === false) return undefined;
       const was = mode();
@@ -97,6 +101,7 @@ export function buildCommands(): CommandSpec[] {
         setMode("terminal");
         // It is out of sight there, whether it is open or not.
         if (c.id === "view.toggleTerminal") return useTerminal.getState().open();
+        if (c.id === "view.toggleConsole" && useConsole.getState().open) return focusConsole();
       }
       return c.run();
     },
@@ -121,6 +126,7 @@ function allCommands(): CommandSpec[] {
     const a = front();
     if (a) fn(a);
   };
+  const showConsole = (view: View) => () => { useConsole.getState().show(view); focusConsole(); };
   const showAs = (mode: DocMode): Pick<CommandSpec, "enabled" | "run"> => ({
     enabled: () => { const a = front(); return a !== null && a.mode !== mode && switchableModes(a).includes(mode); },
     run: runIfActive((a) => useDocs.getState().setMode(a.id, mode)),
@@ -190,6 +196,17 @@ function allCommands(): CommandSpec[] {
       run: () => { useTerminal.getState().toggle(); },
     },
     {
+      id: "view.toggleConsole", title: "Console", category: "View", icon: "sidebar-simple",
+      // In the Studio the key shows and hides the agent.
+      get shortcut() { return mode() === "studio" ? undefined : mod("."); },
+      keywords: ["panel", "sessions", "history", "agents", "progress", "project"],
+      run: toggleConsole,
+    },
+    { id: "console.now", title: "Console: Now", icon: "agents", keywords: ["running", "waiting", "agents", "progress"], run: showConsole("now") },
+    { id: "console.history", title: "Console: History", icon: "history", keywords: ["sessions", "conversations", "claude", "codex", "past"], run: showConsole("history") },
+    { id: "console.artifacts", title: "Console: Artifacts", icon: "layers", keywords: ["files", "links", "made", "pull requests"], run: showConsole("artifacts") },
+    { id: "console.changes", title: "Console: Changes", icon: "git-branch", keywords: ["git", "commits", "worktrees", "branch", "diff"], run: showConsole("changes") },
+    {
       id: "view.terminalNew", title: "New Terminal", category: "Terminal",
       icon: "plus", shortcut: mod("Shift+`"),
       keywords: ["terminal", "shell", "new", "tab", "split", "add"],
@@ -250,6 +267,13 @@ function allCommands(): CommandSpec[] {
       keywords: ["agent", "ai", "assistant", "chat", a.command],
       run: () => startAgent(a),
     })),
+    {
+      id: "console.resumeLast", title: "Resume the Last Session", category: "Terminal",
+      icon: "history",
+      keywords: ["continue", "agent", "claude", "codex", "again", "latest"],
+      enabled: () => Boolean(useProjects.getState().active()?.rootPath),
+      run: resumeLast,
+    },
     {
       id: "view.settings", title: "Settings", category: "View",
       icon: "settings", shortcut: mod(","),

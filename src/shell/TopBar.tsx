@@ -1,7 +1,7 @@
 /* ============================================================
    sparkBook · src/shell/TopBar.tsx
-   The window's own title bar: menu, where you are, terminal toggle
-   and window controls. The system title bar is off (tauri.conf.json).
+   The window's own title bar: menu, where you are, terminal and console
+   toggles and window controls. The system title bar is off (tauri.conf.json).
    ============================================================ */
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -9,7 +9,10 @@ import { isTauri } from "@bridge/commands";
 import { Icon } from "@ui/Icon";
 import { useWidthSteps } from "@ui/useWidthSteps";
 import type { CommandSpec } from "@commands/registry";
+import { useProjects } from "@store/projects";
 import { useTerminal } from "@store/terminal";
+import { needsYou, useThreads } from "@store/threads";
+import { toggleConsole, useConsole } from "@/console/layout";
 import { MenuBar } from "./MenuBar";
 import { ModeSwitch } from "@studio/ModeSwitch";
 import { isMac } from "./shortcuts";
@@ -28,16 +31,27 @@ export interface TopBarProps {
   sidebarHidden: boolean;
   onShowSidebar: () => void;
   commands: CommandSpec[];
-  /** Studio mode, where there is no terminal to show. */
+  /** Studio mode, where there is no terminal and no console to show. */
   studio: boolean;
   /** What belongs to the open file, before the window's own buttons. */
   children?: React.ReactNode;
+}
+
+/** Whether an agent of the project in front waits for the user: one of its
+    threads, or a terminal that rang. */
+function useWaiting(): boolean {
+  const project = useProjects((s) => s.activeId);
+  const thread = useThreads((s) => s.threads.some((t) => t.project === project && !t.settled && needsYou(t)));
+  const bell = useTerminal((s) => s.sessions.some((x) => s.bells.has(x.id)));
+  return thread || bell;
 }
 
 const send = (event: string, detail?: unknown) => window.dispatchEvent(new CustomEvent(event, { detail }));
 
 export function TopBar({ project, folder, file, dirty, sidebarHidden, onShowSidebar, commands, studio, children }: TopBarProps) {
   const terminalOpen = useTerminal((s) => s.isOpen);
+  const consoleOpen = useConsole((s) => s.open);
+  const waiting = useWaiting();
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -99,6 +113,19 @@ export function TopBar({ project, folder, file, dirty, sidebarHidden, onShowSide
           onClick={() => useTerminal.getState().toggle()}
         >
           <Icon name="terminal" size={16} />
+        </button>
+      )}
+      {!studio && (
+        <button
+          type="button"
+          className="topbar__btn topbar__console"
+          aria-pressed={consoleOpen}
+          aria-label={waiting ? "Console, an agent waits for you" : "Console"}
+          title="Console (Ctrl+.)"
+          onClick={toggleConsole}
+        >
+          <Icon name="sidebar-simple" size={16} />
+          {waiting && <i className="topbar__waits" />}
         </button>
       )}
       {!isMac && (

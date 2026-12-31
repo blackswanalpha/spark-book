@@ -1,8 +1,17 @@
 /* sparkBook — the search box as a user drives it */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+const host = vi.hoisted(() => ({ sessions: [] as Promise<unknown>[], goOn: vi.fn(async (_card: unknown) => {}) }));
+vi.mock("@bridge/console", () => ({ consoleSessions: () => host.sessions.shift() ?? new Promise(() => {}) }));
+vi.mock("@/console/launch", () => ({ goOn: host.goOn }));
+vi.mock("@bridge/commands", async (original) => ({
+  ...(await original<typeof import("@bridge/commands")>()), listProjectFiles: () => new Promise(() => {}),
+}));
+
 import type { CommandSpec } from "@commands/registry";
 import { useDocs } from "@store/documents";
+import { useProjects } from "@store/projects";
 import { Omnibox, OPEN_EVENT } from "./Omnibox";
 
 const ran = vi.fn((_id: string) => {});
@@ -118,5 +127,34 @@ describe("Omnibox", () => {
     press("ArrowDown");
     at(12, 50, 92);
     expect(active()).toBe(rows()[10]);
+  });
+
+  describe("sessions with agents", () => {
+    const card = (id: string) => ({ agent: "claude", id, title: `Session ${id}`, cwd: "/p", branch: null, lastPrompt: null, updated: Date.now() });
+    const titles = () => rows().map((r) => r.querySelector(".omni__title")!.textContent);
+    beforeEach(() => {
+      const projects = ["/p", "/other"].map((p) => ({ id: p, rootPath: p, name: p.slice(1) }));
+      useProjects.setState({ projects: projects as never, openIds: ["/p", "/other"], activeId: "/p" });
+    });
+    afterEach(() => { act(() => useProjects.setState({ projects: [], openIds: [], activeId: null })); host.sessions = []; });
+
+    it("come when they are read, and Enter still means the row it was on", async () => {
+      let read!: (cards: unknown[]) => void;
+      host.sessions = [new Promise((r) => { read = r; })];
+      render(<Shell />);
+      await open();
+      press("ArrowUp");
+      expect(active().textContent).toContain("other");
+      await act(async () => read([card("a"), card("b")]));
+      expect(titles().slice(-3)).toEqual(["Session a", "Session b", "other"]);
+      expect(active().textContent).toContain("other");
+      press("ArrowUp");
+      press("Enter");
+      expect(host.goOn).toHaveBeenCalledWith(expect.objectContaining({ id: "b" }));
+      await closed();
+      // The next time they are there at once, while they are read again.
+      await open();
+      expect(titles()).toContain("Session a");
+    });
   });
 });

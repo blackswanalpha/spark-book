@@ -481,7 +481,9 @@ export function clipboardIntent(
  * shell instead of closing the panel, and the palette and project
  * switcher could not be reached until the mouse moved focus elsewhere.
  * Kept to chords shells have no real use for; Ctrl+P and Ctrl+E stay
- * readline's (previous history, end of line).
+ * readline's (previous history, end of line). Ctrl+. shows the console. It
+ * has no bytes of its own, only programs that ask for them get some, and
+ * neither Claude Code nor Codex does anything with it.
  *
  * "app" means: do not encode, let the window's keybindings have it.
  */
@@ -496,6 +498,7 @@ export function appShortcut(
   if (e.key === "PageUp" && !e.shiftKey) return "prev-tab";
   if (e.shiftKey && (e.key === "P" || e.key === "p")) return "app";
   if (e.shiftKey && (e.key === "E" || e.key === "e")) return "app";
+  if (e.key === "." && !e.shiftKey) return "app";
   return null;
 }
 
