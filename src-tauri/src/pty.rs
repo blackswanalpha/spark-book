@@ -1919,6 +1919,27 @@ pub fn pty_list(
     Ok(out)
 }
 
+/// What a terminal is being used for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShellUse {
+    pub id: String,
+    /// Something was typed or pasted into it since it started.
+    pub used: bool,
+    /// A program other than the shell has the keyboard.
+    pub busy: bool,
+    pub program: Option<String>,
+}
+
+/// How the calling window's terminals are used.
+#[tauri::command]
+pub fn pty_use(
+    window: tauri::Window,
+    manager: tauri::State<'_, PtyManager>,
+) -> Result<Vec<ShellUse>, HostError> {
+    let _ = (window, manager);
+    Ok(Vec::new())
+}
+
 /// Terminate every live session. Called on app exit so no orphan shells
 /// survive the window closing.
 pub fn shutdown_all(manager: &PtyManager) {

@@ -1,6 +1,7 @@
 mod agent;
 mod backdrop;
 mod checkpoint;
+mod console;
 #[cfg(target_os = "linux")]
 mod media;
 mod drafts;
@@ -804,6 +805,7 @@ pub fn run() {
         pty::pty_default_shell,
         pty::pty_set_palette,
         pty::pty_search,
+        pty::pty_use,
         project::list_project_files,
         project::search_project,
         project_new::project_create,
@@ -817,6 +819,14 @@ pub fn run() {
         agent::agent_close,
         agent::agent_stop,
         agent::agent_forget,
+        console::history::console_sessions,
+        console::history::console_session,
+        console::history::console_search,
+        console::history::console_activity,
+        console::live::console_live,
+        console::repos::console_repos,
+        console::repos::console_commits,
+        console::repos::console_pulls,
         environments::env_local,
         environments::env_hosts,
         environments::env_check,
