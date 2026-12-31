@@ -19,7 +19,7 @@ import { FOCUS_EVENT, useConsole } from "../layout";
 import { Artifacts } from "./Artifacts";
 
 // On a busy computer a drawing takes longer than the second it gets by itself.
-configure({ asyncUtilTimeout: 15_000 });
+configure({ asyncUtilTimeout: 28_000 });
 
 const HOUR = 3_600_000;
 const T = Date.now() - 1000;

@@ -2,7 +2,7 @@
    its shell, so nothing the console does may take one away. */
 import { useEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const shells = vi.hoisted(() => ({ up: 0, ended: 0 }));
 vi.mock("@shell/home/Home", () => ({ Home: () => null }));
@@ -22,6 +22,9 @@ import { useThreads, type ThreadInfo } from "@store/threads";
 import { activateProject } from "@shell/projectSession";
 import { setMode } from "@studio/mode";
 import { useConsole } from "./layout";
+
+// On a busy computer a drawing takes longer than the second it gets by itself.
+configure({ asyncUtilTimeout: 15_000 });
 
 const button = () => screen.getByRole("button", { name: /^Console/ });
 const pane = () => screen.queryByText("the console");

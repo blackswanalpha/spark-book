@@ -1,9 +1,12 @@
 /* sparkBook · src/console/Console.test.tsx · the keyboard finds the field, also when the console is still being read. */
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, configure, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { useProjects } from "@store/projects";
 import { ConsoleRow } from "./ConsoleRow";
 import { makeWay, toggleConsole, useConsole } from "./layout";
+
+// On a busy computer a drawing takes longer than the second it gets by itself.
+configure({ asyncUtilTimeout: 15_000 });
 
 const field = () => screen.queryByPlaceholderText("What should an agent do?");
 

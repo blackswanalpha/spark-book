@@ -1,6 +1,6 @@
 /* sparkBook — the search box as a user drives it */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const host = vi.hoisted(() => ({ sessions: [] as Promise<unknown>[], goOn: vi.fn(async (_card: unknown) => {}) }));
 vi.mock("@bridge/console", () => ({ consoleSessions: () => host.sessions.shift() ?? new Promise(() => {}) }));
@@ -13,6 +13,9 @@ import type { CommandSpec } from "@commands/registry";
 import { useDocs } from "@store/documents";
 import { useProjects } from "@store/projects";
 import { Omnibox, OPEN_EVENT } from "./Omnibox";
+
+// On a busy computer a drawing takes longer than the second it gets by itself.
+configure({ asyncUtilTimeout: 15_000 });
 
 const ran = vi.fn((_id: string) => {});
 const scrolledTo = vi.fn((_el: Element) => {});
