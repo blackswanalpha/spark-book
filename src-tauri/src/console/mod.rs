@@ -18,18 +18,20 @@ pub(crate) fn is_within(path: &Path, root: &Path) -> bool {
 }
 
 /// The user's home folder.
-pub(crate) fn home() -> Option<PathBuf> {
+fn home() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }
 
 /// Where Claude Code keeps what it writes down.
 pub(crate) fn claude_dir() -> Option<PathBuf> {
     let set = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty());
-    set.map(PathBuf::from).or_else(|| Some(home()?.join(".claude")))
+    set.map(PathBuf::from)
+        .or_else(|| Some(home()?.join(".claude")))
 }
 
 /// Where Codex keeps what it writes down.
 pub(crate) fn codex_dir() -> Option<PathBuf> {
     let set = std::env::var_os("CODEX_HOME").filter(|d| !d.is_empty());
-    set.map(PathBuf::from).or_else(|| Some(home()?.join(".codex")))
+    set.map(PathBuf::from)
+        .or_else(|| Some(home()?.join(".codex")))
 }

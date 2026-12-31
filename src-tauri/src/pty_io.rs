@@ -233,13 +233,29 @@ pub use imp::{Reader, Wake, Writer};
 ///   word on the screen decides.
 pub use jobs::{Jobs, Table};
 
+/// What has the keyboard in a terminal.
+pub enum Front {
+    /// The shell, and nothing runs beside it.
+    Shell,
+    /// Something else, by its name where the system tells it.
+    Program(Option<String>),
+}
+
 #[cfg(target_os = "linux")]
 mod jobs {
     use std::cell::OnceCell;
+    use std::ffi::OsStr;
     use std::fs;
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    use super::Front;
 
     /// Shells that send the hangup on to every job they know of.
     const PASS_IT_ON: [&str; 3] = ["bash", "zsh", "fish"];
+
+    /// What a startup file may `exec` that is still a shell.
+    const SHELLS: [&str; 7] = ["bash", "zsh", "fish", "sh", "dash", "ksh", "nu"];
 
     #[derive(Clone)]
     pub struct Process {
@@ -273,6 +289,24 @@ mod jobs {
                 dead: matches!(fields[0], "Z" | "X"),
             })
         }
+
+        /// What a person calls it. A script that node runs goes by the name
+        /// of node, or of its main thread.
+        fn title(&self) -> String {
+            let script = || {
+                let line = fs::read(format!("/proc/{}/cmdline", self.pid)).ok()?;
+                let first = line
+                    .split(|b| *b == 0)
+                    .nth(1)
+                    .filter(|a| !a.starts_with(b"-"))?;
+                let name = Path::new(OsStr::from_bytes(first)).file_stem()?;
+                Some(name.to_string_lossy().into_owned())
+            };
+            let node = matches!(self.name.as_str(), "node" | "MainThread");
+            node.then(script)
+                .flatten()
+                .unwrap_or_else(|| self.name.clone())
+        }
     }
 
     /// Every process there is.
@@ -286,6 +320,64 @@ mod jobs {
                     .filter_map(|e| Process::read(e.file_name().to_str()?.parse().ok()?))
                     .collect(),
             )
+        }
+
+        fn get(&self, pid: u32) -> Option<&Process> {
+            self.0.iter().find(|p| p.pid == pid as i32 && !p.dead)
+        }
+
+        /// What has the terminal that the shell `name` leads, where
+        /// `foreground` is the group with the keyboard.
+        pub fn front(&self, shell: u32, name: &str, foreground: i32) -> Front {
+            // bash runs its startup files, and what they start, in its own
+            // group, so having the keyboard does not mean it is alone.
+            let others = || {
+                let group = self.0.iter().filter(|p| p.group == foreground && !p.dead);
+                group.filter(|p| p.pid != shell as i32)
+            };
+            if let Some(p) = others()
+                .find(|p| p.pid == foreground)
+                .or_else(|| others().next())
+            {
+                return Front::Program(Some(p.title()));
+            }
+            match self.get(shell) {
+                Some(p) if p.group != foreground => Front::Program(None),
+                Some(p) if p.name == name || SHELLS.contains(&p.name.as_str()) => Front::Shell,
+                // Another program took its place with `exec`.
+                Some(p) => Front::Program(Some(p.title())),
+                None => Front::Program(None),
+            }
+        }
+
+        /// Whether `pid` runs and is the process that started at `started`,
+        /// field 22 of its stat file. Another one may have its number by now.
+        pub fn runs(&self, pid: u32, started: &str) -> bool {
+            self.get(pid)
+                .is_some_and(|p| started.parse() == Ok(p.started))
+        }
+
+        /// Whether `pid` was started by `shell`, or by something that was.
+        pub fn is_under(&self, pid: u32, shell: u32) -> bool {
+            let mut at = self.get(pid);
+            // A process can be missing or given out again between two reads,
+            // so the way up is not trusted to end.
+            for _ in 0..64 {
+                match at {
+                    Some(p) if p.pid == shell as i32 => return true,
+                    Some(p) => at = self.get(p.parent as u32),
+                    None => return false,
+                }
+            }
+            false
+        }
+
+        pub fn called(&self, name: &str) -> impl Iterator<Item = u32> + '_ {
+            let name = name.to_string();
+            self.0
+                .iter()
+                .filter(move |p| p.name == name && !p.dead)
+                .map(|p| p.pid as u32)
         }
     }
 
@@ -498,11 +590,49 @@ mod jobs {
 /// keyboard is known. Windows ends what is left in a console itself.
 #[cfg(not(target_os = "linux"))]
 mod jobs {
+    use super::Front;
+
     pub struct Table;
 
     impl Table {
         pub fn now() -> Self {
             Self
+        }
+
+        pub fn front(&self, shell: u32, _: &str, foreground: i32) -> Front {
+            if foreground == shell as i32 {
+                Front::Shell
+            } else {
+                Front::Program(None)
+            }
+        }
+
+        /// When it started is not told here, so its number has to do.
+        #[cfg(unix)]
+        pub fn runs(&self, pid: u32, _: &str) -> bool {
+            // SAFETY: no memory is involved, and signal 0 is not sent.
+            unsafe { libc::kill(pid as i32, 0) == 0 }
+        }
+
+        #[cfg(not(unix))]
+        pub fn runs(&self, _: u32, _: &str) -> bool {
+            false
+        }
+
+        /// The shell leads the session that everything started in it is in.
+        #[cfg(unix)]
+        pub fn is_under(&self, pid: u32, shell: u32) -> bool {
+            // SAFETY: no memory is involved.
+            unsafe { libc::getsid(pid as i32) == shell as i32 }
+        }
+
+        #[cfg(not(unix))]
+        pub fn is_under(&self, _: u32, _: u32) -> bool {
+            false
+        }
+
+        pub fn called(&self, _: &str) -> impl Iterator<Item = u32> + '_ {
+            std::iter::empty()
         }
     }
 

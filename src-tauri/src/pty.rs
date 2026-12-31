@@ -24,7 +24,7 @@ use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::pty_io::{self, Got, Jobs, Table, Wake};
+use crate::pty_io::{self, Front, Got, Jobs, Table, Wake};
 use crate::pty_sink::{contains_ris, TermSink, PALETTE};
 use crate::HostError;
 
@@ -264,6 +264,8 @@ struct Session {
     child: Mutex<Box<dyn portable_pty::Child + Send + Sync>>,
     /// The shell's process id, for reading its working directory.
     pid: Option<u32>,
+    /// Something was typed or pasted into it. See `typed`.
+    used: AtomicBool,
     /// What ran in the terminal when it was closed.
     jobs: Mutex<Option<Jobs>>,
     /// Set once the shell is over or the session was hung up; the reader
@@ -330,6 +332,17 @@ impl PtyManager {
             .ok_or_else(|| HostError::NotFound {
                 path: format!("pty session {id}"),
             })
+    }
+
+    /// The id and the process of every shell that is open, in any window.
+    pub(crate) fn shells(&self) -> Vec<(String, u32)> {
+        let Ok(sessions) = self.sessions.lock() else {
+            return Vec::new();
+        };
+        let open = sessions
+            .values()
+            .filter(|s| !s.closed.load(Ordering::SeqCst));
+        open.filter_map(|s| Some((s.id.clone(), s.pid?))).collect()
     }
 }
 
@@ -1041,6 +1054,7 @@ fn open_session(
         master: Mutex::new(Some(pair.master)),
         wake,
         pid: child.process_id(),
+        used: AtomicBool::new(false),
         jobs: Mutex::new(None),
         child: Mutex::new(child),
         closed: Arc::new(AtomicBool::new(false)),
@@ -1373,6 +1387,31 @@ fn wait_for_exit(session: &Session) -> i32 {
     }
 }
 
+/// Whether `data` holds more than reports that the page makes by itself. To
+/// a program that asked, it tells where the focus and the mouse are, and
+/// nobody has to touch the keyboard for that. Several may come in one go.
+fn typed(data: &str) -> bool {
+    let mut rest = data;
+    while let Some(report) = rest.strip_prefix("\x1b[") {
+        let mut chars = report.chars();
+        let whole = match chars.next() {
+            Some('I' | 'O') => true,
+            // The button, the column and the row, a character each.
+            Some('M') => chars.nth(2).is_some(),
+            Some('<') => {
+                let end = chars.find(|c| !matches!(c, '0'..='9' | ';'));
+                matches!(end, Some('M' | 'm'))
+            }
+            _ => false,
+        };
+        if !whole {
+            return true;
+        }
+        rest = chars.as_str();
+    }
+    !rest.is_empty()
+}
+
 #[tauri::command]
 pub fn pty_write(
     manager: tauri::State<'_, PtyManager>,
@@ -1380,6 +1419,11 @@ pub fn pty_write(
     data: String,
 ) -> Result<(), HostError> {
     let session = manager.get(&id)?;
+    write(&session, data)
+}
+
+/// Everything the page sends. What the emulator answers does not come by here.
+fn write(session: &Session, data: String) -> Result<(), HostError> {
     if session.closed.load(Ordering::SeqCst) {
         return Err(HostError::Internal {
             message: "session has exited".into(),
@@ -1389,6 +1433,9 @@ pub fn pty_write(
         if parser.screen().scrollback() != 0 {
             parser.screen_mut().set_scrollback(0);
         }
+    }
+    if typed(&data) {
+        session.used.store(true, Ordering::SeqCst);
     }
     let slot = session.writer.lock().map_err(poisoned)?;
     let sent = slot
@@ -1930,14 +1977,64 @@ pub struct ShellUse {
     pub program: Option<String>,
 }
 
-/// How the calling window's terminals are used.
-#[tauri::command]
+/// How the calling window's terminals are used. Off the UI thread, since it
+/// is asked every few seconds and goes through all processes.
+#[tauri::command(async)]
 pub fn pty_use(
     window: tauri::Window,
     manager: tauri::State<'_, PtyManager>,
 ) -> Result<Vec<ShellUse>, HostError> {
-    let _ = (window, manager);
-    Ok(Vec::new())
+    uses(&manager, window.label())
+}
+
+/// The app starts another shell in place of one that is neither used nor
+/// busy, so where it cannot be told, it is busy.
+fn uses(manager: &PtyManager, owner: &str) -> Result<Vec<ShellUse>, HostError> {
+    let mut sessions: Vec<Arc<Session>> = {
+        let all = manager.sessions.lock().map_err(poisoned)?;
+        let owned = all
+            .values()
+            .filter(|s| s.owner.lock().is_ok_and(|o| *o == owner));
+        owned.cloned().collect()
+    };
+    sessions.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut now = None;
+    let mut out = Vec::with_capacity(sessions.len());
+    for session in &sessions {
+        if session.closed.load(Ordering::SeqCst) || exit_code(session).is_some() {
+            continue;
+        }
+        let front = match (session.privilege, session.pid, foreground(session)) {
+            (PtyPrivilege::User, Some(pid), Some(group)) => {
+                let name = session.shell.rsplit('/').next().unwrap_or_default();
+                now.get_or_insert_with(Table::now).front(pid, name, group)
+            }
+            _ => Front::Program(None),
+        };
+        let (busy, program) = match front {
+            Front::Shell => (false, None),
+            Front::Program(name) => (true, name),
+        };
+        out.push(ShellUse {
+            id: session.id.clone(),
+            // Last, for what was typed while the processes were looked at.
+            used: session.used.load(Ordering::SeqCst),
+            busy,
+            program,
+        });
+    }
+    Ok(out)
+}
+
+/// The group that has the keyboard, where the system tells.
+#[cfg(unix)]
+fn foreground(session: &Session) -> Option<i32> {
+    session.master.lock().ok()?.as_ref()?.process_group_leader()
+}
+
+#[cfg(not(unix))]
+fn foreground(_: &Session) -> Option<i32> {
+    None
 }
 
 /// Terminate every live session. Called on app exit so no orphan shells
@@ -2361,7 +2458,11 @@ mod session_tests {
         cmd
     }
 
-    fn start(mut cmd: CommandBuilder) -> Run {
+    fn start(cmd: CommandBuilder) -> Run {
+        start_as(PtyPrivilege::User, cmd)
+    }
+
+    fn start_as(privilege: PtyPrivilege, mut cmd: CommandBuilder) -> Run {
         cmd.cwd(std::env::temp_dir());
         cmd.env("TERM", "xterm-256color");
         let (tx, events) = channel();
@@ -2370,7 +2471,7 @@ mod session_tests {
             id: "pty-test".into(),
             shell: "sh".into(),
             cwd: "/tmp".into(),
-            privilege: PtyPrivilege::User,
+            privilege,
             rows: 24,
             cols: 80,
         };
@@ -2515,6 +2616,39 @@ mod session_tests {
         close_sessions(&PtyManager::default(), vec![session]);
     }
 
+    /// What src/bridge/pty.ts makes of the focus, the mouse and the keys.
+    #[test]
+    fn only_reports_of_the_focus_and_the_mouse_are_not_typing() {
+        let click = "\x1b[<0;12;5M\x1b[<0;12;5m";
+        let wheel = "\x1b[<65;3;4M".repeat(3);
+        let old = "\x1b[M !!\x1b[M#\u{7ff}\u{100}";
+        for report in [
+            "\x1b[I",
+            "\x1b[O",
+            click,
+            &wheel,
+            old,
+            "\x1b[O\x1b[M !!\x1b[I",
+            "",
+        ] {
+            assert!(!typed(report), "{report:?}");
+        }
+        let keys = [
+            "a", " ", "\r", "\t", "\x03", "\x1b", "\x1b[", "\x1b[A", "\x1bOA", "\x1b[Z", "\x1b[27u",
+        ];
+        let pasted = [
+            "\x1b[200~\x1b[I\x1b[201~",
+            "\x1b[Ils",
+            "\x1b[<0;1;1Mx",
+            "\x1b[M ",
+            "\x1b[<0;1",
+            "\x1b[<x",
+        ];
+        for text in keys.iter().chain(&pasted) {
+            assert!(typed(text), "{text:?}");
+        }
+    }
+
     /// A root shell belongs to uid 0, so no signal of ours reaches it.
     /// What ends it is the hangup the kernel sends once the master closes.
     #[test]
@@ -2624,6 +2758,100 @@ mod session_tests {
         }
         let _ = std::fs::remove_dir_all(dir);
         pids
+    }
+
+    /// How the terminal is used once `done` agrees. Shells take their time.
+    fn use_when(manager: &PtyManager, what: &str, done: impl Fn(&ShellUse) -> bool) -> ShellUse {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let mut all = uses(manager, "main").unwrap();
+            assert_eq!(all.len(), 1, "{what}");
+            let now = all.remove(0);
+            if done(&now) {
+                return now;
+            }
+            assert!(Instant::now() < deadline, "{what}: {now:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn managed(run: &Run) -> PtyManager {
+        let manager = PtyManager::default();
+        manager
+            .sessions
+            .lock()
+            .unwrap()
+            .insert(run.session.id.clone(), run.session.clone());
+        manager
+    }
+
+    #[test]
+    fn a_terminal_is_unused_until_something_is_typed_and_busy_while_it_runs() {
+        for shell in shells() {
+            let run = interactive(shell);
+            let manager = managed(&run);
+            let type_in = |text: &str| write(&run.session, text.into()).unwrap();
+
+            assert!(
+                !use_when(&manager, shell, |u| !u.busy).used,
+                "{shell}: fresh"
+            );
+            assert!(uses(&manager, "another window").unwrap().is_empty());
+            type_in("\x1b[I\x1b[O");
+            assert!(
+                !use_when(&manager, shell, |u| !u.busy).used,
+                "{shell}: only looked at"
+            );
+            type_in("s");
+            assert!(
+                use_when(&manager, shell, |u| !u.busy).used,
+                "{shell}: a letter"
+            );
+            // The reports are on the line of a shell that did not ask for them.
+            type_in("\x15sleep 1000\r");
+            let asleep = use_when(&manager, shell, |u| u.program.as_deref() == Some("sleep"));
+            assert!(asleep.busy && asleep.used, "{shell}: {asleep:?}");
+            type_in("\x03");
+            let after = use_when(&manager, shell, |u| !u.busy);
+            assert!(after.used && after.program.is_none(), "{shell}: {after:?}");
+
+            assert_eq!(manager.shells(), [("pty-test".to_string(), run.pid())]);
+            end_sessions(vec![run.session.clone()]);
+            assert!(
+                uses(&manager, "main").unwrap().is_empty(),
+                "{shell}: closed"
+            );
+            assert!(manager.shells().is_empty());
+        }
+    }
+
+    /// Nobody typed any of it, and it is not to be ended all the same.
+    #[test]
+    fn what_a_startup_file_runs_makes_a_terminal_busy() {
+        let rc = std::env::temp_dir().join(format!("spark-rc-{}", std::process::id()));
+        for line in ["sleep 1000", "exec sleep 1000", "sleep 1000 &"] {
+            std::fs::write(&rc, format!("{line}\n")).unwrap();
+            let mut cmd = CommandBuilder::new("/bin/bash");
+            cmd.args(["--rcfile", &rc.to_string_lossy(), "-i"]);
+            let run = start(cmd);
+            let manager = managed(&run);
+            let now = use_when(&manager, line, |u| u.program.as_deref() == Some("sleep"));
+            end_sessions(vec![run.session.clone()]);
+            assert!(now.busy && !now.used, "{line}: {now:?}");
+        }
+        let _ = std::fs::remove_file(rc);
+    }
+
+    #[test]
+    fn a_root_shell_is_always_busy() {
+        let run = start_as(PtyPrivilege::Root, sh("echo ready; read line"));
+        let manager = managed(&run);
+        let now = uses(&manager, "main").unwrap();
+        end_sessions(vec![run.session.clone()]);
+        assert!(
+            now[0].busy && !now[0].used && now[0].program.is_none(),
+            "{now:?}"
+        );
     }
 
     fn in_session(shell: u32) -> Vec<u32> {
