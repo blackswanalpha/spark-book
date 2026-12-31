@@ -19,6 +19,8 @@ const HEADS: [u64; 4] = [16 * KB, 128 * KB, 1024 * KB, 8192 * KB];
 /// when it ends. Only a session without a title is read further back.
 const TAILS: [u64; 3] = [64 * KB, 256 * KB, 1024 * KB];
 const TITLE: usize = 160;
+/// The user did say something, but not in a part that was read.
+const UNTITLED: &str = "Untitled session";
 const LAST_PROMPT: usize = 400;
 const RECAP: usize = 1200;
 
@@ -217,7 +219,7 @@ impl Scan {
             agent: transcript.agent.name(),
             id: transcript.id.clone(),
             cwd: facts.cwd?,
-            title: title.unwrap_or_default(),
+            title: title.unwrap_or_else(|| UNTITLED.into()),
             last_prompt: facts.last,
             recap: facts.recap,
             branch: facts.branch,

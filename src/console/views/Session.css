@@ -1,0 +1,41 @@
+/* ============================================================
+   sparkBook · src/console/views/Session.css
+   Read from top to bottom. Only the way back and the way on stay.
+   ============================================================ */
+.sess:focus-visible { box-shadow: none; }
+.sess__bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 14px 0 8px; background: var(--surface-1); }
+.sess__back { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px 0 6px; border-radius: var(--radius-sm); color: var(--text-muted); font-weight: 500; cursor: pointer; }
+
+.sess__head { display: grid; gap: 6px; padding: 2px 14px 14px; border-bottom: 1px solid var(--border); }
+.sess__head h2 { overflow-wrap: anywhere; font-size: var(--size-lg); font-weight: 600; line-height: 1.35; text-wrap: balance; }
+.sess__about { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--text-muted); }
+.sess__about > span { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.sess__about svg { flex: none; }
+.sess__about bdi { overflow-wrap: anywhere; }
+.sess__stand { font-weight: 500; }
+[data-tone="busy"] > .sess__about .sess__stand { color: var(--accent); }
+[data-tone="attention"] > .sess__about .sess__stand { color: var(--warning); }
+.sess__acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.sess__acts .btn { --btn-fs: var(--size-sm); }
+
+.sess > .csec { margin-top: 10px; }
+.sess .console__link { padding: 0; }
+.sess__time { flex: none; color: var(--text-faint); font-size: var(--size-xs); font-variant-numeric: tabular-nums; }
+.sess__recap { max-width: 68ch; padding: 0 14px; font-size: var(--size-md); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sess__facts { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; padding: 10px 14px 0; color: var(--text-muted); font-variant-numeric: tabular-nums; list-style: none; }
+.sess__note { padding: 10px 14px 0; color: var(--text-muted); line-height: var(--lh-base); }
+
+.sess__asked { margin: 0; padding: 0; list-style: none; }
+.sess__q { position: relative; padding: 5px 14px 7px; content-visibility: auto; contain-intrinsic-size: auto 72px; }
+.sess__q p { max-width: 72ch; font-size: var(--size-md); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sess__q p[data-cut] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.sess__qacts { position: absolute; top: 0; right: 8px; display: flex; background: var(--surface-1); opacity: 0; }
+.sess__q:focus-within .sess__qacts { opacity: 1; }
+.sess__fold { padding: 4px 14px 8px; }
+.sess__folder { margin-left: 8px; color: var(--text-faint); font-size: var(--size-xs); }
+.sess .sess__all { padding: 6px 14px; }
+
+@media (hover: hover) and (pointer: fine) {
+  .sess__back:hover { background: var(--surface-3); color: var(--text); }
+  .sess__q:hover .sess__qacts { opacity: 1; }
+}

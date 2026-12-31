@@ -4,6 +4,7 @@
    this computer, like the width of the sidebar.
    ============================================================ */
 import { create } from "zustand";
+import { useProjects } from "@store/projects";
 import type { AgentId } from "../agents/thread";
 
 export const VIEWS = ["now", "history", "artifacts", "changes"] as const;
@@ -56,6 +57,11 @@ export const useConsole = create<ConsoleLayout>((set, get) => {
     show: (view) => put({ open: true, view, session: null }),
     look: (session) => put(session ? { open: true, session } : { session: null }),
   };
+});
+
+/* A session belongs to one project, also while the console is closed. */
+useProjects.subscribe((now, before) => {
+  if (now.activeId !== before.activeId) useConsole.setState({ session: null });
 });
 
 /** Takes the keyboard to the field on top. */

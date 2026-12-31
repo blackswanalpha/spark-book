@@ -21,6 +21,13 @@ const stand = (of: { cards?: SessionCard[]; live?: LiveAgent[]; threads?: Thread
   return { needs: s.needs.map((t) => t.key), working: s.working.map((t) => t.key), ready: s.ready.map((c) => c.id) };
 };
 
+it("does not say how long Codex has worked, which nobody knows", () => {
+  const live = [agent("a", "busy", 100, { agent: "codex" }), agent("b", "idle", 100, { agent: "codex", terminal: "host-t" }), agent("c", "busy", 100)];
+  const { needs, working } = standing({ root, cards: [], live, threads: [], tabs: [tab("t", { bell: true })] });
+  expect(working.map((t) => [t.key, t.since])).toEqual([["claude c", 100], ["codex a", null]]);
+  expect(needs.map((t) => t.since)).toEqual([100]);
+});
+
 describe("who needs the user", () => {
   it("has the longest waiting first, and a bell without a time last", () => {
     expect(stand({

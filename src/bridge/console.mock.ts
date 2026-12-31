@@ -50,8 +50,8 @@ function detail(id: string): SessionDetail {
 function search(root: string, query: string): { hits: Hit[]; truncated: boolean } {
   const q = query.toLowerCase();
   const hits = sessions(root).flatMap((c): Hit[] => {
-    const text = [c.lastPrompt, c.recap].find((t) => t?.toLowerCase().includes(q));
-    return text ? [{ agent: c.agent, id: c.id, at: c.updated, who: text === c.recap ? "agent" : "you", text }] : [];
+    const said = [...detail(c.id).prompts.map((p) => p.text), c.recap].find((t) => t?.toLowerCase().includes(q));
+    return said ? [{ agent: c.agent, id: c.id, at: c.updated, who: said === c.recap ? "agent" : "you", text: said }] : [];
   });
   return { hits, truncated: false };
 }

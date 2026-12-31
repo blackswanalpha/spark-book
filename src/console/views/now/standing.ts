@@ -110,7 +110,9 @@ export function standing({ root, cards, live, threads, tabs }: {
     if (agent.status === "idle") continue;
     const card = byKey.get(key) ?? null;
     (agent.status === "waiting" ? needs : working).push({
-      kind: "agent", key, title: titleOf(agent, card), since: agent.since, live: agent, card,
+      kind: "agent", key, title: titleOf(agent, card), live: agent, card,
+      // Codex says nowhere when it began. What is known moves with every word it writes.
+      since: agent.agent === "codex" && agent.status === "busy" ? null : agent.since,
     });
   }
 

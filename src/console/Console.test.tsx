@@ -28,6 +28,12 @@ it("gives the field the keyboard on the first opening and on every other one", a
   }
 });
 
+it("closes a session with its project", () => {
+  useConsole.getState().look({ agent: "claude", id: "a" });
+  act(() => { useProjects.getState().openProject("/other"); });
+  expect(useConsole.getState()).toMatchObject({ open: true, session: null });
+});
+
 it("leaves the keyboard alone when it was closed before it was there", async () => {
   render(<ConsoleRow inert={false}><p>editor</p></ConsoleRow>);
   act(() => { toggleConsole(); toggleConsole(); });

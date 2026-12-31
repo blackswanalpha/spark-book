@@ -1,0 +1,45 @@
+/* sparkBook · src/console/views/Changes.css */
+.chg:focus-visible { box-shadow: none; }
+.chg__repo + .chg__repo { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--border); }
+.chg__head { display: flex; align-items: flex-start; gap: 8px; padding: 10px 8px 6px 14px; }
+.chg__head > div { flex: 1; min-width: 0; }
+.chg__head h2 { font-size: var(--size-md); font-weight: 600; line-height: var(--lh-base); overflow-wrap: anywhere; }
+.chg__branch { display: flex; align-items: center; gap: 6px; font-size: var(--size-md); font-weight: 500; }
+.chg__branch svg { flex: none; color: var(--text-muted); }
+.chg__branch > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chg h2 + .chg__branch { font-size: var(--size-sm); font-weight: 400; }
+.chg__stand { color: var(--text-muted); line-height: var(--lh-base); }
+.chg__none { padding: 2px 14px 4px; color: var(--text-muted); line-height: var(--lh-base); }
+.chg__more { margin: 4px 14px 0; padding: 0; min-height: 24px; }
+
+.chg__kind { font-family: var(--font-code); font-size: var(--size-sm); font-weight: 600; }
+.chg__kind:is([data-kind="added"], [data-kind="untracked"]) { color: var(--success); }
+.chg__kind[data-kind="deleted"] { color: var(--danger); }
+.chg__kind[data-kind="conflict"] { color: var(--warning); }
+.chg__path { display: flex; min-width: 0; font-size: var(--size-sm); }
+.chg__path .cfolder { color: var(--text-muted); }
+.chg__name { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.chg__gone .crow1__main { cursor: default; }
+.chg__gone .chg__name { color: var(--text-muted); text-decoration: line-through; }
+
+.chg__last { display: flex; align-items: baseline; gap: 8px; padding: 0 8px 5px 32px; color: var(--text-muted); font-size: var(--size-sm); }
+.chg__last > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.chg .csec > .console__trouble { margin: 2px 8px 6px; }
+.chg__checked { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: var(--size-sm); }
+.chg__state { flex: none; }
+.chg__state[data-checks="passing"] { color: var(--success); }
+.chg__state[data-checks="failing"] { color: var(--danger); }
+.chg__state[data-checks="running"] { color: var(--accent); }
+
+.chg__day h4 { padding: 6px 14px 4px; color: var(--text-muted); font-size: var(--size-sm); font-weight: 500; }
+/* What a commit is on is worth another line. */
+.chg__day .crow1__about { flex-wrap: wrap; row-gap: 2px; }
+.chg__ref { padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; line-height: 16px; }
+.chg__during { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The buttons would leave half of it in sight. Still there to be read out. */
+.chg .crow1:focus-within .crow1__aside { opacity: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .chg .crow1:not(.chg__gone):hover .crow1__aside { opacity: 0; }
+  .chg__gone:hover { background: none; }
+}

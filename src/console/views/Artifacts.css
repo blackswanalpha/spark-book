@@ -1,0 +1,34 @@
+/* sparkBook · src/console/views/Artifacts.css */
+.arts__top { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 8px 4px; }
+.arts__find { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 3px 0 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); color: var(--text-muted); }
+.arts__find:focus-within { border-color: var(--accent); }
+.arts__find input { flex: 1; min-width: 0; height: 100%; color: var(--text); font-size: var(--size-md); }
+.arts__find input:focus-visible { box-shadow: none; }
+.arts__find input::placeholder { color: var(--text-muted); }
+.arts__find .console__btn { width: 24px; height: 24px; }
+.arts__kinds { display: flex; flex-wrap: wrap; gap: 2px; }
+.arts__kinds button { height: 24px; padding: 0 7px; border-radius: var(--radius-sm); color: var(--text-muted); font-size: var(--size-sm); cursor: pointer; }
+.arts__kinds button[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
+
+.arts { position: relative; scroll-padding: 30px 0 8px; }
+.arts__day { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; height: 28px; padding: 0 14px; background: var(--surface-1); color: var(--text-muted); font-size: var(--size-sm); font-weight: 500; }
+.arts section + section > .arts__day { margin-top: 6px; }
+
+/* Two lines beside a picture that is large enough to tell one from another. */
+.arts .crow1__main:has(> .crow1__lead) { grid-template-columns: 32px minmax(0, 1fr) auto; column-gap: 10px; padding: 5px 8px; }
+.arts .crow1__lead { grid-row: 1 / 3; width: 32px; height: 32px; }
+.arts .crow1__lead > .thumb { aspect-ratio: 1; border-radius: 4px; }
+.arts .crow1__lead > .thumb > img { object-fit: cover; }
+/* A short folder is shown whole, whatever the session is called. */
+.arts .crow1__about > .cfolder:not(:only-child) { flex: none; max-width: 50%; }
+.arts__gone { flex: none; }
+.arts > .console__trouble { margin-bottom: 6px; }
+.arts__more { margin: 8px 14px 0; padding: 0; min-height: 24px; }
+
+.arts__foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding: 0 8px 0 14px; border-top: 1px solid var(--border); }
+.arts__foot p { color: var(--text-muted); font-size: var(--size-sm); font-variant-numeric: tabular-nums; }
+.arts__foot .console__link { padding: 4px 6px; border-radius: var(--radius-sm); color: var(--text-muted); }
+@media (hover: hover) and (pointer: fine) {
+  .arts__kinds button:hover { background: var(--surface-3); color: var(--text); }
+  .arts__foot .console__link:hover { background: var(--surface-3); color: var(--text); text-decoration: none; }
+}

@@ -4,6 +4,8 @@
    ============================================================ */
 import type { LiveAgent, SessionCard } from "@bridge/console";
 import type { ThreadInfo } from "@store/threads";
+import type { AgentId } from "../agents/thread";
+import type { Way } from "./launch";
 
 /** A session, the program that has it open and the thread that it is. */
 export interface Entry extends SessionCard { live: LiveAgent | null; thread: ThreadInfo | null }
@@ -40,3 +42,39 @@ export function byDay<T>(items: readonly T[], at: (item: T) => number, now: numb
 }
 
 export const dollars = (n: number) => (n > 0 && n < 0.01 ? "<$0.01" : `$${n.toFixed(n < 100 ? 2 : 0)}`);
+
+const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { timeStyle: "short" });
+
+/** From when to when: "Today, 14:02 to 16:30". */
+export function when(from: number, to: number, now: number): string {
+  const first = `${dayName(from, now)}, ${clock(from)}`;
+  if (dayOf(from) === dayOf(to)) return clock(from) === clock(to) ? first : `${first} to ${clock(to)}`;
+  return `${first} to ${dayName(to, now).replace(/^(Today|Yesterday)$/, (d) => d.toLowerCase())}, ${clock(to)}`;
+}
+
+/** The time of day, and the day too when it is not the one of `after`. */
+export const moment = (t: number, now: number, after = now) => (dayOf(t) === dayOf(after) ? clock(t) : `${dayName(t, now)}, ${clock(t)}`);
+
+/** 80,100 is "80K": what matters is how many, not which. */
+export const roughly = (n: number) => new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: n < 1e6 ? 0 : 1 }).format(n);
+
+/** One name for one session, also as an id in the page. */
+export const keyOf = (s: { agent: AgentId; id: string }) => `${s.agent}-${s.id}`;
+
+/** How an open session stands. Null when nothing has it open. */
+export function standing({ live, thread }: Pick<Entry, "live" | "thread">): { says: string; tone: "busy" | "attention" | "quiet" } | null {
+  const at = thread?.stand === "working" ? "busy" : thread?.stand === "waiting" ? "waiting" : live?.status;
+  if (!at) return null;
+  // Neither in a terminal of sparkBook nor a thread of it.
+  const where = thread || live?.terminal ? "" : " elsewhere";
+  if (at === "busy") return { says: `Working${where}`, tone: "busy" };
+  if (at === "waiting") return { says: `Waits for you${where}`, tone: "attention" };
+  return { says: `Open${where}`, tone: "quiet" };
+}
+
+/** What a press on a session does. One that runs elsewhere cannot be opened
+    a second time, only gone on with in a copy. */
+export function wayOn({ live, thread }: Pick<Entry, "live" | "thread">): { label: "Show" | "Resume" | "Fork"; way: Way } {
+  if (live?.terminal) return { label: "Show", way: "resume" };
+  return live && !thread ? { label: "Fork", way: "fork" } : { label: "Resume", way: "resume" };
+}

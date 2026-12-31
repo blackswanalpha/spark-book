@@ -311,6 +311,24 @@ fn finds_a_title_far_from_the_end_and_past_very_long_lines() {
 }
 
 #[test]
+fn a_session_always_has_a_title() {
+    let store = Store::new();
+    let root = store.project("app");
+    let long = "x".repeat(700_000);
+    let lines = [
+        reply(&root, 1, "ok"),
+        result(&root, 2, "t", false, &long),
+        result(&root, 3, "t", false, &long),
+    ];
+    store.claude(&root, "quiet", &lines);
+    let asked = json!({ "display": "/compact", "timestamp": at(1), "project": root, "sessionId": "quiet" });
+    store.write("my claude/history.jsonl", &[format!("{asked}\n")]);
+    let cards = store.history.sessions(&root);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].title, "Untitled session");
+}
+
+#[test]
 fn the_time_of_the_last_word_is_never_that_of_the_first() {
     let store = Store::new();
     let root = store.project("app");
