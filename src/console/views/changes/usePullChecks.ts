@@ -1,5 +1,5 @@
 /* ============================================================
-   sparkBook · src/console/views/changes/pulls.ts
+   sparkBook · src/console/views/changes/usePullChecks.ts
    What GitHub said about pull requests, by repository. It is asked only
    when the user says so. The answer outlives the view.
    ============================================================ */

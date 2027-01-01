@@ -10,6 +10,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ---
 
+## [0.16.1] — 2027-01-01
+
+### Fixed
+
+- **The app for macOS and Windows.** 0.16.0 came out for Linux only. Two files had names that differ only in capitals, which macOS and Windows do not tell apart, so the app was not built there. 0.16.1 brings everything in 0.16.0 to all three.
+
+---
+
 ## [0.16.0] — 2027-01-01
 
 The Console shows a project's agents, sessions and results in one pane, and goes on with a session in one press.
@@ -641,7 +649,8 @@ Initial public scaffolding. Usable in Vite (browser mock FS) and via Tauri when 
 - Session restore (`app_data_dir/recents.json`, window geometry) — host commands exist, renderer boot wiring is best-effort.
 - Single window, single user, local files only — no sync, no LSP/DAP, no collaboration (by design — see `explanation.md:7`).
 
-[Unreleased]: https://github.com/blackswanalpha/spark-book/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/blackswanalpha/spark-book/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.16.1
 [0.16.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.16.0
 [0.15.0]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.15.0
 [0.14.1]: https://github.com/blackswanalpha/spark-book/releases/tag/v0.14.1

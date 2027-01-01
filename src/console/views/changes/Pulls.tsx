@@ -6,7 +6,7 @@ import { Icon } from "@ui/Icon";
 import { useConsole } from "../../layout";
 import { copy, openPage } from "../../does";
 import { FirstRows, Row, Section } from "../../parts";
-import { UNASKED, usePullChecks } from "./pulls";
+import { UNASKED, usePullChecks } from "./usePullChecks";
 import { CHECKS, STATES, checked, type KnownPull } from "./words";
 
 /** Shown at once. A long history has hundreds. */
